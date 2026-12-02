@@ -18,6 +18,15 @@ export const locations = pgTable("locations", {
   active: boolean("active").notNull().default(true),
 });
 
+export const suppliers = pgTable("suppliers", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  phone: text("phone"),
+  email: text("email"),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+});
+
 export const products = pgTable("products", {
   id: serial("id").primaryKey(),
   sku: text("sku").notNull().unique(),
@@ -29,6 +38,7 @@ export const products = pgTable("products", {
   costCents: integer("cost_cents").notNull().default(0),
   priceCents: integer("price_cents").notNull().default(0),
   reorderPoint: integer("reorder_point").notNull().default(0),
+  supplierId: integer("supplier_id").references(() => suppliers.id),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -43,7 +53,8 @@ export const stockMovements = pgTable(
     locationId: integer("location_id").notNull().references(() => locations.id),
     type: movementType("type").notNull(),
     qtyChange: integer("qty_change").notNull(), // signed
-    unitCostCents: integer("unit_cost_cents"),
+    unitCostCents: integer("unit_cost_cents"),   // cost at the time (for margin and valuation)
+    unitPriceCents: integer("unit_price_cents"), // sale price at the time (sales only)
     reference: text("reference"), // invoice / PO / order number
     note: text("note"),
     transferGroup: text("transfer_group"), // links the two rows of a transfer
@@ -57,5 +68,6 @@ export const stockMovements = pgTable(
 );
 
 export type Product = typeof products.$inferSelect;
+export type Supplier = typeof suppliers.$inferSelect;
 export type Location = typeof locations.$inferSelect;
 export type StockMovement = typeof stockMovements.$inferSelect;

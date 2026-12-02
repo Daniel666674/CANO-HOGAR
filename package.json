@@ -13,6 +13,7 @@
     "test": "tsx scripts/test-ledger.ts"
   },
   "dependencies": {
+    "bwip-js": "^4.11.4",
     "drizzle-orm": "^0.45.4",
     "next": "^16.4.6",
     "postgres": "^4.2.0",

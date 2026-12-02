@@ -1,0 +1,58 @@
+"use server";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { InventoryError, findByCode, getProduct, recordMovement, transferStock } from "@/lib/inventory";
+import { msg } from "@/lib/params";
+import { MOVEMENT_LABEL } from "@/lib/format";
+
+const schema = z.object({
+  productId: z.string().optional(), code: z.string().trim().optional(),
+  locationId: z.coerce.number().int().positive(), toLocationId: z.coerce.number().int().optional(),
+  kind: z.enum(["purchase", "sale", "return", "adjust_add", "adjust_sub", "transfer"]),
+  quantity: z.coerce.number().int().positive("La cantidad debe ser mayor que cero"),
+  cost: z.string().optional(), price: z.string().optional(),
+  reference: z.string().trim().optional(), note: z.string().trim().optional(),
+});
+
+const pesos = (v?: string) => { const n = v ? Number(v.replace(",", ".")) : NaN; return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
+// Only allow redirects back into this app.
+const safeBack = (v: FormDataEntryValue | null) => { const s = String(v ?? ""); return s.startsWith("/") && !s.startsWith("//") ? s : "/movements"; };
+
+export async function addMovement(formData: FormData) {
+  const back = safeBack(formData.get("back"));
+  const parsed = schema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) redirect(msg(back, "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
+  const d = parsed.data;
+
+  let productId = d.code ? await findByCode(d.code) : d.productId ? Number(d.productId) : null;
+  if (d.code && !productId) redirect(msg(back, "error", `No se encontró ningún producto con el código «${d.code}».`));
+  if (!productId) redirect(msg(back, "error", "Elige un producto o escanea su código."));
+
+  let error: string | null = null, done = "";
+  try {
+    const product = await getProduct(productId);
+    if (!product) throw new InventoryError("Producto no encontrado.");
+    if (!product.active) throw new InventoryError("Este producto está inactivo. Actívalo para registrar movimientos.");
+    const common = { productId, reference: d.reference, note: d.note };
+    if (d.kind === "transfer") {
+      if (!d.toLocationId) throw new InventoryError("Elige la sede de destino.");
+      await transferStock({ ...common, fromLocationId: d.locationId, toLocationId: d.toLocationId, quantity: d.quantity });
+      done = `Traslado de ${d.quantity} × ${product.name}`;
+    } else {
+      const type = d.kind === "adjust_add" || d.kind === "adjust_sub" ? "adjustment" : d.kind;
+      await recordMovement({
+        ...common, locationId: d.locationId, type,
+        quantity: d.kind === "adjust_sub" ? -d.quantity : d.quantity,
+        unitCostCents: d.kind === "purchase" ? pesos(d.cost) : null,
+        unitPriceCents: d.kind === "sale" ? pesos(d.price) : null,
+      });
+      done = `${type === "adjustment" ? (d.kind === "adjust_add" ? "Ajuste +" : "Ajuste −") : MOVEMENT_LABEL[type]}: ${d.quantity} × ${product.name}`;
+    }
+  } catch (e) {
+    if (e instanceof InventoryError) error = e.message; else throw e;
+  }
+  if (error) redirect(msg(back, "error", error));
+  revalidatePath("/", "layout");
+  redirect(msg(back, "ok", done));
+}

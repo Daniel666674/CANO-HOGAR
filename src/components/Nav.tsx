@@ -1,0 +1,58 @@
+"use client";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+
+const I = {
+  home: "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z",
+  box: "M21 8 12 3 3 8v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",
+  swap: "M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7",
+  check: "M4 12l5 5L20 6M4 20h16",
+  truck: "M2 6h11v10H2zM13 9h5l3 3v4h-8M6 19a2 2 0 1 0 0-.01M17 19a2 2 0 1 0 0-.01",
+  pin: "M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11zM12 12a2.5 2.5 0 1 0 0-.01",
+  chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  scan: "M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M4 12h16",
+  tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01",
+  layers: "M12 3 3 8l9 5 9-5zM3 13l9 5 9-5",
+  grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  barcode: "M4 5v14M7 5v14M11 5v14M14 5v14M18 5v14M20 5v14",
+  cart: "M3 4h2l2.5 11h10L20 7H6M9 20h.01M17 20h.01",
+  inbox: "M12 3v12M7 10l5 5 5-5M4 20h16",
+  undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
+  alert: "M12 3 2 20h20zM12 10v5M12 18h.01",
+  sliders: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M14 4v4M8 10v4M16 16v4",
+  trend: "M3 17l6-6 4 4 8-8M15 7h6v6",
+  percent: "M19 5 5 19M7 7h.01M17 17h.01",
+  db: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  help: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+};
+type NavItem = [string, string, keyof typeof I];
+const GROUPS: { title?: string; links: NavItem[] }[] = [
+  { links: [["/", "Resumen", "home"], ["/scan", "Escáner", "scan"]] },
+  { title: "Inventario", links: [["/products", "Productos", "box"], ["/categories", "Categorías", "layers"], ["/stock", "Existencias por sede", "grid"], ["/labels", "Etiquetas", "barcode"]] },
+  { title: "Operaciones", links: [["/movements", "Movimientos", "swap"], ["/sales", "Ventas", "cart"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"]] },
+  { title: "Abastecimiento", links: [["/reorder", "Por reponer", "alert"], ["/suppliers", "Proveedores", "truck"]] },
+  { title: "Análisis", links: [["/reports", "Reportes", "chart"], ["/abc", "Análisis ABC", "trend"], ["/pricing", "Precios y márgenes", "percent"]] },
+  { title: "Administración", links: [["/locations", "Sedes", "pin"], ["/data", "Respaldo y datos", "db"], ["/help", "Ayuda", "help"]] },
+];
+
+export function Nav() {
+  const path = usePathname();
+  return (
+    <>
+      {GROUPS.map((g, gi) => (
+        <div className="nav-group" key={gi}>
+          {g.title && <div className="nav-title">{g.title}</div>}
+          {g.links.map(([href, label, icon]) => {
+            const on = href === "/" ? path === "/" : path === href || path.startsWith(href + "/");
+            return (
+              <Link key={href} href={href} className={"nav" + (on ? " active" : "")}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={I[icon]} /></svg>
+                {label}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
+    </>
+  );
+}

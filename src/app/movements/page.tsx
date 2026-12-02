@@ -1,64 +1,66 @@
-import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
-import { z } from "zod";
-import { InventoryError, listLocations, listStock, recentMovements, recordMovement } from "@/lib/inventory";
+import Link from "next/link";
+import { listLocations, listStock, movementsPage, type MovementType } from "@/lib/inventory";
 import { movementType } from "@/db/schema";
-import { MOVEMENT_LABEL, dateTime } from "@/lib/format";
+import { MOVEMENT_LABEL, dateTime, money } from "@/lib/format";
+import { numParam, one, type SP } from "@/lib/params";
+import { Empty, Flash, PageHead, Pager, Qty, TypePill } from "@/components/ui";
+import { MovementForm } from "@/components/MovementForm";
 
 export const dynamic = "force-dynamic";
 
-const schema = z.object({
-  productId: z.coerce.number().int(), locationId: z.coerce.number().int(),
-  type: z.enum(movementType.enumValues), quantity: z.coerce.number().int(),
-  reference: z.string().trim().optional(), note: z.string().trim().optional(),
-});
+export default async function Movements({ searchParams }: { searchParams: SP }) {
+  const sp = await searchParams;
+  const type = movementType.enumValues.find((t) => t === one(sp.type)) as MovementType | undefined;
+  const f = { type, productId: numParam(sp.product), locationId: numParam(sp.loc), from: one(sp.from), to: one(sp.to), q: one(sp.q), page: numParam(sp.page) ?? 1 };
+  const [products, locations, data] = await Promise.all([listStock(), listLocations(), movementsPage({ ...f, pageSize: 25 })]);
+  const qs = (page: number) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ type: f.type, product: f.productId, loc: f.locationId, from: f.from, to: f.to, q: f.q, page: page > 1 ? page : undefined })) if (v) p.set(k, String(v));
+    return p.toString();
+  };
 
-async function addMovement(formData: FormData) {
-  "use server";
-  const parsed = schema.safeParse(Object.fromEntries(formData));
-  if (!parsed.success) redirect("/movements?error=Revisa+los+datos");
-  const { type, ...rest } = parsed.data;
-  if (type === "transfer_in" || type === "transfer_out") redirect("/movements?error=Los+traslados+se+habilitan+con+varias+sedes");
-  try {
-    await recordMovement({ ...rest, type });
-  } catch (e) {
-    if (e instanceof InventoryError) redirect("/movements?error=" + encodeURIComponent(e.message));
-    throw e;
-  }
-  revalidatePath("/", "layout");
-  redirect("/movements?ok=1");
-}
-
-export default async function Movements({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string }> }) {
-  const { error, ok } = await searchParams;
-  const [items, locs, history] = await Promise.all([listStock(), listLocations(), recentMovements()]);
   return (
     <>
-      <h1>Movimientos</h1>
+      <PageHead title="Movimientos" sub="Cada entrada, salida o ajuste queda registrado. El stock nunca se edita a mano.">
+        <a className="btn ghost" href={`/api/export/movements?${qs(1)}`}>Exportar</a>
+      </PageHead>
+      <Flash ok={one(sp.ok)} error={one(sp.error)} />
+
       <div className="card">
-        {error && <p className="error">{error}</p>}
-        {ok && <p style={{ color: "var(--accent)" }}>Movimiento registrado.</p>}
-        <form action={addMovement} className="grid">
-          <label>Producto<select name="productId" required>{items.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name} ({p.qty})</option>)}</select></label>
-          <label>Tipo<select name="type">
-            <option value="purchase">Compra (entrada)</option><option value="sale">Venta (salida)</option>
-            <option value="return">Devolución (entrada)</option><option value="adjustment">Ajuste (+/−)</option></select></label>
-          <label>Cantidad<input name="quantity" type="number" step="1" required /></label>
-          <label>Sede<select name="locationId">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
-          <label>Referencia<input name="reference" placeholder="Factura / pedido" /></label>
-          <label>Nota<input name="note" /></label>
-          <button>Registrar</button>
-        </form>
-        <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 0 }}>En «Ajuste», usa un número negativo para descontar (ej. −2 por daño).</p>
+        <h2>Registrar movimiento</h2>
+        <MovementForm products={products} locations={locations} back="/movements" />
       </div>
-      <div className="card table-wrap"><table>
-        <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th className="num">Cant.</th><th>Sede</th><th>Ref.</th><th>Nota</th></tr></thead>
-        <tbody>{history.map((m) => (
-          <tr key={m.id}><td>{dateTime(m.createdAt)}</td><td>{m.sku} — {m.product}</td><td><span className="badge">{MOVEMENT_LABEL[m.type]}</span></td>
-            <td className={"num " + (m.qtyChange < 0 ? "out" : "")}>{m.qtyChange > 0 ? "+" : ""}{m.qtyChange}</td>
-            <td>{m.location}</td><td>{m.reference ?? ""}</td><td>{m.note ?? ""}</td></tr>
-        ))}</tbody>
-      </table></div>
+
+      <form className="filters" action="/movements">
+        <label className="grow">Buscar<input type="search" name="q" defaultValue={f.q} placeholder="Producto, SKU o referencia" /></label>
+        <label>Tipo<select name="type" defaultValue={f.type ?? ""}><option value="">Todos</option>{movementType.enumValues.map((t) => <option key={t} value={t}>{MOVEMENT_LABEL[t]}</option>)}</select></label>
+        <label>Producto<select name="product" defaultValue={f.productId ?? ""}><option value="">Todos</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        {locations.length > 1 && <label>Sede<select name="loc" defaultValue={f.locationId ?? ""}><option value="">Todas</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
+        <label>Desde<input type="date" name="from" defaultValue={f.from} /></label>
+        <label>Hasta<input type="date" name="to" defaultValue={f.to} /></label>
+        <button>Filtrar</button>
+        <Link className="btn ghost" href="/movements">Limpiar</Link>
+      </form>
+
+      <div className="card flush">
+        {data.rows.length === 0 ? <Empty title="Sin movimientos">No hay registros con estos filtros.</Empty> : (
+          <>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th className="num">Cant.</th><th className="num hide-sm">Unitario</th><th className="hide-sm">Sede</th><th className="hide-sm">Referencia</th><th className="hide-sm">Nota</th></tr></thead>
+              <tbody>{data.rows.map((m) => (
+                <tr key={m.id}>
+                  <td>{dateTime(m.createdAt)}</td>
+                  <td><Link className="row" href={`/products/${m.productId}`}>{m.product}</Link><div className="muted small">{m.sku}</div></td>
+                  <td><TypePill type={m.type} /></td><td className="num"><Qty n={m.qtyChange} /></td>
+                  <td className="num hide-sm">{m.type === "sale" && m.unitPriceCents != null ? money(m.unitPriceCents) : m.unitCostCents != null ? money(m.unitCostCents) : "—"}</td>
+                  <td className="hide-sm">{m.location}</td><td className="hide-sm">{m.reference ?? ""}</td><td className="wrap hide-sm">{m.note ?? ""}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+            <Pager page={data.page} pages={data.pages} total={data.total} href={(p) => `/movements?${qs(p)}`} />
+          </>
+        )}
+      </div>
     </>
   );
 }

@@ -12,13 +12,13 @@ async function login(formData: FormData) {
 export default async function Login({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
   return (
-    <div className="card" style={{ maxWidth: 360, margin: "10vh auto" }}>
-      <h1>Inventario</h1>
-      {error && <p className="error">Contraseña incorrecta.</p>}
-      <form action={login} className="grid" style={{ gridTemplateColumns: "1fr" }}>
+    <div className="login"><div className="card">
+      <h1 style={{ marginBottom: 14 }}>Inventario Cano Hogar</h1>
+      {error && <div className="flash error" role="alert">Contraseña incorrecta.</div>}
+      <form action={login} className="fields" style={{ gridTemplateColumns: "1fr" }}>
         <label>Contraseña<input name="password" type="password" required autoFocus /></label>
         <button>Entrar</button>
       </form>
-    </div>
+    </div></div>
   );
 }
