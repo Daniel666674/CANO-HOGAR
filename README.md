@@ -15,7 +15,7 @@ Ready for later growth:
 ```bash
 npm install
 cp .env.example .env.local   # fill DATABASE_URL, APP_PASSWORD, SESSION_SECRET
-npm run db:push              # create tables
+npm run db:migrate           # create tables
 npm run db:seed              # optional sample data
 npm run dev
 ```
