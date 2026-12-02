@@ -6,8 +6,13 @@ import postgres from "postgres";
 import { locations } from "../src/db/schema";
 
 async function main() {
-  const url = process.env.DATABASE_URL;
-  if (!url) { console.log("DATABASE_URL not set: skipping migrations"); return; }
+  const url = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+  if (!url) {
+    // On Vercel a missing database is a deployment error, not something to skip.
+    if (process.env.VERCEL) throw new Error("No DATABASE_URL / POSTGRES_URL found: connect a database to this project.");
+    console.log("DATABASE_URL not set: skipping migrations");
+    return;
+  }
   const sql = postgres(url, { max: 1 });
   const db = drizzle(sql);
   await migrate(db, { migrationsFolder: "./drizzle" });
