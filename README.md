@@ -13,6 +13,9 @@ Inactive warehouses cannot receive goods.
 Quantities allow 3 decimals (fabric by meter or kilo); units such as `und` and `rollo` only accept whole numbers.
 
 ## Sales flow (pedidos, remisiones, cartera)
+The **Nuevo pedido** screen is POS-style (`src/components/PosOrder.tsx`): product tiles with search and category chips, tap or scan
+to add (+1), a ticket with −/+ steppers, and two buttons: **Crear y despachar** (create + dispatch in one step) or **Solo apartar**.
+
 1. **Pedido** (`confirmed`): reserves goods. If the customer has a credit limit and open balance + new order exceeds it,
    the order is refused (an admin can tick "Autorizar sobrecupo"); "available" = stock − reserved by confirmed orders. No stock movement yet.
 2. **Despacho:** one transaction creates the `sale` movements, then assigns the next remisión number (`remision_number_seq`, so a failed dispatch leaves no gap),

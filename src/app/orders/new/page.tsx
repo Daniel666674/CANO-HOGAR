@@ -2,12 +2,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser, seesFinance } from "@/lib/session";
 import { InventoryError, defaultLocationId, listLocations, listStock } from "@/lib/inventory";
-import { availability, createOrder, customerSummaries, listCustomers } from "@/lib/sales";
+import { availability, createOrder, customerSummaries, dispatchOrder, listCustomers, remisionLabel } from "@/lib/sales";
 import { parseAmount } from "@/lib/csv";
-import { money } from "@/lib/format";
 import { msg, numParam, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
-import { OrderLinesInput, type PickProduct } from "@/components/OrderLinesInput";
+import { PosOrder, type PosProduct } from "@/components/PosOrder";
 
 export const dynamic = "force-dynamic";
 
@@ -34,7 +33,12 @@ async function saveOrder(formData: FormData) {
       userId: me.id, allowPrices: fin, overrideCredit: fin && formData.get("overrideCredit") === "1",
     });
   } catch (e) { if (e instanceof InventoryError) redirect(msg("/orders/new", "error", e.message)); throw e; }
-  redirect(msg(`/orders/${id}`, "ok", "Pedido creado. La mercancía queda apartada hasta que lo despaches."));
+  if (formData.get("go") !== "dispatch") redirect(msg(`/orders/${id}`, "ok", "Pedido creado. La mercancía queda apartada hasta que lo despaches."));
+  // "Crear y despachar": the goods leave now and the remisión is numbered, in one step.
+  let n = 0, why = "";
+  try { n = await dispatchOrder({ orderId: id, userId: me.id }); } catch (e) { if (e instanceof InventoryError) why = e.message; else throw e; }
+  if (why) redirect(msg(`/orders/${id}`, "error", `El pedido quedó creado pero no se pudo despachar: ${why}`));
+  redirect(msg(`/orders/${id}`, "ok", `Despachado con ${remisionLabel(n)}. Ya puedes imprimir la remisión.`));
 }
 
 export default async function NewOrder({ searchParams }: { searchParams: SP }) {
@@ -42,54 +46,25 @@ export default async function NewOrder({ searchParams }: { searchParams: SP }) {
   const me = await requireUser();
   const fin = seesFinance(me);
   const [custs, locs, stock, avail, sums, defLoc] = await Promise.all([listCustomers(), listLocations(), listStock(), availability(), customerSummaries(), defaultLocationId()]);
-  const pre = numParam(sp.customer);
-  const preC = custs.find((c) => c.id === pre);
-  const s = preC ? sums.get(preC.id) : undefined;
-  const products: PickProduct[] = stock.filter((p) => p.active).map((p) => ({
-    id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, unit: p.unit, priceCents: fin ? p.priceCents : 0, avail: avail.get(p.id) ?? {},
+  const products: PosProduct[] = stock.filter((p) => p.active).map((p) => ({
+    id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, unit: p.unit, category: p.category,
+    priceCents: fin ? p.priceCents : 0, avail: avail.get(p.id) ?? {},
   }));
-  const locIds = [defLoc, ...locs.map((l) => l.id).filter((id) => id !== defLoc)];
 
   return (
     <>
-      <PageHead title="Nuevo pedido" sub="Aparta la mercancía para un cliente. No sale de la bodega hasta que lo despaches.">
+      <PageHead title="Nuevo pedido" sub="Toca o escanea los productos, elige el cliente y despacha.">
         <Link className="btn ghost" href="/orders">← Pedidos</Link>
       </PageHead>
       <Flash error={one(sp.error)} />
       {custs.length === 0 ? (
         <div className="card"><p>Primero crea un cliente.</p><Link className="btn" href="/customers#nuevo">Crear cliente</Link></div>
       ) : (
-        <form action={saveOrder} className="card">
-          {fin && s && (s.overdue > 0 || (preC?.creditLimitCents != null && s.open > preC.creditLimitCents)) && (
-            <div className="flash error" style={{ marginBottom: 14 }}>
-              {s.overdue > 0 && <>Este cliente tiene {money(s.overdue)} vencidos (el más antiguo hace {s.max_days} días). </>}
-              {preC?.creditLimitCents != null && s.open > preC.creditLimitCents && <>Ya superó su cupo de {money(preC.creditLimitCents)}. </>}
-              Puedes crear el pedido de todas formas.
-            </div>
-          )}
-          <div className="fields">
-            <label>Cliente
-              <select name="customerId" required defaultValue={preC?.id ?? ""}>
-                <option value="" disabled>— Elegir cliente —</option>
-                {custs.map((c) => {
-                  const x = sums.get(c.id);
-                  return <option key={c.id} value={c.id}>{c.name}{c.city ? ` · ${c.city}` : ""}{fin && x?.overdue ? " · tiene vencidos" : ""}</option>;
-                })}
-              </select>
-            </label>
-            <label>Despachar desde
-              <select name="locationId" defaultValue={defLoc}>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
-            </label>
-            <label>Orden de compra del cliente<input name="customerRef" placeholder="Opcional" /></label>
-            <label>Notas para bodega<input name="notes" placeholder="Ej. entregar en portería 2" /></label>
-          </div>
-          <h2 style={{ marginTop: 18 }}>Productos</h2>
-          <OrderLinesInput products={products} locationIds={locIds} finance={fin} initialCode={one(sp.add)} />
-          {fin && <label className="row-check" style={{ marginTop: 12 }}><input type="checkbox" name="overrideCredit" value="1" /> Autorizar sobrecupo (si el pedido supera el cupo de crédito del cliente)</label>}
-          <div style={{ marginTop: 16, display: "flex", gap: 10 }}>
-            <button>Crear pedido</button>
-            <Link className="btn ghost" href="/orders">Cancelar</Link>
-          </div>
+        <form action={saveOrder}>
+          <PosOrder products={products} finance={fin} defaultLocation={defLoc}
+            customers={custs.map((c) => ({ id: c.id, name: c.name, city: c.city, overdue: !!sums.get(c.id)?.overdue }))}
+            locations={locs.map((l) => ({ id: l.id, name: l.name }))}
+            initialCustomer={numParam(sp.customer)} initialCode={one(sp.add)} restore={!!one(sp.error)} />
         </form>
       )}
     </>

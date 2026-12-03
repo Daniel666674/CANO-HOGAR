@@ -17,6 +17,7 @@ const FAQ: [string, string][] = [
   ["¿Cómo registro un contenedor?", "En Importaciones → Nuevo contenedor. Agrega los productos según la lista de empaque, marca la llegada a puerto (desde ahí corren los 15 días) y ve marcando BL, lista de empaque y factura a medida que lleguen. Al bajar la mercancía, cuenta con el lector y confirma la recepción."],
   ["¿Qué es el costo puesto en bodega?", "El costo del proveedor más el flete y la nacionalización, repartidos según el valor de cada producto. Al recibir el contenedor se promedia con el costo de lo que ya tenías en bodega (costo promedio ponderado), así los márgenes son reales."],
   ["¿Cómo concilio el banco?", "Descarga los movimientos del banco en CSV y súbelos en Conciliación. Por cada abono el sistema sugiere el pago de cliente con el mismo valor; si no lo habías registrado, regístralo ahí mismo."],
+  ["¿Cómo hago un pedido rápido?", "En Nuevo pedido toca cada producto (cada toque suma 1) o escanéalo con el lector. Ajusta la cantidad con − y + o escríbela (por ejemplo 12,5 metros). Escribe el nombre del cliente y elígelo de la lista. «Crear y despachar» saca la mercancía y numera la remisión en un solo paso; «Solo apartar» la reserva para despacharla después."],
   ["¿Por qué no puedo registrar una venta directa?", "Toda venta pasa por un pedido y su despacho. Así la mercancía queda apartada, la remisión sale numerada sin saltos y la cartera del cliente siempre cuadra."],
   ["El pedido dice que el cliente superó su cupo.", "El cliente tiene un cupo de crédito y lo que debe más el nuevo pedido lo supera. Un administrador puede marcar «Autorizar sobrecupo» al crear el pedido, o registrar primero el pago pendiente."],
   ["Olvidé mi contraseña o quedé bloqueado.", "Tras 5 intentos fallidos el usuario se bloquea 15 minutos. Un administrador puede desbloquearte o asignarte una contraseña temporal en Usuarios; al entrar deberás crear una nueva."],
@@ -44,7 +45,7 @@ export default function Help() {
           <h2>Tu día a día</h2>
           <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
             <li>Al recibir mercancía → <Link href="/purchases">Compras</Link>.</li>
-            <li>Llega un pedido → <Link href="/orders/new">Nuevo pedido</Link>; al cargar el camión → «Despachar» e imprime la remisión.</li>
+            <li>Llega un pedido → <Link href="/orders/new">Nuevo pedido</Link>: toca o escanea los productos, elige el cliente y «Crear y despachar» (o «Solo apartar» si sale después). Imprime la remisión.</li>
             <li>Entra un pago → <Link href="/payments">Pagos</Link>; revisa la <Link href="/receivables">Cartera</Link> cada semana.</li>
             <li>Cada semana → revisa <Link href="/reorder">Por reponer</Link> y haz el pedido.</li>
             <li>Cada mes → <Link href="/count">Conteo físico</Link> de una categoría y <Link href="/reports">Reportes</Link>.</li>
