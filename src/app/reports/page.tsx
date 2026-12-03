@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { listStock, salesSummary, slowMovers, topSold, valuation } from "@/lib/inventory";
-import { daysAgoISO, int, money, todayISO } from "@/lib/format";
+import { daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, PageHead } from "@/components/ui";
 
@@ -37,10 +37,10 @@ export default async function Reports({ searchParams }: { searchParams: SP }) {
       </form>
 
       <div className="stats">
-        <div className="stat"><span>Ventas</span><b>{money(sum.revenue)}</b><small>{int(sum.salesUnits)} unidades</small></div>
+        <div className="stat"><span>Ventas</span><b>{money(sum.revenue)}</b><small>{fmtQty(sum.salesUnits)} unidades</small></div>
         <div className="stat good"><span>Margen bruto</span><b>{money(margin)}</b><small>{sum.revenue > 0 ? `${Math.round((margin / sum.revenue) * 100)}% de las ventas` : "Sin ventas"}</small></div>
-        <div className="stat"><span>Compras</span><b>{money(sum.purchaseSpend)}</b><small>{int(sum.purchaseUnits)} unidades</small></div>
-        <div className={"stat" + (sum.lossUnits ? " bad" : "")}><span>Pérdidas y daños</span><b>{money(sum.lossValue)}</b><small>{int(sum.lossUnits)} unidades en ajustes negativos</small></div>
+        <div className="stat"><span>Compras</span><b>{money(sum.purchaseSpend)}</b><small>{fmtQty(sum.purchaseUnits)} unidades</small></div>
+        <div className={"stat" + (sum.lossUnits ? " bad" : "")}><span>Pérdidas y daños</span><b>{money(sum.lossValue)}</b><small>{fmtQty(sum.lossUnits)} unidades en ajustes negativos</small></div>
       </div>
 
       <div className="grid2" style={{ marginBottom: 16 }}>
@@ -72,8 +72,8 @@ export default async function Reports({ searchParams }: { searchParams: SP }) {
         {val.length === 0 ? <Empty title="Sin inventario" /> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Categoría</th><th className="num">Productos</th><th className="num">Unidades</th><th className="num">Valor a costo</th><th className="num">Valor de venta</th></tr></thead>
-            <tbody>{val.map((v) => <tr key={v.category}><td>{v.category}</td><td className="num">{v.products}</td><td className="num">{int(v.units)}</td><td className="num">{money(v.cost)}</td><td className="num">{money(v.retail)}</td></tr>)}</tbody>
-            <tfoot><tr><td>Total</td><td className="num">{val.reduce((s, v) => s + v.products, 0)}</td><td className="num">{int(totals.units)}</td><td className="num">{money(totals.cost)}</td><td className="num">{money(totals.retail)}</td></tr></tfoot>
+            <tbody>{val.map((v) => <tr key={v.category}><td>{v.category}</td><td className="num">{v.products}</td><td className="num">{fmtQty(v.units)}</td><td className="num">{money(v.cost)}</td><td className="num">{money(v.retail)}</td></tr>)}</tbody>
+            <tfoot><tr><td>Total</td><td className="num">{val.reduce((s, v) => s + v.products, 0)}</td><td className="num">{fmtQty(totals.units)}</td><td className="num">{money(totals.cost)}</td><td className="num">{money(totals.retail)}</td></tr></tfoot>
           </table></div>
         )}
       </div>

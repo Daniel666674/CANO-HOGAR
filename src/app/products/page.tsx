@@ -1,8 +1,10 @@
+import { unitShort } from "@/lib/units";
 import Link from "next/link";
 import { listStock, stockStatus } from "@/lib/inventory";
-import { int, money } from "@/lib/format";
+import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead, StockPill } from "@/components/ui";
+import { currentUser, seesFinance } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +13,9 @@ const SORTS: Record<string, string> = { name: "Nombre", stock: "Stock (menor)", 
 
 export default async function Products({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const q = one(sp.q)?.trim().toLowerCase() ?? "", cat = one(sp.cat) ?? "", f = one(sp.f) ?? "all", sort = one(sp.sort) ?? "name";
+  const fin = seesFinance(await currentUser());
+  const sorts = fin ? SORTS : { name: SORTS.name, stock: SORTS.stock };
+  const q = one(sp.q)?.trim().toLowerCase() ?? "", cat = one(sp.cat) ?? "", f = one(sp.f) ?? "all", sort = (fin || one(sp.sort) === "stock" ? one(sp.sort) : undefined) ?? "name";
   const all = await listStock();
   const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort() as string[];
 
@@ -35,8 +39,8 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
     <>
       <PageHead title="Productos" sub={`${int(rows.length)} de ${int(all.length)} productos`}>
         <Link className="btn" href="/products/new">Nuevo producto</Link>
-        <Link className="btn ghost" href="/products/import">Importar CSV</Link>
-        <a className="btn ghost" href="/api/export/products">Exportar</a>
+        {fin && <Link className="btn ghost" href="/products/import">Importar CSV</Link>}
+        {fin && <a className="btn ghost" href="/api/export/products">Exportar</a>}
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
 
@@ -47,29 +51,31 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
         <input type="hidden" name="f" value={f} />
         <label className="grow">Buscar<input name="q" defaultValue={one(sp.q)} placeholder="Nombre, SKU, código de barras o proveedor" type="search" /></label>
         <label>Categoría<select name="cat" defaultValue={cat}><option value="">Todas</option>{cats.map((c) => <option key={c}>{c}</option>)}</select></label>
-        <label>Ordenar<select name="sort" defaultValue={sort}>{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label>Ordenar<select name="sort" defaultValue={sort}>{Object.entries(sorts).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <button>Filtrar</button>
       </form>
 
       <div className="card flush">
         {rows.length === 0 ? (
           <Empty title={all.length === 0 ? "Aún no tienes productos" : "Sin resultados"}>
-            {all.length === 0 ? <>Crea el primero o <Link href="/products/import">impórtalos desde un CSV</Link>.</> : "Prueba con otros filtros."}
+            {all.length === 0 ? (fin ? <>Crea el primero o <Link href="/products/import">impórtalos desde un CSV</Link>.</> : "Crea el primero con «Nuevo producto».") : "Prueba con otros filtros."}
           </Empty>
         ) : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Producto</th><th className="hide-sm">Categoría</th><th className="num">Stock</th><th>Estado</th><th className="num hide-sm">Costo</th><th className="num hide-sm">Precio</th><th className="num hide-sm">Margen</th><th className="num hide-sm">Valor</th></tr></thead>
+            <thead><tr><th>Producto</th><th className="hide-sm">Categoría</th><th className="num">Stock</th><th>Estado</th>{fin && <><th className="num hide-sm">Costo</th><th className="num hide-sm">Precio</th><th className="num hide-sm">Margen</th><th className="num hide-sm">Valor</th></>}</tr></thead>
             <tbody>{rows.map((p) => (
               <tr key={p.id}>
                 <td><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.barcode ? ` · ${p.barcode}` : ""}</div></td>
                 <td className="hide-sm">{p.category ?? "—"}</td>
-                <td className="num">{int(p.qty)} {p.unit}</td><td><StockPill status={stockStatus(p)} /></td>
-                <td className="num hide-sm">{money(p.costCents)}</td><td className="num hide-sm">{money(p.priceCents)}</td>
-                <td className="num hide-sm">{margin(p) < 0 ? "—" : Math.round(margin(p) * 100) + "%"}</td>
-                <td className="num hide-sm">{money(p.qty * p.costCents)}</td>
+                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td><td><StockPill status={stockStatus(p)} /></td>
+                {fin && <>
+                  <td className="num hide-sm">{money(p.costCents)}</td><td className="num hide-sm">{money(p.priceCents)}</td>
+                  <td className="num hide-sm">{margin(p) < 0 ? "—" : Math.round(margin(p) * 100) + "%"}</td>
+                  <td className="num hide-sm">{money(p.qty * p.costCents)}</td>
+                </>}
               </tr>
             ))}</tbody>
-            <tfoot><tr><td colSpan={4}>Valor a costo de esta lista</td><td className="num hide-sm" /><td className="num hide-sm" /><td className="num hide-sm" /><td className="num">{money(totalCost)}</td></tr></tfoot>
+            {fin && <tfoot><tr><td colSpan={4}>Valor a costo de esta lista</td><td className="num hide-sm" /><td className="num hide-sm" /><td className="num hide-sm" /><td className="num">{money(totalCost)}</td></tr></tfoot>}
           </table></div>
         )}
       </div>

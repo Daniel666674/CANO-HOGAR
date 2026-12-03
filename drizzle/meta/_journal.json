@@ -15,6 +15,13 @@
       "when": 1796227732641,
       "tag": "0001_suppliers_and_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796282259074,
+      "tag": "0002_users_decimals",
+      "breakpoints": true
     }
   ]
 }

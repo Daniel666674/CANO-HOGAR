@@ -1,3 +1,4 @@
+import { requireUser, requireAdmin, seesFinance } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { defaultLocationId, importProducts } from "@/lib/inventory";
 import { parseCsv } from "@/lib/csv";
@@ -6,11 +7,12 @@ import { Flash, PageHead } from "@/components/ui";
 
 async function runImport(formData: FormData) {
   "use server";
+  const me = await requireAdmin();
   const file = formData.get("file");
   const pasted = String(formData.get("text") ?? "");
   const text = file instanceof File && file.size > 0 ? await file.text() : pasted;
   if (!text.trim()) redirect("/products/import?error=" + encodeURIComponent("Sube un archivo o pega el contenido."));
-  const r = await importProducts(parseCsv(text), await defaultLocationId());
+  const r = await importProducts(parseCsv(text), await defaultLocationId(), me.id);
   const q = new URLSearchParams({ created: String(r.created), skipped: r.skipped.slice(0, 10).join(" | "), errors: r.errors.slice(0, 10).join(" | "), ns: String(r.skipped.length), ne: String(r.errors.length) });
   redirect(`/products/import?${q}`);
 }

@@ -23,7 +23,7 @@ export default async function DataPage() {
       <PageHead title="Respaldo y datos" sub="Tu información es tuya: descárgala cuando quieras y ábrela en Excel o Google Sheets." />
       <div className="stats">
         <div className="stat"><span>Productos</span><b>{int(p.n)}</b></div><div className="stat"><span>Movimientos</span><b>{int(m.n)}</b></div>
-        <div className="stat"><span>Proveedores</span><b>{int(s.n)}</b></div><div className="stat"><span>Sedes</span><b>{int(l.n)}</b></div>
+        <div className="stat"><span>Proveedores</span><b>{int(s.n)}</b></div><div className="stat"><span>Bodegas</span><b>{int(l.n)}</b></div>
         <div className="stat"><span>Último movimiento</span><b style={{ fontSize: 16 }}>{last.at ? dateTime(last.at) : "—"}</b></div>
       </div>
       <div className="card flush">

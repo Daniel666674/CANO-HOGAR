@@ -8,7 +8,7 @@ const FAQ: [string, string][] = [
   ["¿Cómo cargo todo mi catálogo de una vez?", "Productos → Importar CSV. Descarga la plantilla, llénala en Excel y súbela. Si incluyes la columna stock, se registra como compra inicial."],
   ["¿Qué pasa si cambio el precio de un producto?", "Las ventas anteriores conservan el precio con el que se hicieron, así tus reportes de margen siguen siendo correctos."],
   ["¿Puedo borrar un producto?", "No se borra, se desactiva (en su ficha). Así no pierdes el historial y puedes reactivarlo cuando quieras."],
-  ["¿Cuándo uso Traslados?", "Cuando tengas dos o más sedes. Sale de una y entra en la otra en un solo paso; nunca queda mercancía «en el aire»."],
+  ["¿Cuándo uso Traslados?", "Cuando tengas dos o más bodegas. Sale de una y entra en la otra en un solo paso; nunca queda mercancía «en el aire»."],
   ["¿Cómo conecto el lector de códigos de barras?", "Un lector USB funciona como un teclado: abre la pestaña Escáner, haz clic en el campo y escanea. Guarda el código de barras en cada producto (o usa el SKU)."],
 ];
 
@@ -25,7 +25,7 @@ export default function Help() {
             <dt><span className="pill out">Venta</span></dt><dd>Sale mercancía (resta)</dd>
             <dt><span className="pill in">Devolución</span></dt><dd>El cliente devuelve (suma)</dd>
             <dt><span className="pill adj">Ajuste</span></dt><dd>Corrección, daño o pérdida (±)</dd>
-            <dt><span className="pill adj">Traslado</span></dt><dd>Pasa de una sede a otra</dd>
+            <dt><span className="pill adj">Traslado</span></dt><dd>Pasa de una bodega a otra</dd>
           </dl>
         </div>
         <div className="card">

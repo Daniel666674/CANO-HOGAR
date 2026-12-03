@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isAdminPath } from "@/lib/auth";
+import type { Role } from "@/db/schema";
 
 const I = {
   home: "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z",
@@ -23,23 +25,24 @@ const I = {
   trend: "M3 17l6-6 4 4 8-8M15 7h6v6",
   percent: "M19 5 5 19M7 7h.01M17 17h.01",
   db: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
   help: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
 };
 type NavItem = [string, string, keyof typeof I];
 const GROUPS: { title?: string; links: NavItem[] }[] = [
   { links: [["/", "Resumen", "home"], ["/scan", "Escáner", "scan"]] },
-  { title: "Inventario", links: [["/products", "Productos", "box"], ["/categories", "Categorías", "layers"], ["/stock", "Existencias por sede", "grid"], ["/labels", "Etiquetas", "barcode"]] },
+  { title: "Inventario", links: [["/products", "Productos", "box"], ["/categories", "Categorías", "layers"], ["/stock", "Existencias por bodega", "grid"], ["/labels", "Etiquetas", "barcode"]] },
   { title: "Operaciones", links: [["/movements", "Movimientos", "swap"], ["/sales", "Ventas", "cart"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"]] },
   { title: "Abastecimiento", links: [["/reorder", "Por reponer", "alert"], ["/suppliers", "Proveedores", "truck"]] },
   { title: "Análisis", links: [["/reports", "Reportes", "chart"], ["/abc", "Análisis ABC", "trend"], ["/pricing", "Precios y márgenes", "percent"]] },
-  { title: "Administración", links: [["/locations", "Sedes", "pin"], ["/data", "Respaldo y datos", "db"], ["/help", "Ayuda", "help"]] },
+  { title: "Administración", links: [["/locations", "Bodegas", "pin"], ["/users", "Usuarios", "user"], ["/data", "Respaldo y datos", "db"], ["/help", "Ayuda", "help"]] },
 ];
 
-export function Nav() {
+export function Nav({ role }: { role: Role }) {
   const path = usePathname();
   return (
     <>
-      {GROUPS.map((g, gi) => (
+      {GROUPS.map((g) => ({ ...g, links: g.links.filter(([href]) => role === "admin" || !isAdminPath(href)) })).filter((g) => g.links.length).map((g, gi) => (
         <div className="nav-group" key={gi}>
           {g.title && <div className="nav-title">{g.title}</div>}
           {g.links.map(([href, label, icon]) => {

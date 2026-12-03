@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { listLocations, listStock, movementsPage, opsSummary, type MovementType } from "@/lib/inventory";
-import { dateTime, daysAgoISO, int, money, todayISO } from "@/lib/format";
+import { dateTime, daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format";
 import { numParam, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead, Pager, Qty, TypePill } from "@/components/ui";
 import { MovementForm } from "@/components/MovementForm";
+import { currentUser, seesFinance } from "@/lib/session";
 
 /** One reusable page for each kind of operation (ventas, compras, devoluciones, traslados, ajustes). */
 export async function OpPage(props: {
@@ -11,6 +12,7 @@ export async function OpPage(props: {
   valueLabel: string; formTitle: string; searchParams: SP; blockForm?: React.ReactNode;
 }) {
   const sp = await props.searchParams;
+  const fin = seesFinance(await currentUser());
   const from = one(sp.from) ?? daysAgoISO(29), to = one(sp.to) ?? todayISO(), q = one(sp.q), page = numParam(sp.page) ?? 1;
   const [products, locations, sum, data] = await Promise.all([
     listStock(), listLocations(), opsSummary(props.types, from, to),
@@ -21,17 +23,17 @@ export async function OpPage(props: {
   return (
     <>
       <PageHead title={props.title} sub={props.sub}>
-        <a className="btn ghost" href={`/api/export/movements?${new URLSearchParams({ from, to, types: props.types.join(",") })}`}>Exportar</a>
+        {fin && <a className="btn ghost" href={`/api/export/movements?${new URLSearchParams({ from, to, types: props.types.join(",") })}`}>Exportar</a>}
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
       <div className="stats">
         <div className="stat"><span>Registros</span><b>{int(sum.n)}</b><small>{from} → {to}</small></div>
-        <div className="stat"><span>Unidades</span><b>{int(sum.units)}</b></div>
-        <div className="stat"><span>{props.valueLabel}</span><b>{money(sum.value)}</b></div>
+        <div className="stat"><span>Cantidad</span><b>{fmtQty(sum.units)}</b><small>suma de todas las unidades</small></div>
+        {fin && <div className="stat"><span>{props.valueLabel}</span><b>{money(sum.value)}</b></div>}
       </div>
       <div className="card no-print">
         <h2>{props.formTitle}</h2>
-        {props.blockForm ?? <MovementForm products={products} locations={locations} back={props.path} kinds={props.kinds} defaultKind={props.defaultKind} />}
+        {props.blockForm ?? <MovementForm products={products} locations={locations} back={props.path} kinds={props.kinds} defaultKind={props.defaultKind} finance={fin} />}
       </div>
       <form className="filters no-print" action={props.path}>
         <label className="grow">Buscar<input type="search" name="q" defaultValue={q} placeholder="Producto, SKU o referencia" /></label>
@@ -42,7 +44,7 @@ export async function OpPage(props: {
         {data.rows.length === 0 ? <Empty title="Sin registros en este periodo" /> : (
           <>
             <div className="table-wrap"><table>
-              <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th className="num">Cant.</th><th className="num hide-sm">Valor</th><th className="hide-sm">Sede</th><th className="hide-sm">Referencia</th><th className="hide-sm">Nota</th></tr></thead>
+              <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th className="num">Cant.</th>{fin && <th className="num hide-sm">Valor</th>}<th className="hide-sm">Bodega</th><th className="hide-sm">Registró</th><th className="hide-sm">Referencia</th><th className="hide-sm">Nota</th></tr></thead>
               <tbody>{data.rows.map((m) => {
                 const unit = m.type === "sale" ? m.unitPriceCents : m.unitCostCents;
                 return (
@@ -50,8 +52,8 @@ export async function OpPage(props: {
                     <td>{dateTime(m.createdAt)}</td>
                     <td><Link className="row" href={`/products/${m.productId}`}>{m.product}</Link><div className="muted small">{m.sku}</div></td>
                     <td><TypePill type={m.type} /></td><td className="num"><Qty n={m.qtyChange} /></td>
-                    <td className="num hide-sm">{unit == null ? "—" : money(Math.abs(m.qtyChange) * unit)}</td>
-                    <td className="hide-sm">{m.location}</td><td className="hide-sm">{m.reference ?? ""}</td><td className="wrap hide-sm">{m.note ?? ""}</td>
+                    {fin && <td className="num hide-sm">{unit == null ? "—" : money(Math.abs(m.qtyChange) * unit)}</td>}
+                    <td className="hide-sm">{m.location}</td><td className="hide-sm">{m.userName ?? "—"}</td><td className="hide-sm">{m.reference ?? ""}</td><td className="wrap hide-sm">{m.note ?? ""}</td>
                   </tr>
                 );
               })}</tbody>

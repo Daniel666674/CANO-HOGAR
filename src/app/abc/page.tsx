@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { abcAnalysis } from "@/lib/inventory";
-import { daysAgoISO, int, money, todayISO } from "@/lib/format";
+import { daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, PageHead } from "@/components/ui";
 
@@ -33,8 +33,8 @@ export default async function Abc({ searchParams }: { searchParams: SP }) {
             <tbody>{ranked.map((r, i) => (
               <tr key={r.id}>
                 <td className="muted">{i + 1}</td><td><Link className="row" href={`/products/${r.id}`}>{r.name}</Link><div className="muted small">{r.sku}</div></td>
-                <td><span className={"pill " + tone[r.cls]}>{r.cls}</span></td><td className="num">{int(r.units)}</td><td className="num">{money(r.revenue)}</td>
-                <td className="num hide-sm">{(r.share * 100).toFixed(1)}%</td><td className="num">{int(r.qty)}</td>
+                <td><span className={"pill " + tone[r.cls]}>{r.cls}</span></td><td className="num">{fmtQty(r.units)}</td><td className="num">{money(r.revenue)}</td>
+                <td className="num hide-sm">{(r.share * 100).toFixed(1)}%</td><td className="num">{fmtQty(r.qty)}</td>
                 <td className="num hide-sm">{r.daysLeft == null ? "—" : r.daysLeft > 365 ? "+365" : r.daysLeft}</td>
               </tr>
             ))}</tbody>

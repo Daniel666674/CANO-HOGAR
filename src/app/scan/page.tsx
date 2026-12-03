@@ -1,7 +1,8 @@
+import { unitShort } from "@/lib/units";
 import Link from "next/link";
 import { addMovement } from "@/lib/movement-action";
 import { defaultLocationId, findByCode, getProduct, listLocations, stockByLocation, stockStatus } from "@/lib/inventory";
-import { int, money } from "@/lib/format";
+import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Flash, PageHead, StockPill } from "@/components/ui";
 
@@ -33,7 +34,7 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
             <Link className="btn ghost sm" href={`/products/${p.id}`}>Ver ficha</Link>
           </div>
           <div className="stats" style={{ marginBottom: 14 }}>
-            <div className={"stat" + (stockStatus(p) === "ok" ? "" : stockStatus(p) === "low" ? " warn" : " bad")}><span>En stock</span><b>{int(p.qty)} {p.unit}</b><small><StockPill status={stockStatus(p)} /></small></div>
+            <div className={"stat" + (stockStatus(p) === "ok" ? "" : stockStatus(p) === "low" ? " warn" : " bad")}><span>En stock</span><b>{fmtQty(p.qty)} {unitShort(p.unit)}</b><small><StockPill status={stockStatus(p)} /></small></div>
             <div className="stat"><span>Precio</span><b>{money(p.priceCents)}</b></div>
             {locs.length > 1 && per.map((l) => <div className="stat" key={l.id}><span>{l.name}</span><b>{l.qty}</b></div>)}
           </div>
@@ -41,8 +42,8 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
             <form action={addMovement} className="fields">
               <input type="hidden" name="back" value={`${back}?code=${encodeURIComponent(code!)}`} />
               <input type="hidden" name="productId" value={p.id} />
-              {locs.length > 1 ? <label>Sede<select name="locationId">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label> : <input type="hidden" name="locationId" value={locId} />}
-              <label>Cantidad<input name="quantity" type="number" min="1" step="1" defaultValue={1} required inputMode="numeric" style={{ fontSize: 20 }} /></label>
+              {locs.length > 1 ? <label>Bodega<select name="locationId">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label> : <input type="hidden" name="locationId" value={locId} />}
+              <label>Cantidad<input name="quantity" type="number" min="0.001" step="any" defaultValue={1} required inputMode="decimal" style={{ fontSize: 20 }} /></label>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button name="kind" value="sale" style={{ minHeight: 48 }}>Vender</button>
                 <button name="kind" value="purchase" className="ghost" style={{ minHeight: 48 }}>Recibir (compra)</button>

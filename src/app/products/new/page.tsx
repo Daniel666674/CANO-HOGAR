@@ -1,3 +1,4 @@
+import { currentUser, requireUser, seesFinance } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { products } from "@/db/schema";
@@ -9,11 +10,12 @@ import { ProductFields } from "@/components/ProductFields";
 
 async function createProduct(formData: FormData) {
   "use server";
+  const me = await requireUser();
   const parsed = productSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) redirect(msg("/products/new", "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
   let id: number;
   try {
-    [{ id }] = await db.insert(products).values(toRow(parsed.data)).returning({ id: products.id });
+    [{ id }] = await db.insert(products).values(toRow(parsed.data, seesFinance(me))).returning({ id: products.id });
   } catch {
     redirect(msg("/products/new", "error", "Ese SKU o código de barras ya existe"));
   }
@@ -22,13 +24,14 @@ async function createProduct(formData: FormData) {
 
 export default async function NewProduct({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
+  const fin = seesFinance(await currentUser());
   return (
     <>
       <PageHead title="Nuevo producto" />
       <Flash error={one(sp.error)} />
       <div className="card">
         <form action={createProduct} className="fields">
-          <ProductFields suppliers={await listSuppliers()} />
+          <ProductFields suppliers={await listSuppliers()} finance={fin} />
           <button>Guardar producto</button>
         </form>
       </div>

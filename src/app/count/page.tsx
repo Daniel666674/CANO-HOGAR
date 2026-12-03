@@ -1,6 +1,9 @@
+import { requireUser } from "@/lib/session";
+import { allowsDecimals, unitShort } from "@/lib/units";
+import { fmtQty } from "@/lib/format";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { applyCount, listLocations, listStock } from "@/lib/inventory";
+import { InventoryError, applyCount, listLocations, listStock } from "@/lib/inventory";
 import { msg, numParam, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 
@@ -8,15 +11,21 @@ export const dynamic = "force-dynamic";
 
 async function submitCount(formData: FormData) {
   "use server";
+  const me = await requireUser();
   const locationId = Number(formData.get("locationId"));
   const counts = [...formData.entries()]
     .filter(([k, v]) => k.startsWith("c_") && String(v).trim() !== "")
-    .map(([k, v]) => ({ productId: Number(k.slice(2)), counted: Number(v) }));
-  const bad = counts.some((c) => !Number.isInteger(c.counted) || c.counted < 0);
-  if (bad) redirect(msg(`/count?loc=${locationId}`, "error", "Las cantidades contadas deben ser números enteros, 0 o más."));
-  const r = await applyCount(locationId, counts);
+    .map(([k, v]) => ({ productId: Number(k.slice(2)), counted: Number(String(v).replace(",", ".")) }));
+  const back = `/count?loc=${locationId}`;
+  if (counts.some((c) => !Number.isFinite(c.counted) || c.counted < 0)) redirect(msg(back, "error", "Las cantidades contadas deben ser números, 0 o más."));
+  const byId = new Map((await listStock(locationId)).map((p) => [p.id, p]));
+  const whole = counts.find((c) => !Number.isInteger(c.counted) && !allowsDecimals(byId.get(c.productId)?.unit ?? "und"));
+  if (whole) redirect(msg(back, "error", `«${byId.get(whole.productId)?.name}» se cuenta en números enteros.`));
+  let r: Awaited<ReturnType<typeof applyCount>>;
+  try { r = await applyCount(locationId, counts, me.id); }
+  catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
   revalidatePath("/", "layout");
-  redirect(msg(`/count?loc=${locationId}`, "ok", r.adjusted === 0 ? "Conteo guardado: no hubo diferencias." : `Conteo aplicado: ${r.adjusted} productos ajustados (${r.units} unidades de diferencia).`));
+  redirect(msg(back, "ok", r.adjusted === 0 ? "Conteo guardado: no hubo diferencias." : `Conteo aplicado: ${r.adjusted} productos ajustados (diferencia total ${fmtQty(r.units)}).`));
 }
 
 export default async function CountPage({ searchParams }: { searchParams: SP }) {
@@ -33,7 +42,7 @@ export default async function CountPage({ searchParams }: { searchParams: SP }) 
       <PageHead title="Conteo físico" sub="Cuenta lo que hay en la estantería. Solo se ajustan los productos cuya cantidad escribas y difiera del sistema." />
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
       <form className="filters" action="/count">
-        {locations.length > 1 && <label>Sede<select name="loc" defaultValue={locationId}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
+        {locations.length > 1 && <label>Bodega<select name="loc" defaultValue={locationId}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
         <label>Categoría<select name="cat" defaultValue={cat ?? ""}><option value="">Todas</option>{cats.map((c) => <option key={c}>{c}</option>)}</select></label>
         <button className="ghost">Filtrar</button>
       </form>
@@ -46,8 +55,8 @@ export default async function CountPage({ searchParams }: { searchParams: SP }) 
               <tbody>{shown.map((p) => (
                 <tr key={p.id}>
                   <td><b>{p.name}</b><div className="muted small">{p.sku}</div></td><td>{p.category ?? "—"}</td>
-                  <td className="num">{p.qty}</td>
-                  <td className="num"><input name={`c_${p.id}`} type="number" min="0" step="1" inputMode="numeric" placeholder="—" style={{ maxWidth: 110, textAlign: "right" }} aria-label={`Contado de ${p.name}`} /></td>
+                  <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td>
+                  <td className="num"><input name={`c_${p.id}`} type="number" min="0" step={allowsDecimals(p.unit) ? "any" : "1"} inputMode="decimal" placeholder="—" style={{ maxWidth: 110, textAlign: "right" }} aria-label={`Contado de ${p.name}`} /></td>
                 </tr>
               ))}</tbody>
             </table></div>

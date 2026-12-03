@@ -1,7 +1,8 @@
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { locations, products, stockMovements, suppliers, movementType } from "@/db/schema";
+import { locations, products, stockMovements, suppliers, movementType, users } from "@/db/schema";
 import { parseAmount } from "@/lib/csv";
+import { allowsDecimals, normalizeUnit, round3, unitShort } from "@/lib/units";
 
 export type MovementType = (typeof movementType.enumValues)[number];
 
@@ -26,7 +27,7 @@ const dayRange = (from?: string, to?: string): SQL[] => {
 
 async function currentStock(tx: Tx, productId: number, locationId: number) {
   const [row] = await tx
-    .select({ qty: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::int` })
+    .select({ qty: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8` })
     .from(stockMovements)
     .where(and(eq(stockMovements.productId, productId), eq(stockMovements.locationId, locationId)));
   return row.qty;
@@ -42,32 +43,38 @@ export interface MovementInput {
   unitPriceCents?: number | null;
   reference?: string | null;
   note?: string | null;
+  /** Who recorded it. */
+  userId?: number | null;
 }
 
+const fmt = (n: number) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 3 }).format(n);
+
 async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) {
-  if (!Number.isInteger(m.quantity) || m.quantity === 0) {
-    throw new InventoryError("La cantidad debe ser un número entero distinto de cero.");
-  }
+  const q = round3(m.quantity);
+  if (!Number.isFinite(q) || q === 0) throw new InventoryError("La cantidad debe ser un número distinto de cero.");
   let delta: number;
-  if (m.type === "adjustment") delta = m.quantity;
+  if (m.type === "adjustment") delta = q;
   else {
-    if (m.quantity < 0) throw new InventoryError("La cantidad debe ser positiva.");
-    delta = m.quantity * SIGN[m.type];
+    if (q < 0) throw new InventoryError("La cantidad debe ser positiva.");
+    delta = q * SIGN[m.type];
   }
 
   // Lock the product row so concurrent movements for it are serialized.
   const [prod] = await tx
-    .select({ cost: products.costCents, price: products.priceCents, active: products.active })
+    .select({ cost: products.costCents, price: products.priceCents, active: products.active, unit: products.unit })
     .from(products).where(eq(products.id, m.productId)).for("update");
   if (!prod) throw new InventoryError("Producto no encontrado.");
+  if (!allowsDecimals(prod.unit) && !Number.isInteger(q)) {
+    throw new InventoryError(`Este producto se maneja por ${unitShort(prod.unit)}: la cantidad debe ser un número entero.`);
+  }
 
   const [loc] = await tx.select({ id: locations.id }).from(locations).where(eq(locations.id, m.locationId));
-  if (!loc) throw new InventoryError("Sede no encontrada.");
+  if (!loc) throw new InventoryError("Bodega no encontrada.");
 
   if (delta < 0) {
     const have = await currentStock(tx, m.productId, m.locationId);
-    if (have + delta < 0) {
-      throw new InventoryError(`Stock insuficiente: hay ${have} y se intentó sacar ${-delta}.`);
+    if (round3(have + delta) < 0) {
+      throw new InventoryError(`Stock insuficiente: hay ${fmt(have)} ${unitShort(prod.unit)} y se intentó sacar ${fmt(-delta)}.`);
     }
   }
 
@@ -87,6 +94,7 @@ async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) 
     reference: m.reference || null,
     note: m.note || null,
     transferGroup: transferGroup ?? null,
+    userId: m.userId ?? null,
   });
 }
 
@@ -96,13 +104,13 @@ export function recordMovement(m: MovementInput) {
 
 export function transferStock(args: {
   productId: number; fromLocationId: number; toLocationId: number; quantity: number;
-  reference?: string | null; note?: string | null;
+  reference?: string | null; note?: string | null; userId?: number | null;
 }) {
   if (args.fromLocationId === args.toLocationId) {
     throw new InventoryError("El origen y el destino deben ser distintos.");
   }
   const group = crypto.randomUUID();
-  const base = { productId: args.productId, quantity: args.quantity, reference: args.reference, note: args.note };
+  const base = { productId: args.productId, quantity: args.quantity, reference: args.reference, note: args.note, userId: args.userId };
   return db.transaction(async (tx) => {
     await insertMovement(tx, { ...base, locationId: args.fromLocationId, type: "transfer_out" }, group);
     await insertMovement(tx, { ...base, locationId: args.toLocationId, type: "transfer_in" }, group);
@@ -113,7 +121,7 @@ export function transferStock(args: {
 
 /** One row per product with stock summed over all locations (or one location). */
 export async function listStock(locationId?: number) {
-  const qty = sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::int`;
+  const qty = sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8`;
   const join = locationId
     ? and(eq(stockMovements.productId, products.id), eq(stockMovements.locationId, locationId))
     : eq(stockMovements.productId, products.id);
@@ -137,7 +145,7 @@ export const stockStatus = (p: Pick<StockRow, "qty" | "reorderPoint">): StockSta
   p.qty <= 0 ? "out" : p.qty <= p.reorderPoint ? "low" : "ok";
 
 /** Suggested order quantity: bring stock up to twice the minimum (at least 1). */
-export const suggestOrder = (p: { qty: number; reorderPoint: number }) => Math.max(p.reorderPoint * 2 - p.qty, 1);
+export const suggestOrder = (p: { qty: number; reorderPoint: number }) => round3(Math.max(p.reorderPoint * 2 - p.qty, 1));
 
 export async function getProduct(id: number) {
   return (await listStock()).find((p) => p.id === id) ?? null;
@@ -153,7 +161,7 @@ export async function findByCode(code: string) {
 }
 
 export async function stockByLocation(productId: number) {
-  const qty = sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::int`;
+  const qty = sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8`;
   return db
     .select({ id: locations.id, name: locations.name, active: locations.active, qty })
     .from(locations)
@@ -189,11 +197,13 @@ export async function movementsPage(f: MovementFilter) {
       id: stockMovements.id, createdAt: stockMovements.createdAt, type: stockMovements.type,
       qtyChange: stockMovements.qtyChange, unitCostCents: stockMovements.unitCostCents,
       unitPriceCents: stockMovements.unitPriceCents, reference: stockMovements.reference, note: stockMovements.note,
-      productId: products.id, sku: products.sku, product: products.name, location: locations.name,
+      productId: products.id, sku: products.sku, product: products.name, unit: products.unit, location: locations.name,
+      userName: users.name,
     })
     .from(stockMovements)
     .innerJoin(products, eq(products.id, stockMovements.productId))
     .innerJoin(locations, eq(locations.id, stockMovements.locationId))
+    .leftJoin(users, eq(users.id, stockMovements.userId))
     .where(where)
     .orderBy(desc(stockMovements.createdAt), desc(stockMovements.id))
     .limit(pageSize).offset((page - 1) * pageSize);
@@ -209,7 +219,7 @@ export const listSuppliers = (includeInactive = false) =>
 
 export async function defaultLocationId() {
   const [l] = await listLocations();
-  if (!l) throw new InventoryError("No hay sedes activas.");
+  if (!l) throw new InventoryError("No hay bodegas activas.");
   return l.id;
 }
 
@@ -218,8 +228,8 @@ export async function defaultLocationId() {
 export async function dailySeries(days = 14) {
   const rows = await db.execute<{ day: string; in_qty: number; out_qty: number }>(sql`
     select to_char(${localTs}::date, 'YYYY-MM-DD') as day,
-           coalesce(sum(case when qty_change > 0 then qty_change else 0 end), 0)::int as in_qty,
-           coalesce(sum(case when qty_change < 0 then -qty_change else 0 end), 0)::int as out_qty
+           coalesce(sum(case when qty_change > 0 then qty_change else 0 end), 0)::float8 as in_qty,
+           coalesce(sum(case when qty_change < 0 then -qty_change else 0 end), 0)::float8 as out_qty
     from ${stockMovements}
     where ${localTs}::date >= (now() at time zone 'America/Bogota')::date - ${days - 1}::int
     group by 1`);
@@ -236,12 +246,12 @@ export async function salesSummary(from?: string, to?: string) {
   const conds = and(...dayRange(from, to));
   const [row] = await db
     .select({
-      salesUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'sale' then -${stockMovements.qtyChange} else 0 end), 0)::int`,
+      salesUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'sale' then -${stockMovements.qtyChange} else 0 end), 0)::float8`,
       revenue: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'sale' then -${stockMovements.qtyChange} * coalesce(${stockMovements.unitPriceCents}, 0) else 0 end), 0)::float8`,
       cogs: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'sale' then -${stockMovements.qtyChange} * coalesce(${stockMovements.unitCostCents}, 0) else 0 end), 0)::float8`,
-      purchaseUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'purchase' then ${stockMovements.qtyChange} else 0 end), 0)::int`,
+      purchaseUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'purchase' then ${stockMovements.qtyChange} else 0 end), 0)::float8`,
       purchaseSpend: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'purchase' then ${stockMovements.qtyChange} * coalesce(${stockMovements.unitCostCents}, 0) else 0 end), 0)::float8`,
-      lossUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'adjustment' and ${stockMovements.qtyChange} < 0 then -${stockMovements.qtyChange} else 0 end), 0)::int`,
+      lossUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'adjustment' and ${stockMovements.qtyChange} < 0 then -${stockMovements.qtyChange} else 0 end), 0)::float8`,
       lossValue: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'adjustment' and ${stockMovements.qtyChange} < 0 then -${stockMovements.qtyChange} * coalesce(${stockMovements.unitCostCents}, 0) else 0 end), 0)::float8`,
     })
     .from(stockMovements).where(conds);
@@ -249,7 +259,7 @@ export async function salesSummary(from?: string, to?: string) {
 }
 
 export async function topSold(from?: string, to?: string, limit = 10) {
-  const units = sql<number>`sum(-${stockMovements.qtyChange})::int`;
+  const units = sql<number>`sum(-${stockMovements.qtyChange})::float8`;
   return db
     .select({
       id: products.id, sku: products.sku, name: products.name, units,
@@ -285,14 +295,14 @@ export function valuation(stock: StockRow[]) {
 /* ───────────────────────── Physical count ───────────────────────── */
 
 /** Turns counted quantities into adjustment movements for the differences only. */
-export async function applyCount(locationId: number, counts: { productId: number; counted: number }[]) {
+export async function applyCount(locationId: number, counts: { productId: number; counted: number }[], userId?: number | null) {
   const current = new Map((await listStock(locationId)).map((p) => [p.id, p.qty]));
   let adjusted = 0, units = 0;
   for (const c of counts) {
-    if (!Number.isInteger(c.counted) || c.counted < 0) continue;
-    const diff = c.counted - (current.get(c.productId) ?? 0);
+    if (!Number.isFinite(c.counted) || c.counted < 0) continue;
+    const diff = round3(round3(c.counted) - (current.get(c.productId) ?? 0));
     if (diff === 0) continue;
-    await recordMovement({ productId: c.productId, locationId, type: "adjustment", quantity: diff, reference: "Conteo físico", note: `Contado: ${c.counted}` });
+    await recordMovement({ productId: c.productId, locationId, type: "adjustment", quantity: diff, reference: "Conteo físico", note: `Contado: ${fmt(c.counted)}`, userId });
     adjusted++; units += Math.abs(diff);
   }
   return { adjusted, units };
@@ -316,7 +326,7 @@ const ALIASES: Record<string, string[]> = {
 
 export const IMPORT_HEADERS = ["sku", "nombre", "categoria", "unidad", "costo", "precio", "stock_minimo", "codigo_de_barras", "stock", "proveedor"];
 
-export async function importProducts(table: string[][], locationId: number) {
+export async function importProducts(table: string[][], locationId: number, userId?: number | null) {
   const result = { created: 0, skipped: [] as string[], errors: [] as string[] };
   if (table.length < 2) { result.errors.push("El archivo no tiene filas de datos."); return result; }
   const header = table[0].map(norm);
@@ -334,10 +344,14 @@ export async function importProducts(table: string[][], locationId: number) {
     if (!sku || !name) { result.errors.push(`Fila ${line}: falta SKU o nombre.`); continue; }
     if (existing.has(sku.toLowerCase())) { result.skipped.push(`${sku} (ya existe)`); continue; }
     const cost = parseAmount(get(r, "cost")), price = parseAmount(get(r, "price"));
-    const reorder = Number(get(r, "reorder") || 0), stock = Number(get(r, "stock") || 0);
-    if ([cost, price].some(Number.isNaN) || !Number.isInteger(reorder) || reorder < 0 || !Number.isInteger(stock) || stock < 0) {
+    const reorder = round3(parseAmount(get(r, "reorder") || "0")), stock = round3(parseAmount(get(r, "stock") || "0"));
+    if ([cost, price, reorder, stock].some(Number.isNaN) || reorder < 0 || stock < 0) {
       result.errors.push(`Fila ${line} (${sku}): costo, precio, mínimo o stock inválidos.`); continue;
     }
+    const rawUnit = get(r, "unit");
+    const unit = rawUnit ? normalizeUnit(rawUnit) : "und";
+    if (!unit) { result.errors.push(`Fila ${line} (${sku}): unidad «${rawUnit}» no reconocida. Usa metro, kilo, m2, rollo, unidad o paquete.`); continue; }
+    if (!allowsDecimals(unit) && !Number.isInteger(stock)) { result.errors.push(`Fila ${line} (${sku}): el stock en ${unit} debe ser un número entero.`); continue; }
     let supplierId: number | null = null;
     const sup = get(r, "supplier");
     if (sup) {
@@ -349,12 +363,12 @@ export async function importProducts(table: string[][], locationId: number) {
     }
     try {
       const [p] = await db.insert(products).values({
-        sku, name, category: get(r, "category") || null, unit: get(r, "unit") || "und",
+        sku, name, category: get(r, "category") || null, unit,
         costCents: Math.round(cost * 100), priceCents: Math.round(price * 100), reorderPoint: reorder,
         barcode: get(r, "barcode") || null, supplierId,
       }).returning();
       existing.add(sku.toLowerCase());
-      if (stock > 0) await recordMovement({ productId: p.id, locationId, type: "purchase", quantity: stock, reference: "Importación", note: "Stock inicial" });
+      if (stock > 0) await recordMovement({ productId: p.id, locationId, type: "purchase", quantity: stock, reference: "Importación", note: "Stock inicial", userId });
       result.created++;
     } catch {
       result.errors.push(`Fila ${line} (${sku}): no se pudo guardar (¿código de barras repetido?).`);
@@ -370,7 +384,7 @@ export async function opsSummary(types: MovementType[], from?: string, to?: stri
   const [r] = await db
     .select({
       n: sql<number>`count(*)::int`,
-      units: sql<number>`coalesce(sum(abs(${stockMovements.qtyChange})), 0)::int`,
+      units: sql<number>`coalesce(sum(abs(${stockMovements.qtyChange})), 0)::float8`,
       value: sql<number>`coalesce(sum(abs(${stockMovements.qtyChange}) * coalesce(case when ${stockMovements.type} = 'sale' then ${stockMovements.unitPriceCents} else ${stockMovements.unitCostCents} end, 0)), 0)::float8`,
     })
     .from(stockMovements)
@@ -382,7 +396,7 @@ export async function opsSummary(types: MovementType[], from?: string, to?: stri
 export async function stockMatrix() {
   const [prods, locs, cells] = await Promise.all([
     listStock(), listLocations(true),
-    db.select({ productId: stockMovements.productId, locationId: stockMovements.locationId, qty: sql<number>`sum(${stockMovements.qtyChange})::int` })
+    db.select({ productId: stockMovements.productId, locationId: stockMovements.locationId, qty: sql<number>`sum(${stockMovements.qtyChange})::float8` })
       .from(stockMovements).groupBy(stockMovements.productId, stockMovements.locationId),
   ]);
   const cell = new Map(cells.map((c) => [`${c.productId}:${c.locationId}`, c.qty]));

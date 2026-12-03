@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { db, sql } from "../src/db";
-import { locations, products, stockMovements } from "../src/db/schema";
+import { locations, products, stockMovements, users } from "../src/db/schema";
+import { hashPassword, verifyPassword } from "../src/lib/password";
+import { isAdminPath, makeSessionToken, readSession } from "../src/lib/auth";
+import { normalizeUnit } from "../src/lib/units";
 import { parseAmount, parseCsv, toCsv } from "../src/lib/csv";
 import {
   InventoryError, applyCount, findByCode, importProducts, listStock, movementsPage, recordMovement,
@@ -75,6 +78,40 @@ async function main() {
   const one = (await listStock()).find((r) => r.sku === `I1-${tag}`)!;
   assert.equal(one.qty, 5); assert.equal(one.costCents, 100000); assert.equal(one.supplierName, `Prov ${tag}`);
   assert.equal((await importProducts([["x"]], a.id)).errors.length, 1);
+
+  // decimals: fabric by meters, whole numbers enforced for units
+  const [m] = await db.insert(products).values({ sku: "M" + tag, name: "Tela", unit: "m", costCents: 500000, priceCents: 800000 }).returning();
+  const mq = async () => (await listStock(a.id)).find((r) => r.id === m.id)!.qty;
+  await recordMovement({ productId: m.id, locationId: a.id, type: "purchase", quantity: 120.5 });
+  await recordMovement({ productId: m.id, locationId: a.id, type: "sale", quantity: 0.1 });
+  await recordMovement({ productId: m.id, locationId: a.id, type: "sale", quantity: 0.2 });
+  assert.equal(await mq(), 120.2, "decimal arithmetic is exact");
+  await assert.rejects(recordMovement({ productId: m.id, locationId: a.id, type: "sale", quantity: 120.201 }), InventoryError);
+  await recordMovement({ productId: m.id, locationId: a.id, type: "sale", quantity: 120.2 });
+  assert.equal(await mq(), 0);
+  await assert.rejects(recordMovement({ productId: p.id, locationId: a.id, type: "purchase", quantity: 1.5 }), /número entero/);
+  const rc = await applyCount(a.id, [{ productId: m.id, counted: 33.25 }]);
+  assert.equal(rc.adjusted, 1); assert.equal(await mq(), 33.25);
+  const imp2 = await importProducts(parseCsv(`sku;nombre;unidad;stock\nK1-${tag};Sherpa;Kilos;12,5\nK2-${tag};Cobija;unidad;1,5\nK3-${tag};Raro;galón;1\n`), a.id);
+  assert.equal(imp2.created, 1); assert.equal(imp2.errors.length, 2);
+  assert.equal((await listStock()).find((r) => r.sku === `K1-${tag}`)!.qty, 12.5);
+  assert.equal(normalizeUnit("Metros"), "m"); assert.equal(normalizeUnit("m²"), "m2"); assert.equal(normalizeUnit("x"), null);
+
+  // who recorded it
+  const [u] = await db.insert(users).values({ name: "Tester", username: "t" + tag, passwordHash: hashPassword("secreto123") }).returning();
+  await recordMovement({ productId: m.id, locationId: a.id, type: "sale", quantity: 1, userId: u.id });
+  assert.equal((await movementsPage({ productId: m.id, pageSize: 1 })).rows[0].userName, "Tester");
+
+  // passwords and sessions
+  assert.ok(verifyPassword("secreto123", u.passwordHash)); assert.ok(!verifyPassword("otra", u.passwordHash));
+  assert.notEqual(hashPassword("x"), hashPassword("x"), "salted");
+  const tok = await makeSessionToken({ uid: u.id, name: "Tester", role: "bodega" });
+  assert.equal((await readSession(tok))?.uid, u.id);
+  assert.equal(await readSession(tok.slice(0, -2) + "00"), null, "tampered signature rejected");
+  const [body, sig] = tok.split(".");
+  const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, "base64url").toString()), role: "admin" })).toString("base64url");
+  assert.equal(await readSession(`${forged}.${sig}`), null, "role cannot be changed without the secret");
+  assert.ok(isAdminPath("/reports") && isAdminPath("/users") && isAdminPath("/api/export/products") && !isAdminPath("/products") && !isAdminPath("/api/export/template"));
 
   console.log("OK: all tests passed");
   await sql.end();

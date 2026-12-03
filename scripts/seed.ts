@@ -1,45 +1,54 @@
 // Demo data for local development only. Never run against production.
+// Textiles sold to manufacturers: fabric by meter or kilo, blankets and rugs by unit.
 import { db, sql } from "../src/db";
-import { locations, products, stockMovements, suppliers } from "../src/db/schema";
+import { locations, products, stockMovements, suppliers, users } from "../src/db/schema";
+import { hashPassword } from "../src/lib/password";
 
 async function main() {
-  const [loc] = await db.insert(locations).values({ name: "Principal" }).onConflictDoNothing().returning();
+  const [loc] = await db.insert(locations).values({ name: "Bodega Medellín" }).onConflictDoNothing().returning();
   const locId = loc?.id ?? (await db.select().from(locations))[0].id;
+  await db.insert(users).values([
+    { name: "Administrador", username: "admin", role: "admin", passwordHash: hashPassword("demo1234") },
+    { name: "Jesús", username: "jesus", role: "bodega", passwordHash: hashPassword("bodega1234") },
+  ]).onConflictDoNothing();
   const sup = await db.insert(suppliers).values([
-    { name: "Textiles del Norte", phone: "300 111 2233", email: "ventas@textilesnorte.co" },
-    { name: "Hogar & Cocina SAS", phone: "310 444 5566" },
+    { name: "Shaoxing Textile Co.", email: "sales@shaoxing-textile.example", notes: "China · contenedores por Buenaventura" },
+    { name: "Panipat Home Textiles", email: "export@panipat.example", notes: "India" },
   ]).onConflictDoNothing().returning();
   const [s1, s2] = sup;
 
+  // sku, name, category, unit, cost, price, minimum, stock
   const items = [
-    ["ALM-001", "Almohada clásica", "Dormitorio", 18000, 35000, 5, 40, s1],
-    ["SAB-002", "Juego de sábanas queen", "Dormitorio", 45000, 89000, 4, 9, s1],
-    ["COB-003", "Cobija térmica", "Dormitorio", 52000, 99000, 3, 6, s1],
-    ["OLL-004", "Olla a presión 6L", "Cocina", 60000, 119000, 2, 14, s2],
-    ["SAR-005", "Sartén antiadherente 28cm", "Cocina", 28000, 59900, 4, 3, s2],
-    ["CUB-006", "Set cubiertos 24 piezas", "Cocina", 32000, 69900, 3, 18, s2],
-    ["TOA-007", "Toalla de baño", "Baño", 12000, 24900, 10, 60, s1],
-    ["CES-008", "Cesta organizadora", "Organización", 9000, 19900, 6, 0, null],
-    ["VAS-009", "Vaso de vidrio x6", "Cocina", 14000, 29900, 5, 33, s2],
-    ["COR-010", "Cortina blackout", "Decoración", 38000, 79000, 3, 8, s1],
+    ["TEL-POL-001", "Tela polar antipilling gris", "Telas", "m", 6800, 9900, 300, 1250.5, s1],
+    ["TEL-MIC-002", "Microfibra estampada 1,50 m", "Telas", "m", 4200, 6500, 500, 380, s1],
+    ["TEL-SHE-003", "Sherpa crudo", "Telas", "kg", 21000, 28500, 80, 214.75, s1],
+    ["TEL-JAC-004", "Jacquard tapicería azul", "Telas", "rollo", 410000, 560000, 6, 18, s1],
+    ["COB-FLA-005", "Cobija flannel doble", "Cobijas", "und", 24000, 33900, 60, 240, s1],
+    ["COB-COR-006", "Cobija coreana king 3 kg", "Cobijas", "und", 58000, 79000, 40, 25, s1],
+    ["ALF-SHA-007", "Alfombra shaggy 1,60 × 2,30", "Alfombras", "und", 95000, 135000, 15, 31, s2],
+    ["ALF-YUT-008", "Alfombra yute natural", "Alfombras", "m2", 32000, 46000, 50, 0, s2],
+    ["TOA-ALG-009", "Toalla algodón 500 g", "Terminados", "paq", 52000, 69000, 20, 64, s2],
   ] as const;
 
   const now = Date.now();
-  for (const [sku, name, category, cost, price, reorder, stock, s] of items) {
+  for (const [sku, name, category, unit, cost, price, reorder, stock, s] of items) {
     const [p] = await db.insert(products).values({
-      sku, name, category, costCents: cost * 100, priceCents: price * 100, reorderPoint: reorder, supplierId: s?.id ?? null,
+      sku, name, category, unit, costCents: cost * 100, priceCents: price * 100, reorderPoint: reorder, supplierId: s?.id ?? null,
     }).onConflictDoNothing().returning();
     if (!p || stock === 0) continue;
-    const bought = stock + 25; // bought more, sold some over the last 2 weeks
-    await db.insert(stockMovements).values({ productId: p.id, locationId: locId, type: "purchase", qtyChange: bought, unitCostCents: cost * 100, reference: "FC-1001", note: "Stock inicial", createdAt: new Date(now - 20 * 864e5) });
-    let left = bought - stock, d = 13;
+    const dec = ["m", "kg", "m2"].includes(unit);
+    const bought = dec ? Math.round((stock * 1.3 + 5) * 100) / 100 : Math.round(stock * 1.3 + 5); // bought more, sold some over the last 2 weeks
+    await db.insert(stockMovements).values({ productId: p.id, locationId: locId, type: "purchase", qtyChange: bought, unitCostCents: cost * 100, reference: "CONT-MSKU-2207", note: "Stock inicial", createdAt: new Date(now - 20 * 864e5) });
+    let left = Math.round((bought - stock) * 100) / 100, d = 13;
     while (left > 0 && d >= 0) {
-      const q = Math.min(left, 1 + ((d * 7 + sku.length) % 4));
-      await db.insert(stockMovements).values({ productId: p.id, locationId: locId, type: "sale", qtyChange: -q, unitCostCents: cost * 100, unitPriceCents: price * 100, createdAt: new Date(now - d * 864e5 - (d % 5) * 3.6e6) });
-      left -= q; d -= 1 + (d % 3);
+      const step = dec ? Math.round(left / 3 * 100) / 100 || left : Math.max(1, Math.round(left / 3));
+      const q = Math.min(left, step);
+      await db.insert(stockMovements).values({ productId: p.id, locationId: locId, type: "sale", qtyChange: -q, unitCostCents: cost * 100, unitPriceCents: price * 100, reference: "REM-" + (300 + d), createdAt: new Date(now - d * 864e5 - (d % 5) * 3.6e6) });
+      left = Math.round((left - q) * 100) / 100; d -= 1 + (d % 3);
     }
+    if (left > 0) await db.insert(stockMovements).values({ productId: p.id, locationId: locId, type: "sale", qtyChange: -left, unitCostCents: cost * 100, unitPriceCents: price * 100, reference: "REM-299", createdAt: new Date(now - 864e5) });
   }
-  console.log("Seed listo");
+  console.log("Seed listo · usuarios: admin / demo1234 y jesus / bodega1234");
   await sql.end();
 }
 main();

@@ -1,3 +1,4 @@
+import { requireUser, requireAdmin, seesFinance } from "@/lib/session";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -14,6 +15,7 @@ const clean = (d: z.infer<typeof schema>) => ({ name: d.name, phone: d.phone || 
 
 async function saveSupplier(formData: FormData) {
   "use server";
+  const me = await requireUser();
   const parsed = schema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) redirect(msg("/suppliers", "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
   const id = Number(formData.get("id") || 0);
@@ -28,6 +30,7 @@ async function saveSupplier(formData: FormData) {
 
 async function toggleSupplier(formData: FormData) {
   "use server";
+  const me = await requireUser();
   await db.update(suppliers).set({ active: formData.get("activate") === "1" }).where(eq(suppliers.id, Number(formData.get("id"))));
   redirect("/suppliers");
 }

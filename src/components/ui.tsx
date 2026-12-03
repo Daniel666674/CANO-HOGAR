@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { MOVEMENT_LABEL, MOVEMENT_TONE } from "@/lib/format";
+import { MOVEMENT_LABEL, MOVEMENT_TONE, fmtQty } from "@/lib/format";
 import type { StockStatus } from "@/lib/inventory";
 
 export function PageHead({ title, sub, children }: { title: string; sub?: string; children?: React.ReactNode }) {
@@ -20,7 +20,7 @@ export function TypePill({ type }: { type: string }) {
   return <span className={"pill " + MOVEMENT_TONE[type]}>{MOVEMENT_LABEL[type]}</span>;
 }
 export function Qty({ n }: { n: number }) {
-  return <span className={n < 0 ? "qty-out" : "qty-in"}>{n > 0 ? "+" : ""}{n}</span>;
+  return <span className={n < 0 ? "qty-out" : "qty-in"}>{n > 0 ? "+" : ""}{fmtQty(n)}</span>;
 }
 export function Pager({ page, pages, total, href }: { page: number; pages: number; total: number; href: (p: number) => string }) {
   return (

@@ -1,3 +1,4 @@
+import { requireUser, requireAdmin, seesFinance } from "@/lib/session";
 import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
@@ -12,6 +13,7 @@ export const dynamic = "force-dynamic";
 
 async function bulkPrice(formData: FormData) {
   "use server";
+  const me = await requireAdmin();
   const cat = String(formData.get("cat") ?? ""), pct = Number(formData.get("pct"));
   if (formData.get("confirm") !== "on") redirect(msg("/pricing", "error", "Marca la casilla para confirmar el cambio de precios."));
   if (!Number.isFinite(pct) || pct === 0 || pct < -50 || pct > 200) redirect(msg("/pricing", "error", "Escribe un porcentaje entre −50 y 200 (distinto de 0)."));

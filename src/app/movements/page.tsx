@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { currentUser, seesFinance } from "@/lib/session";
 import { listLocations, listStock, movementsPage, type MovementType } from "@/lib/inventory";
 import { movementType } from "@/db/schema";
 import { MOVEMENT_LABEL, dateTime, money } from "@/lib/format";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 export default async function Movements({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
+  const fin = seesFinance(await currentUser());
   const type = movementType.enumValues.find((t) => t === one(sp.type)) as MovementType | undefined;
   const f = { type, productId: numParam(sp.product), locationId: numParam(sp.loc), from: one(sp.from), to: one(sp.to), q: one(sp.q), page: numParam(sp.page) ?? 1 };
   const [products, locations, data] = await Promise.all([listStock(), listLocations(), movementsPage({ ...f, pageSize: 25 })]);
@@ -28,14 +30,14 @@ export default async function Movements({ searchParams }: { searchParams: SP }) 
 
       <div className="card">
         <h2>Registrar movimiento</h2>
-        <MovementForm products={products} locations={locations} back="/movements" />
+        <MovementForm finance={fin} products={products} locations={locations} back="/movements" />
       </div>
 
       <form className="filters" action="/movements">
         <label className="grow">Buscar<input type="search" name="q" defaultValue={f.q} placeholder="Producto, SKU o referencia" /></label>
         <label>Tipo<select name="type" defaultValue={f.type ?? ""}><option value="">Todos</option>{movementType.enumValues.map((t) => <option key={t} value={t}>{MOVEMENT_LABEL[t]}</option>)}</select></label>
         <label>Producto<select name="product" defaultValue={f.productId ?? ""}><option value="">Todos</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-        {locations.length > 1 && <label>Sede<select name="loc" defaultValue={f.locationId ?? ""}><option value="">Todas</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
+        {locations.length > 1 && <label>Bodega<select name="loc" defaultValue={f.locationId ?? ""}><option value="">Todas</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
         <label>Desde<input type="date" name="from" defaultValue={f.from} /></label>
         <label>Hasta<input type="date" name="to" defaultValue={f.to} /></label>
         <button>Filtrar</button>
@@ -46,14 +48,14 @@ export default async function Movements({ searchParams }: { searchParams: SP }) 
         {data.rows.length === 0 ? <Empty title="Sin movimientos">No hay registros con estos filtros.</Empty> : (
           <>
             <div className="table-wrap"><table>
-              <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th className="num">Cant.</th><th className="num hide-sm">Unitario</th><th className="hide-sm">Sede</th><th className="hide-sm">Referencia</th><th className="hide-sm">Nota</th></tr></thead>
+              <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th className="num">Cant.</th>{fin && <th className="num hide-sm">Unitario</th>}<th className="hide-sm">Bodega</th><th className="hide-sm">Registró</th><th className="hide-sm">Referencia</th><th className="hide-sm">Nota</th></tr></thead>
               <tbody>{data.rows.map((m) => (
                 <tr key={m.id}>
                   <td>{dateTime(m.createdAt)}</td>
                   <td><Link className="row" href={`/products/${m.productId}`}>{m.product}</Link><div className="muted small">{m.sku}</div></td>
                   <td><TypePill type={m.type} /></td><td className="num"><Qty n={m.qtyChange} /></td>
-                  <td className="num hide-sm">{m.type === "sale" && m.unitPriceCents != null ? money(m.unitPriceCents) : m.unitCostCents != null ? money(m.unitCostCents) : "—"}</td>
-                  <td className="hide-sm">{m.location}</td><td className="hide-sm">{m.reference ?? ""}</td><td className="wrap hide-sm">{m.note ?? ""}</td>
+                  {fin && <td className="num hide-sm">{m.type === "sale" && m.unitPriceCents != null ? money(m.unitPriceCents) : m.unitCostCents != null ? money(m.unitCostCents) : "—"}</td>}
+                  <td className="hide-sm">{m.location}</td><td className="hide-sm">{m.userName ?? "—"}</td><td className="hide-sm">{m.reference ?? ""}</td><td className="wrap hide-sm">{m.note ?? ""}</td>
                 </tr>
               ))}</tbody>
             </table></div>
