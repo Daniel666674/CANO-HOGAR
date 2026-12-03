@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { InventoryError, applyCount, listLocations, listStock } from "@/lib/inventory";
 import { msg, numParam, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
+import { ScanToRow } from "@/components/ScanToRow";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,9 @@ export default async function CountPage({ searchParams }: { searchParams: SP }) 
         {shown.length === 0 ? <Empty title="No hay productos para contar" /> : (
           <form action={submitCount}>
             <input type="hidden" name="locationId" value={locationId} />
+            <div style={{ padding: "12px 16px 0" }}>
+              <ScanToRow hint="Escanea cada rollo o paquete: suma 1 a su conteo" rows={shown.map((p) => ({ codes: [p.barcode ?? "", p.sku], input: `c_${p.id}`, label: p.name, whole: !allowsDecimals(p.unit) }))} />
+            </div>
             <div className="table-wrap"><table>
               <thead><tr><th>Producto</th><th>Categoría</th><th className="num">En sistema</th><th className="num" style={{ width: 150 }}>Contado</th></tr></thead>
               <tbody>{shown.map((p) => (

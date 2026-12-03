@@ -30,16 +30,36 @@ Change it in **Mi cuenta** after the first sign-in and create the other users in
 
 Ready for later growth:
 - **More warehouses:** every movement already has a `location_id`; transfers turn on when a second warehouse (e.g. Bodega Cali) is added.
-- **Barcode:** `products.barcode` exists (unique, nullable); add the scanner input once the equipment model is confirmed.
 
 ## Modules (sidebar)
-- **Principal:** Resumen (KPIs, 14-day chart, alerts), Escáner (barcode/SKU quick sale, receive, return, write-off)
-- **Ventas:** Pedidos (create, dispatch, printable remisión), Clientes (credit days and limit, statement), Cartera (aging), Pagos (money accounts)
+- **Principal:** Resumen (KPIs, 14-day chart, alerts), Alertas (everything pending in one list), Escáner (barcode/SKU lookup, movements, assign unknown codes)
+- **Ventas:** Pedidos (create, dispatch, printable remisión), Clientes (credit days and limit, statement), Cartera (aging), Pagos (money accounts), Conciliación (bank statement CSV upload and matching)
 - **Inventario:** Productos (search, filters, edit, kardex, CSV import/export), Categorías, Existencias por bodega, Etiquetas (printable EAN-13 / Code 128)
 - **Operaciones:** Movimientos, Compras, Devoluciones, Traslados, Ajustes y mermas, Conteo físico
-- **Abastecimiento:** Por reponer (suggested order per supplier), Proveedores
+- **Abastecimiento:** Importaciones (containers, document checklist with the 15-day deadline, landed cost, receiving), Por reponer (suggested order per supplier), Proveedores
 - **Análisis:** Reportes (sales, margin, losses, valuation, slow movers), Análisis ABC, Precios y márgenes (bulk price change)
-- **Administración:** Bodegas, Usuarios, Respaldo y datos, Ayuda
+- **Administración:** Bodegas, Usuarios, Respaldo y datos, Probar lector, Ayuda
+
+## Barcode scanner (USB, e.g. Jaltech POS)
+USB scanners act as a keyboard: they type the code fast and press Enter. `src/components/Scanner.tsx` detects
+that burst (≥3 characters, under 60 ms between keys, ending in Enter or Tab) anywhere in the app:
+- Cursor outside any field: a window `barcode` event is dispatched. Pages that want the code (new order, container
+  receiving, physical count) call `preventDefault()`; otherwise a product card pops up (`/api/lookup`).
+- Scans typed into a quantity box on those pages are taken back out of the box and treated as scans.
+- Unknown codes can be assigned to a product from Escáner. `/scanner` is a test page (speed, Enter suffix, tips).
+
+## Imports and bank reconciliation
+- A container (`shipments`) gets three required documents (BL, packing list, commercial invoice). The clock starts
+  when it arrives at port: `doc_days` (15 by default) to deliver them; alerts at 5 days left and when late.
+- Receiving creates one purchase movement per product, in one transaction, at landed cost: supplier cost plus
+  freight and duties prorated by line value. That becomes the product cost.
+- Conciliación reads a bank CSV (`,` `;` or tab; Latin-1 or UTF-8; columns found by name), keeps only credits,
+  skips duplicates, and suggests customer payments with the same amount within 5 days.
+
+## Daily email digest
+`vercel.json` runs `/api/cron/digest` every day at 6:40 am Bogotá. It needs these env vars in Vercel:
+`CRON_SECRET` (any long random text), `RESEND_API_KEY` (from resend.com), `DIGEST_TO` (comma-separated emails),
+optional `DIGEST_FROM` (a sender on a domain verified in Resend) and `APP_URL`. Without them it sends nothing.
 
 ## Installable app (PWA)
 The app can be installed on phones and computers ("Instalar app" in the sidebar or login, or the browser's
@@ -55,7 +75,7 @@ npm run db:migrate           # create tables
 npm run db:seed              # optional demo data (never on production)
 npm run dev
 ```
-`npm test` runs ledger tests against `DATABASE_URL` (use a throwaway database: it inserts test rows).
+`npm test` runs ledger, sales and imports/reconciliation tests against `DATABASE_URL` (use a throwaway database: it inserts test rows).
 
 ## Deploy
 Vercel + a Postgres database (Neon or Supabase). Set the three env vars in Vercel.

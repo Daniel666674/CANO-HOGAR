@@ -6,6 +6,7 @@ import { Empty, Flash, FlowChart, PageHead, Qty, StockPill, TypePill } from "@/c
 import { currentUser, seesFinance } from "@/lib/session";
 import { one, type SP } from "@/lib/params";
 import { listOrders, orderLabel, salesOverview } from "@/lib/sales";
+import { listShipments } from "@/lib/imports";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +15,11 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
   const me = await currentUser();
   const fin = seesFinance(me);
   const monthStart = todayISO().slice(0, 8) + "01";
-  const [stock, series, recent, month, ov, pending] = await Promise.all([
+  const [stock, series, recent, month, ov, pending, ships] = await Promise.all([
     listStock(), dailySeries(14), movementsPage({ pageSize: 8 }), salesSummary(monthStart, todayISO()), salesOverview(),
-    listOrders({ status: "confirmed", limit: 6 }),
+    listOrders({ status: "confirmed", limit: 6 }), listShipments({ status: "open" }),
   ]);
+  const docsDue = ships.filter((s) => s.clock.state === "late" || s.clock.state === "soon");
   const active = stock.filter((p) => p.active);
   const cost = active.reduce((s, p) => s + p.qty * p.costCents, 0);
   const retail = active.reduce((s, p) => s + p.qty * p.priceCents, 0);
@@ -38,7 +40,11 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
         <Link href="/orders" className={"stat link" + (ov.pending ? " warn" : " good")}><span>Pedidos por despachar</span><b>{ov.pending}</b><small>{ov.pending ? "Mercancía apartada esperando salir" : "Nada pendiente"}</small></Link>
         {fin && <Link href="/receivables" className="stat link"><span>Por cobrar</span><b>{money(ov.open)}</b><small>Cartera total</small></Link>}
         {fin && <Link href="/receivables" className={"stat link" + (ov.overdue ? " bad" : " good")}><span>Vencido</span><b>{money(ov.overdue)}</b><small>{ov.overdue_docs} remisiones vencidas</small></Link>}
+        <Link href="/imports" className={"stat link" + (docsDue.length ? " bad" : "")}><span>Contenedores abiertos</span><b>{ships.length}</b><small>{docsDue.length ? `${docsDue.length} con documentos por vencer` : `${ships.filter((s) => s.status === "port").length} en puerto`}</small></Link>
       </div>
+      {docsDue.length > 0 && (
+        <div className="flash error">{docsDue.map((s, i) => <span key={s.id}>{i > 0 && " · "}<Link href={`/imports/${s.id}`}><b>{s.container}</b></Link>: {s.clock.label}</span>)}. <Link href="/alerts">Ver todas las alertas</Link></div>
+      )}
       {pending.length > 0 && (
         <div className="card flush">
           <div className="card-head"><h2>Por despachar</h2><Link className="small" href="/orders">Ver todos</Link></div>

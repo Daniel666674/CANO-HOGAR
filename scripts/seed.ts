@@ -3,6 +3,9 @@
 import { db, sql } from "../src/db";
 import { customers, locations, moneyAccounts, products, stockMovements, suppliers, users } from "../src/db/schema";
 import { createOrder, dispatchOrder, registerPayment } from "../src/lib/sales";
+import { addLine, createShipment, setDoc } from "../src/lib/imports";
+import { importStatement } from "../src/lib/reconcile";
+import { shipmentDocs } from "../src/db/schema";
 import { eq } from "drizzle-orm";
 import { hashPassword } from "../src/lib/password";
 
@@ -33,9 +36,11 @@ async function main() {
   ] as const;
 
   const now = Date.now();
+  let n = 0;
   for (const [sku, name, category, unit, cost, price, reorder, stock, s] of items) {
+    const barcode = `77091234${String(++n).padStart(5, "0")}`; // label code for scanner demos
     const [p] = await db.insert(products).values({
-      sku, name, category, unit, costCents: cost * 100, priceCents: price * 100, reorderPoint: reorder, supplierId: s?.id ?? null,
+      sku, name, category, unit, barcode, costCents: cost * 100, priceCents: price * 100, reorderPoint: reorder, supplierId: s?.id ?? null,
     }).onConflictDoNothing().returning();
     if (!p || stock === 0) continue;
     const dec = ["m", "kg", "m2"].includes(unit);
@@ -70,6 +75,26 @@ async function main() {
     await mk(0, [["COB-COR-006", 10], ["TEL-POL-001", 80]]);
     const [acc] = await db.select().from(moneyAccounts).where(eq(moneyAccounts.name, "Bancolombia corriente"));
     await registerPayment({ customerId: cs[0].id, amountCents: 1_000_000_00, receivedOn: new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10), method: "transferencia", accountId: acc.id, reference: "TRF 88231", userId: admin.id });
+  }
+  // Containers: one at port with the invoice missing and 3 days left, one at sea; bank statement lines.
+  if (admin && s1 && s2) {
+    const iso = (d: number) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10);
+    const ps = new Map((await db.select().from(products)).map((p) => [p.sku, p.id]));
+    const c1 = await createShipment({ container: "MSKU 220781-4", supplierId: s1.id, origin: "China", blNumber: "SHA-BUN-55120", arrivedOn: iso(-12), locationId: locId, userId: admin.id, notes: "Agente: Aduanas del Pacífico" });
+    for (const d of await db.select().from(shipmentDocs).where(eq(shipmentDocs.shipmentId, c1))) if (d.kind !== "invoice") await setDoc(d.id, { receivedOn: iso(-8), number: d.kind === "bl" ? "SHA-BUN-55120" : null });
+    await addLine(c1, ps.get("TEL-POL-001")!, 1800, 620000);
+    await addLine(c1, ps.get("COB-FLA-005")!, 300, 2150000);
+    await addLine(c1, ps.get("COB-COR-006")!, 120, null);
+    await sql`update shipments set freight_cents = 320000000, duties_cents = 480000000 where id = ${c1}`;
+    const c2 = await createShipment({ container: "TGHU 884512-0", supplierId: s2.id, origin: "India", eta: iso(10), locationId: locId, userId: admin.id });
+    await addLine(c2, ps.get("ALF-SHA-007")!, 60, null);
+    await addLine(c2, ps.get("ALF-YUT-008")!, 400, null);
+    const [acc] = await db.select().from(moneyAccounts).where(eq(moneyAccounts.name, "Bancolombia corriente"));
+    await importStatement(acc.id, [
+      { postedOn: iso(-9), description: "TRANSF CONFECCIONES ANDINA", reference: "88231", amountCents: 1_000_000_00 },
+      { postedOn: iso(-3), description: "CONSIG HOGAR TEXTIL VALLE", reference: "4471", amountCents: 3_500_000_00 },
+      { postedOn: iso(-2), description: "ABONO INTERESES", reference: "", amountCents: 12_430_00 },
+    ], admin.id);
   }
   console.log("Seed listo · usuarios: admin / demo1234 y jesus / bodega1234");
   await sql.end();

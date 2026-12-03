@@ -84,7 +84,7 @@ export default async function NewOrder({ searchParams }: { searchParams: SP }) {
             <label>Notas para bodega<input name="notes" placeholder="Ej. entregar en portería 2" /></label>
           </div>
           <h2 style={{ marginTop: 18 }}>Productos</h2>
-          <OrderLinesInput products={products} locationIds={locIds} finance={fin} />
+          <OrderLinesInput products={products} locationIds={locIds} finance={fin} initialCode={one(sp.add)} />
           <div style={{ marginTop: 16, display: "flex", gap: 10 }}>
             <button>Crear pedido</button>
             <Link className="btn ghost" href="/orders">Cancelar</Link>

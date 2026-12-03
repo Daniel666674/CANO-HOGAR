@@ -2,8 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Nav } from "@/components/Nav";
 import { Pwa } from "@/components/Pwa";
+import { Scanner } from "@/components/Scanner";
 import { logout } from "./actions";
-import { currentUser } from "@/lib/session";
+import { currentUser, seesFinance } from "@/lib/session";
 import { COOKIE, ROLE_LABEL, readSession } from "@/lib/auth";
 import { cookies } from "next/headers";
 
@@ -43,6 +44,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </div>
             </aside>
             <main className="content">{children}</main>
+            <Scanner finance={seesFinance(user)} />
           </div>
         ) : stale ? (
           <main className="login"><div className="card" style={{ maxWidth: 380 }}>

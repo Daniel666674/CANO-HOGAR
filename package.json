@@ -10,7 +10,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts"
+    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts"
   },
   "dependencies": {
     "bwip-js": "^4.11.4",

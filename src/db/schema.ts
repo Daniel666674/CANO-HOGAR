@@ -1,5 +1,5 @@
 import {
-  pgTable, serial, text, integer, boolean, timestamp, pgEnum, index, check, numeric, bigint, date, pgSequence,
+  pgTable, serial, text, integer, boolean, timestamp, pgEnum, index, uniqueIndex, check, numeric, bigint, date, pgSequence,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -47,7 +47,7 @@ export const products = pgTable("products", {
   id: serial("id").primaryKey(),
   sku: text("sku").notNull().unique(),
   name: text("name").notNull(),
-  // Reserved for the barcode scanner; nullable until the equipment is chosen.
+  // Code printed on the roll or package label, read by the USB scanner. Optional and unique.
   barcode: text("barcode").unique(),
   category: text("category"),
   unit: text("unit").notNull().default("und"),
@@ -175,6 +175,76 @@ export const paymentAllocations = pgTable("payment_allocations", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [index("alloc_payment_idx").on(t.paymentId), index("alloc_order_idx").on(t.orderId), check("alloc_positive", sql`${t.amountCents} > 0`)]);
 
+/* ───────────── Imports (step 3) ───────────── */
+
+// transit: on the water · port: arrived in Buenaventura (15-day document clock runs) · received: in the warehouse
+export const shipmentStatus = pgEnum("shipment_status", ["transit", "port", "received", "cancelled"]);
+
+export const shipments = pgTable("shipments", {
+  id: serial("id").primaryKey(),
+  container: text("container").notNull().unique(), // e.g. MSKU 220781-4
+  supplierId: integer("supplier_id").references(() => suppliers.id),
+  origin: text("origin"), // China, India
+  port: text("port").notNull().default("Buenaventura"),
+  blNumber: text("bl_number"),
+  eta: date("eta", { mode: "string" }),
+  arrivedOn: date("arrived_on", { mode: "string" }), // starts the document deadline
+  docDays: integer("doc_days").notNull().default(15),
+  status: shipmentStatus("status").notNull().default("transit"),
+  locationId: integer("location_id").notNull().references(() => locations.id), // destination warehouse
+  freightCents: cents("freight_cents"), // international freight, in COP
+  dutiesCents: cents("duties_cents"),   // customs, taxes, agency, inland transport
+  notes: text("notes"),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  receivedAt: timestamp("received_at"),
+  receivedBy: integer("received_by").references(() => users.id),
+}, (t) => [index("shipments_status_idx").on(t.status)]);
+
+export const shipmentDocs = pgTable("shipment_docs", {
+  id: serial("id").primaryKey(),
+  shipmentId: integer("shipment_id").notNull().references(() => shipments.id),
+  kind: text("kind").notNull(), // bl | packing | invoice | other
+  label: text("label").notNull(),
+  required: boolean("required").notNull().default(true),
+  receivedOn: date("received_on", { mode: "string" }),
+  number: text("number"),
+  note: text("note"),
+}, (t) => [index("shipment_docs_shipment_idx").on(t.shipmentId)]);
+
+export const shipmentLines = pgTable("shipment_lines", {
+  id: serial("id").primaryKey(),
+  shipmentId: integer("shipment_id").notNull().references(() => shipments.id),
+  productId: integer("product_id").notNull().references(() => products.id),
+  qtyExpected: qty("qty_expected").notNull(),
+  qtyReceived: qty("qty_received"),
+  unitCostCents: integer("unit_cost_cents").notNull().default(0), // supplier cost per unit in COP, before freight and duties
+}, (t) => [index("shipment_lines_shipment_idx").on(t.shipmentId), check("shipment_line_qty_positive", sql`${t.qtyExpected} > 0`)]);
+
+/* ───────────── Bank reconciliation (step 3) ───────────── */
+
+export const bankLineStatus = pgEnum("bank_line_status", ["pending", "matched", "ignored"]);
+
+// Credits imported from a bank statement, to be matched with recorded payments.
+export const bankLines = pgTable("bank_lines", {
+  id: serial("id").primaryKey(),
+  accountId: integer("account_id").notNull().references(() => moneyAccounts.id),
+  postedOn: date("posted_on", { mode: "string" }).notNull(),
+  description: text("description").notNull().default(""),
+  reference: text("reference").notNull().default(""),
+  amountCents: cents("amount_cents").notNull(),
+  status: bankLineStatus("status").notNull().default("pending"),
+  paymentId: integer("payment_id").references(() => payments.id),
+  importedBy: integer("imported_by").references(() => users.id),
+  importedAt: timestamp("imported_at").notNull().defaultNow(),
+}, (t) => [
+  index("bank_lines_account_idx").on(t.accountId, t.status),
+  uniqueIndex("bank_lines_dedupe").on(t.accountId, t.postedOn, t.amountCents, t.description, t.reference),
+  uniqueIndex("bank_lines_payment").on(t.paymentId),
+  check("bank_line_positive", sql`${t.amountCents} > 0`),
+]);
+
+export type Shipment = typeof shipments.$inferSelect;
 export type Customer = typeof customers.$inferSelect;
 export type Order = typeof orders.$inferSelect;
 export type MoneyAccount = typeof moneyAccounts.$inferSelect;

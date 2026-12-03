@@ -1,19 +1,43 @@
 import { unitShort } from "@/lib/units";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { products } from "@/db/schema";
+import { currentUser, requireUser, seesFinance } from "@/lib/session";
+import { msg } from "@/lib/params";
 import { addMovement } from "@/lib/movement-action";
-import { defaultLocationId, findByCode, getProduct, listLocations, stockByLocation, stockStatus } from "@/lib/inventory";
+import { defaultLocationId, findByCode, getProduct, listLocations, listStock, stockByLocation, stockStatus } from "@/lib/inventory";
 import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Flash, PageHead, StockPill } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
+/** Links an unknown scanned code to an existing product, so the next scan finds it. */
+async function assign(f: FormData) {
+  "use server";
+  await requireUser();
+  const code = String(f.get("code") ?? "").trim();
+  const id = Number(f.get("productId"));
+  if (!code || !id) redirect(msg(`/scan?code=${encodeURIComponent(code)}`, "error", "Elige el producto."));
+  const [p] = await db.select({ name: products.name, barcode: products.barcode }).from(products).where(eq(products.id, id));
+  if (!p) redirect(msg("/scan", "error", "Ese producto no existe."));
+  try { await db.update(products).set({ barcode: code }).where(eq(products.id, id)); }
+  catch (e) {
+    if ((e as { code?: string }).code === "23505") redirect(msg(`/scan?code=${encodeURIComponent(code)}`, "error", "Ese código ya pertenece a otro producto."));
+    throw e;
+  }
+  redirect(msg(`/scan?code=${encodeURIComponent(code)}`, "ok", `Código asignado a «${p.name}»${p.barcode ? ` (reemplaza ${p.barcode})` : ""}. Desde ahora el lector lo reconoce.`));
+}
+
 export default async function Scan({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const code = one(sp.code)?.trim();
   const id = code ? await findByCode(code) : null;
   const p = id ? await getProduct(id) : null;
-  const [locs, per, locId] = await Promise.all([listLocations(), p ? stockByLocation(p.id) : Promise.resolve([]), defaultLocationId()]);
+  const [locs, per, locId, me] = await Promise.all([listLocations(), p ? stockByLocation(p.id) : Promise.resolve([]), defaultLocationId(), currentUser()]);
+  const all = code && !p ? (await listStock()).filter((x) => x.active) : [];
   const back = `/scan`;
 
   return (
@@ -25,7 +49,16 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
         <button style={{ minHeight: 52 }}>Buscar</button>
       </form>
 
-      {code && !p && <div className="card"><b>No se encontró «{code}».</b> <span className="muted">Revisa el código o <Link href="/products/new">crea el producto</Link>.</span></div>}
+      {code && !p && (
+        <div className="card">
+          <b>No se encontró «{code}».</b> <span className="muted">Si es un producto que ya tienes, asígnale este código. Si es nuevo, <Link href="/products/new">créalo</Link>.</span>
+          <form action={assign} className="fields" style={{ marginTop: 12 }}>
+            <input type="hidden" name="code" value={code} />
+            <label>Asignar «{code}» a<select name="productId" defaultValue="" required><option value="">— Elegir producto —</option>{all.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.sku}{x.barcode ? " (ya tiene código)" : ""}</option>)}</select></label>
+            <button>Asignar código</button>
+          </form>
+        </div>
+      )}
 
       {p && (
         <div className="card">
@@ -35,7 +68,7 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
           </div>
           <div className="stats" style={{ marginBottom: 14 }}>
             <div className={"stat" + (stockStatus(p) === "ok" ? "" : stockStatus(p) === "low" ? " warn" : " bad")}><span>En stock</span><b>{fmtQty(p.qty)} {unitShort(p.unit)}</b><small><StockPill status={stockStatus(p)} /></small></div>
-            <div className="stat"><span>Precio</span><b>{money(p.priceCents)}</b></div>
+            {seesFinance(me) && <div className="stat"><span>Precio</span><b>{money(p.priceCents)}</b></div>}
             {locs.length > 1 && per.map((l) => <div className="stat" key={l.id}><span>{l.name}</span><b>{l.qty}</b></div>)}
           </div>
           {p.active ? (

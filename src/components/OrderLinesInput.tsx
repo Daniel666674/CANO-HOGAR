@@ -1,5 +1,6 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createBurstDetector } from "@/components/Scanner";
 
 export interface PickProduct { id: number; sku: string; name: string; barcode: string | null; unit: string; priceCents: number; avail: Record<number, number> }
 
@@ -11,8 +12,8 @@ const parse = (s: string) => Number(s.replace(/\s/g, "").replace(/\.(?=\d{3}(\D|
 type Row = { key: number; code: string; qty: string; price: string };
 
 /** Order lines: type or scan a code, pick the quantity. Admins also see and can change the price. */
-export function OrderLinesInput({ products, locationIds, finance }: { products: PickProduct[]; locationIds: number[]; finance: boolean }) {
-  const [rows, setRows] = useState<Row[]>([{ key: 1, code: "", qty: "", price: "" }]);
+export function OrderLinesInput({ products, locationIds, finance, initialCode }: { products: PickProduct[]; locationIds: number[]; finance: boolean; initialCode?: string }) {
+  const [rows, setRows] = useState<Row[]>([{ key: 1, code: initialCode ?? "", qty: "", price: "" }]);
   const [loc, setLoc] = useState(locationIds[0]);
   const next = useRef(2);
   const byCode = useMemo(() => {
@@ -28,9 +29,45 @@ export function OrderLinesInput({ products, locationIds, finance }: { products: 
   const set = (key: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const add = () => { const k = next.current++; setRows((rs) => [...rs, { key: k, code: "", qty: "", price: "" }]); setTimeout(() => document.getElementById(`code-${k}`)?.focus(), 0); };
 
+  // A scan goes on the next free line, or on the line that already has that product, and the cursor jumps to its
+  // quantity. Scans arrive from the global Scanner (cursor outside the fields) or are typed into a quantity/price box.
+  const latest = useRef({ rows, find });
+  latest.current = { rows, find };
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onScan = (code: string) => {
+      const { rows: rs, find: f } = latest.current;
+      const p = f(code);
+      const same = p && rs.find((r) => f(r.code)?.id === p.id);
+      const free = rs.find((r) => !r.code.trim());
+      let k = same?.key ?? free?.key;
+      if (k == null) { k = next.current++; setRows((x) => [...x, { key: k!, code, qty: "", price: "" }]); }
+      else if (!same) set(k, { code });
+      setTimeout(() => { const el = document.getElementById(p ? `qty-${k}` : `code-${k}`) as HTMLInputElement | null; el?.focus(); el?.select(); }, 0);
+    };
+    const onBarcode = (e: Event) => { e.preventDefault(); onScan((e as CustomEvent<{ code: string }>).detail.code); };
+    let code = "";
+    const detect = createBurstDetector((c) => { code = c; });
+    const onKey = (e: KeyboardEvent) => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLInputElement) || !root.current?.contains(el) || el.list) return; // code boxes handle Enter themselves
+      if (!detect(e)) return;
+      e.preventDefault(); e.stopPropagation(); // keep the field's own Enter handler (new line, submit) from running
+      const key = Number(el.closest("tr")?.dataset.key);
+      const field = el.name === "line_price" ? "price" : "qty";
+      const clean = el.value.endsWith(code) ? el.value.slice(0, -code.length) : el.value;
+      setRows((rs) => rs.map((r) => (r.key === key ? { ...r, [field]: clean } : r)));
+      onScan(code);
+    };
+    window.addEventListener("barcode", onBarcode);
+    window.addEventListener("keydown", onKey, true);
+    if (initialCode) setTimeout(() => document.getElementById("qty-1")?.focus(), 0);
+    return () => { window.removeEventListener("barcode", onBarcode); window.removeEventListener("keydown", onKey, true); };
+  }, [initialCode]);
+
   let total = 0;
   return (
-    <div className="lines">
+    <div className="lines" ref={root}>
       <LocationWatcher onChange={setLoc} />
       <datalist id="order-products">{products.map((p) => <option key={p.id} value={`${p.sku} · ${p.name}`} />)}</datalist>
       <div className="table-wrap"><table className="lines-table">
@@ -44,7 +81,7 @@ export function OrderLinesInput({ products, locationIds, finance }: { products: 
           const avail = p ? p.avail[loc] ?? 0 : null;
           const short = p && q > 0 && avail != null && q > avail;
           return (
-            <tr key={r.key}>
+            <tr key={r.key} data-key={r.key}>
               <td>
                 <input id={`code-${r.key}`} list="order-products" value={r.code} autoComplete="off" placeholder="Escanea o escribe…"
                   onChange={(e) => set(r.key, { code: e.target.value })}
@@ -69,7 +106,7 @@ export function OrderLinesInput({ products, locationIds, finance }: { products: 
         <button type="button" className="ghost" onClick={add}>+ Agregar producto</button>
         {finance && <b>Total {cop(total)}</b>}
       </div>
-      <p className="muted small">Tip: con el lector de códigos, escanea y presiona Enter, escribe la cantidad y Enter otra vez para la siguiente línea.</p>
+      <p className="muted small">Tip: con el lector conectado, escanea un producto en cualquier momento: se agrega a la siguiente línea y queda listo para escribir la cantidad. Enter en la cantidad abre otra línea.</p>
     </div>
   );
 }

@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE, isAdminPath, readSession } from "@/lib/auth";
 
 // Files the browser must fetch without a session: brand, PWA manifest, icons, service worker, offline page.
-const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png"];
+// /api/cron checks its own secret (CRON_SECRET).
+const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png", "/api/cron"];
 
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;

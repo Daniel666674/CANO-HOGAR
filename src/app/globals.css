@@ -156,3 +156,40 @@ ul.plain { list-style:none; padding:0; margin:0; display:grid; gap:8px; }
 .install img { width:24px; height:24px; border-radius:6px; }
 .install:hover { background:color-mix(in srgb, var(--brand) 24%, transparent); }
 @media (display-mode: standalone) { .install { display:none; } }
+
+/* Barcode scanner */
+.scanpop { position:fixed; right:20px; bottom:20px; z-index:60; width:min(360px,calc(100vw - 32px)); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:0 12px 40px rgba(30,20,10,.25); padding:16px; animation:scanin .18s ease-out; }
+.scanpop h3 { font-size:16px; margin:2px 24px 2px 0; }
+.scanpop-x { position:absolute; top:8px; right:8px; background:none; border:0; color:var(--muted); font-size:18px; padding:4px 8px; cursor:pointer; }
+.scanpop-code { font:600 11px/1 ui-monospace,monospace; letter-spacing:.06em; color:var(--muted); text-transform:uppercase; }
+.scanpop-stock { list-style:none; margin:10px 0; padding:0; border-top:1px solid var(--line); }
+.scanpop-stock li { display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--line); font-size:14px; }
+.scanpop-act { display:flex; flex-wrap:wrap; gap:6px; }
+.scanpop-act button { padding:6px 10px; font-size:13px; }
+@keyframes scanin { from { transform:translateY(12px); opacity:0; } }
+.scanbox { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 12px; margin:0 0 12px; border:1px dashed var(--brand); border-radius:10px; background:var(--brand-soft); }
+.scanbox svg { width:22px; height:22px; color:var(--brand-text); flex:none; }
+.scanbox input { flex:1 1 200px; min-width:0; background:var(--surface); }
+.scan-ok { color:var(--in); font-weight:600; font-size:14px; } .scan-err { color:var(--out); font-weight:600; font-size:14px; }
+tr.scan-hit td { animation:scanhit 1.2s ease-out; }
+@keyframes scanhit { from { background:var(--brand-soft); } }
+.scantest-big { display:flex; flex-direction:column; align-items:center; gap:8px; padding:28px 12px; border:2px dashed var(--line); border-radius:12px; text-align:center; color:var(--muted); margin-bottom:12px; }
+.scantest-big code { font-size:clamp(20px,6vw,32px); color:var(--ink); word-break:break-all; }
+.scantest-big.ok { border-color:var(--in); background:var(--in-soft); color:var(--in); font-weight:600; }
+.scantest-big.warn { border-color:var(--warn); background:var(--warn-soft); color:var(--warn); font-weight:600; }
+
+/* Imports */
+.clockbar { height:6px; border-radius:99px; background:var(--soft); overflow:hidden; margin:6px 0 4px; }
+.clockbar i { display:block; height:100%; border-radius:99px; }
+.doclist, .alertlist { list-style:none; margin:0; padding:0 16px 8px; }
+.doclist li, .alertlist li { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 0; border-bottom:1px solid var(--line); }
+.doclist li:last-child, .alertlist li:last-child { border-bottom:0; }
+.doclist .grow, .alertlist .grow { flex:1 1 180px; min-width:0; }
+.doclist .check { width:22px; height:22px; flex:none; border-radius:50%; border:2px solid var(--line); display:grid; place-items:center; font-size:12px; font-weight:700; }
+.doclist li.done .check { background:var(--in); border-color:var(--in); color:#fff; }
+.docform input { width:130px; }
+.row-check { flex-direction:row !important; align-items:center; gap:6px; flex:0 0 auto !important; }
+.row-check input { width:auto; min-height:0; margin:0; }
+.recon { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
+.recon form.inline { flex-wrap:wrap; }
+.recon select { max-width:200px; }

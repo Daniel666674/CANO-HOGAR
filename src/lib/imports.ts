@@ -1,0 +1,206 @@
+// Imports from China and India through Buenaventura.
+//   transit (on the water) -> port (arrived; the document deadline starts) -> received (goods enter the warehouse)
+// Documents (BL, packing list, commercial invoice) must be delivered within `docDays` (15) days of arrival.
+// Receiving creates "purchase" movements at landed cost: supplier cost plus freight and duties, prorated by value.
+import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { locations, products, shipmentDocs, shipmentLines, shipments, suppliers, users } from "@/db/schema";
+import { InventoryError, recordMovementTx } from "@/lib/inventory";
+import { todayISO } from "@/lib/format";
+import { allowsDecimals, round3, unitShort } from "@/lib/units";
+
+export const SHIPMENT_STATUS_LABEL = { transit: "En tránsito", port: "En puerto", received: "Recibido", cancelled: "Anulado" } as const;
+export type ShipmentStatus = keyof typeof SHIPMENT_STATUS_LABEL;
+export const DEFAULT_DOCS = [["bl", "BL (conocimiento de embarque)"], ["packing", "Lista de empaque"], ["invoice", "Factura comercial"]] as const;
+
+/** Whole days from a to b ("YYYY-MM-DD"). */
+export const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+export const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+
+/** Where a shipment stands on its document deadline. */
+export function docClock(s: { status: ShipmentStatus; arrivedOn: string | null; docDays: number }, missing: number, today = todayISO()) {
+  if (s.status === "cancelled") return { state: "none" as const, label: "Anulado" };
+  if (missing === 0) return { state: "done" as const, label: "Documentos completos" };
+  if (!s.arrivedOn) return { state: "waiting" as const, label: "El plazo empieza al llegar a puerto" };
+  const due = addDays(s.arrivedOn, s.docDays);
+  const left = daysBetween(today, due);
+  const day = Math.min(s.docDays, Math.max(0, daysBetween(s.arrivedOn, today)));
+  if (left < 0) return { state: "late" as const, label: `Plazo vencido hace ${-left} ${-left === 1 ? "día" : "días"}`, due, left, day };
+  return { state: left <= 5 ? ("soon" as const) : ("ok" as const), label: left === 0 ? "Vence hoy" : `Quedan ${left} ${left === 1 ? "día" : "días"}`, due, left, day };
+}
+
+const opt = (v?: string | null) => (v && v.trim() ? v.trim() : null);
+
+export async function createShipment(input: {
+  container: string; supplierId?: number | null; origin?: string | null; port?: string | null; blNumber?: string | null;
+  eta?: string | null; arrivedOn?: string | null; locationId: number; notes?: string | null; userId: number;
+}) {
+  const container = input.container.trim().toUpperCase().replace(/\s+/g, " ");
+  if (!container) throw new InventoryError("Escribe el número del contenedor.");
+  return db.transaction(async (tx) => {
+    const [dup] = await tx.select({ id: shipments.id }).from(shipments).where(eq(shipments.container, container));
+    if (dup) throw new InventoryError(`Ya existe el contenedor ${container}.`);
+    const [s] = await tx.insert(shipments).values({
+      container, supplierId: input.supplierId || null, origin: opt(input.origin), port: opt(input.port) ?? "Buenaventura",
+      blNumber: opt(input.blNumber), eta: opt(input.eta), arrivedOn: opt(input.arrivedOn), status: input.arrivedOn ? "port" : "transit",
+      locationId: input.locationId, notes: opt(input.notes), createdBy: input.userId,
+    }).returning({ id: shipments.id });
+    await tx.insert(shipmentDocs).values(DEFAULT_DOCS.map(([kind, label]) => ({ shipmentId: s.id, kind, label })));
+    return s.id;
+  });
+}
+
+async function openShipment(id: number) {
+  const [s] = await db.select().from(shipments).where(eq(shipments.id, id));
+  if (!s) throw new InventoryError("Contenedor no encontrado.");
+  return s;
+}
+
+export async function updateShipment(id: number, f: {
+  supplierId?: number | null; origin?: string | null; port?: string; blNumber?: string | null; eta?: string | null;
+  locationId?: number; notes?: string | null; freightCents?: number | null; dutiesCents?: number | null; docDays?: number;
+}) {
+  const s = await openShipment(id);
+  if (s.status === "received" && f.locationId && f.locationId !== s.locationId) throw new InventoryError("Ya se recibió: no se puede cambiar la bodega.");
+  await db.update(shipments).set(f).where(eq(shipments.id, id));
+}
+
+export async function markArrived(id: number, on: string) {
+  const s = await openShipment(id);
+  if (s.status === "received" || s.status === "cancelled") throw new InventoryError("Este contenedor ya está cerrado.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(on)) throw new InventoryError("Fecha de llegada inválida.");
+  if (on > todayISO()) throw new InventoryError("La fecha de llegada no puede ser futura.");
+  await db.update(shipments).set({ arrivedOn: on, status: "port" }).where(eq(shipments.id, id));
+}
+
+export async function setDoc(docId: number, f: { receivedOn: string | null; number?: string | null; note?: string | null }) {
+  if (f.receivedOn && !/^\d{4}-\d{2}-\d{2}$/.test(f.receivedOn)) throw new InventoryError("Fecha inválida.");
+  await db.update(shipmentDocs).set({ receivedOn: f.receivedOn, number: opt(f.number), note: opt(f.note) }).where(eq(shipmentDocs.id, docId));
+}
+
+export async function addDoc(shipmentId: number, label: string, required: boolean) {
+  if (!label.trim()) throw new InventoryError("Escribe el nombre del documento.");
+  await openShipment(shipmentId);
+  await db.insert(shipmentDocs).values({ shipmentId, kind: "other", label: label.trim(), required });
+}
+
+export async function removeDoc(docId: number) {
+  const [d] = await db.select().from(shipmentDocs).where(eq(shipmentDocs.id, docId));
+  if (!d) return;
+  if (d.kind !== "other") throw new InventoryError("Los tres documentos básicos no se pueden quitar.");
+  await db.delete(shipmentDocs).where(eq(shipmentDocs.id, docId));
+}
+
+export async function addLine(shipmentId: number, productId: number, qtyExpected: number, unitCostCents: number | null) {
+  const s = await openShipment(shipmentId);
+  if (s.status === "received" || s.status === "cancelled") throw new InventoryError("El contenedor ya está cerrado.");
+  const [p] = await db.select().from(products).where(eq(products.id, productId));
+  if (!p) throw new InventoryError("Producto no encontrado.");
+  const q = round3(qtyExpected);
+  if (!(q > 0)) throw new InventoryError("La cantidad debe ser mayor que cero.");
+  if (!allowsDecimals(p.unit) && !Number.isInteger(q)) throw new InventoryError(`«${p.name}» se maneja por ${unitShort(p.unit)}: usa un número entero.`);
+  const [l] = await db.insert(shipmentLines).values({ shipmentId, productId, qtyExpected: q, unitCostCents: unitCostCents ?? p.costCents }).returning({ id: shipmentLines.id });
+  return l.id;
+}
+
+export async function removeLine(lineId: number) {
+  const [l] = await db.select().from(shipmentLines).where(eq(shipmentLines.id, lineId));
+  if (!l) return;
+  const s = await openShipment(l.shipmentId);
+  if (s.status === "received") throw new InventoryError("El contenedor ya se recibió.");
+  await db.delete(shipmentLines).where(eq(shipmentLines.id, lineId));
+}
+
+export async function cancelShipment(id: number) {
+  const s = await openShipment(id);
+  if (s.status === "received") throw new InventoryError("Ya se recibió en bodega: no se puede anular.");
+  await db.update(shipments).set({ status: "cancelled" }).where(eq(shipments.id, id));
+}
+
+/**
+ * Landed unit cost per line: supplier cost plus freight and duties prorated by line value
+ * (by quantity when no supplier cost was entered).
+ */
+export function landedCosts(lines: { id: number; qty: number; unitCostCents: number }[], extraCents: number) {
+  const value = lines.reduce((s, l) => s + l.qty * l.unitCostCents, 0);
+  const units = lines.reduce((s, l) => s + l.qty, 0);
+  return new Map(lines.map((l) => {
+    if (l.qty <= 0) return [l.id, l.unitCostCents];
+    const share = value > 0 ? (l.qty * l.unitCostCents) / value : units > 0 ? l.qty / units : 0;
+    return [l.id, Math.round(l.unitCostCents + (extraCents * share) / l.qty)];
+  }));
+}
+
+/** Receives the goods in the destination warehouse in one transaction. `received` maps line id -> quantity counted. */
+export async function receiveShipment(id: number, received: Map<number, number>, userId: number) {
+  return db.transaction(async (tx) => {
+    const [s] = await tx.select().from(shipments).where(eq(shipments.id, id)).for("update");
+    if (!s) throw new InventoryError("Contenedor no encontrado.");
+    if (s.status === "received") throw new InventoryError("Este contenedor ya se recibió.");
+    if (s.status === "cancelled") throw new InventoryError("Este contenedor está anulado.");
+    const lines = await tx.select().from(shipmentLines).where(eq(shipmentLines.shipmentId, id)).orderBy(asc(shipmentLines.productId));
+    if (lines.length === 0) throw new InventoryError("Agrega los productos del contenedor antes de recibirlo.");
+    const got = lines.map((l) => ({ ...l, qty: round3(received.get(l.id) ?? 0) }));
+    if (got.some((l) => !Number.isFinite(l.qty) || l.qty < 0)) throw new InventoryError("Las cantidades recibidas deben ser 0 o más.");
+    if (got.every((l) => l.qty === 0)) throw new InventoryError("No se registró ninguna cantidad recibida.");
+    const landed = landedCosts(got, (s.freightCents ?? 0) + (s.dutiesCents ?? 0));
+    for (const l of got) {
+      await tx.update(shipmentLines).set({ qtyReceived: l.qty }).where(eq(shipmentLines.id, l.id));
+      if (l.qty === 0) continue;
+      const cost = landed.get(l.id)!;
+      await recordMovementTx(tx, {
+        productId: l.productId, locationId: s.locationId, type: "purchase", quantity: l.qty,
+        unitCostCents: cost > 0 ? cost : null, reference: s.container, note: `Importación ${s.container}`, userId,
+      });
+    }
+    await tx.update(shipments).set({ status: "received", receivedAt: new Date(), receivedBy: userId, arrivedOn: s.arrivedOn ?? todayISO() }).where(eq(shipments.id, id));
+    return got.filter((l) => l.qty > 0).length;
+  });
+}
+
+/* ───────────────────────── Queries ───────────────────────── */
+
+const missingSql = sql<number>`(select count(*) from ${shipmentDocs} d where d.shipment_id = ${shipments.id} and d.required and d.received_on is null)::int`;
+
+export async function listShipments(f: { status?: ShipmentStatus | "open"; q?: string } = {}) {
+  const q = f.q?.trim();
+  const rows = await db.select({
+    id: shipments.id, container: shipments.container, status: shipments.status, origin: shipments.origin, port: shipments.port,
+    eta: shipments.eta, arrivedOn: shipments.arrivedOn, docDays: shipments.docDays, blNumber: shipments.blNumber,
+    supplier: suppliers.name, location: locations.name, missing: missingSql,
+    docs: sql<number>`(select count(*) from ${shipmentDocs} d where d.shipment_id = ${shipments.id} and d.required)::int`,
+    lines: sql<number>`(select count(*) from ${shipmentLines} l where l.shipment_id = ${shipments.id})::int`,
+  }).from(shipments)
+    .leftJoin(suppliers, eq(suppliers.id, shipments.supplierId))
+    .innerJoin(locations, eq(locations.id, shipments.locationId))
+    .where(and(
+      f.status === "open" ? inArray(shipments.status, ["transit", "port"]) : f.status ? eq(shipments.status, f.status) : ne(shipments.status, "cancelled"),
+      q ? sql`(${shipments.container} ilike ${"%" + q + "%"} or ${shipments.blNumber} ilike ${"%" + q + "%"} or ${suppliers.name} ilike ${"%" + q + "%"})` : undefined,
+    ))
+    .orderBy(desc(shipments.id));
+  const today = todayISO();
+  return rows.map((r) => ({ ...r, clock: docClock(r, r.missing, today) }));
+}
+export type ShipmentRow = Awaited<ReturnType<typeof listShipments>>[number];
+
+export async function getShipment(id: number) {
+  const [s] = await db.select().from(shipments).where(eq(shipments.id, id));
+  if (!s) return null;
+  const [supplier] = s.supplierId ? await db.select().from(suppliers).where(eq(suppliers.id, s.supplierId)) : [null];
+  const [location] = await db.select().from(locations).where(eq(locations.id, s.locationId));
+  const docs = await db.select().from(shipmentDocs).where(eq(shipmentDocs.shipmentId, id)).orderBy(asc(shipmentDocs.id));
+  const lines = await db.select({
+    id: shipmentLines.id, productId: shipmentLines.productId, qtyExpected: shipmentLines.qtyExpected, qtyReceived: shipmentLines.qtyReceived,
+    unitCostCents: shipmentLines.unitCostCents, sku: products.sku, name: products.name, unit: products.unit, barcode: products.barcode,
+  }).from(shipmentLines).innerJoin(products, eq(products.id, shipmentLines.productId)).where(eq(shipmentLines.shipmentId, id)).orderBy(asc(shipmentLines.id));
+  const [rb] = s.receivedBy ? await db.select({ name: users.name }).from(users).where(eq(users.id, s.receivedBy)) : [null];
+  const missing = docs.filter((d) => d.required && !d.receivedOn).length;
+  const landed = landedCosts(lines.map((l) => ({ id: l.id, qty: l.qtyReceived ?? l.qtyExpected, unitCostCents: l.unitCostCents })), (s.freightCents ?? 0) + (s.dutiesCents ?? 0));
+  return { ...s, supplier, location, docs, lines, missing, clock: docClock(s, missing), landed, receivedByName: rb?.name ?? null };
+}
+export type ShipmentDetail = NonNullable<Awaited<ReturnType<typeof getShipment>>>;
+
+/** Open shipments whose documents are late or due within 5 days. */
+export async function docAlerts() {
+  return (await listShipments({ status: "open" })).filter((s) => s.clock.state === "late" || s.clock.state === "soon");
+}

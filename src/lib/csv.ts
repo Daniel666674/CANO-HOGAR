@@ -9,8 +9,10 @@ export function toCsv(rows: (string | number | null | undefined)[][]): string {
 
 export function parseCsv(input: string): string[][] {
   const text = input.replace(/^﻿/, "");
-  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
-  const delim = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ";" : ",";
+  // Pick the separator that appears most on the busiest of the first lines (bank files often start with a title block).
+  const sample = text.split(/\r?\n/, 15);
+  const score = (d: string) => Math.max(0, ...sample.map((l) => l.split(d).length - 1));
+  const delim = [",", ";", "\t"].reduce((best, d) => (score(d) > score(best) ? d : best), ",");
   const rows: string[][] = [];
   let row: string[] = [], field = "", quoted = false;
   for (let i = 0; i < text.length; i++) {
