@@ -5,6 +5,7 @@ import { dateTime, int, money, todayISO, fmtQty } from "@/lib/format";
 import { Empty, Flash, FlowChart, PageHead, Qty, StockPill, TypePill } from "@/components/ui";
 import { currentUser, seesFinance } from "@/lib/session";
 import { one, type SP } from "@/lib/params";
+import { listOrders, orderLabel, salesOverview } from "@/lib/sales";
 
 export const dynamic = "force-dynamic";
 
@@ -13,8 +14,9 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
   const me = await currentUser();
   const fin = seesFinance(me);
   const monthStart = todayISO().slice(0, 8) + "01";
-  const [stock, series, recent, month] = await Promise.all([
-    listStock(), dailySeries(14), movementsPage({ pageSize: 8 }), salesSummary(monthStart, todayISO()),
+  const [stock, series, recent, month, ov, pending] = await Promise.all([
+    listStock(), dailySeries(14), movementsPage({ pageSize: 8 }), salesSummary(monthStart, todayISO()), salesOverview(),
+    listOrders({ status: "confirmed", limit: 6 }),
   ]);
   const active = stock.filter((p) => p.active);
   const cost = active.reduce((s, p) => s + p.qty * p.costCents, 0);
@@ -27,11 +29,28 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
   return (
     <>
       <PageHead title={`Hola, ${me?.name.split(" ")[0] ?? ""}`} sub="Estado del inventario hoy">
-        <Link className="btn" href="/movements">Registrar movimiento</Link>
-        <Link className="btn ghost" href="/products/new">Nuevo producto</Link>
+        <Link className="btn" href="/orders/new">Nuevo pedido</Link>
+        <Link className="btn ghost" href="/movements">Registrar movimiento</Link>
       </PageHead>
 
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
+      <div className="stats">
+        <Link href="/orders" className={"stat link" + (ov.pending ? " warn" : " good")}><span>Pedidos por despachar</span><b>{ov.pending}</b><small>{ov.pending ? "Mercancía apartada esperando salir" : "Nada pendiente"}</small></Link>
+        {fin && <Link href="/receivables" className="stat link"><span>Por cobrar</span><b>{money(ov.open)}</b><small>Cartera total</small></Link>}
+        {fin && <Link href="/receivables" className={"stat link" + (ov.overdue ? " bad" : " good")}><span>Vencido</span><b>{money(ov.overdue)}</b><small>{ov.overdue_docs} remisiones vencidas</small></Link>}
+      </div>
+      {pending.length > 0 && (
+        <div className="card flush">
+          <div className="card-head"><h2>Por despachar</h2><Link className="small" href="/orders">Ver todos</Link></div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Pedido</th><th>Cliente</th><th className="hide-sm">Bodega</th><th className="hide-sm">Creado</th></tr></thead>
+            <tbody>{pending.map((o) => (
+              <tr key={o.id}><td><Link className="row" href={`/orders/${o.id}`}>{orderLabel(o.id)}</Link></td><td>{o.customer}<div className="muted small">{o.lines} productos</div></td>
+                <td className="hide-sm">{o.location}</td><td className="hide-sm">{dateTime(o.createdAt)}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
       <div className="stats">
         <div className="stat"><span>Productos activos</span><b>{int(active.length)}</b><small>{int(active.filter((p) => p.qty > 0).length)} con existencias</small></div>
         {fin ? <div className="stat"><span>Valor a costo</span><b>{money(cost)}</b><small>Venta potencial {money(retail)}</small></div>

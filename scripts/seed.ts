@@ -1,7 +1,9 @@
 // Demo data for local development only. Never run against production.
 // Textiles sold to manufacturers: fabric by meter or kilo, blankets and rugs by unit.
 import { db, sql } from "../src/db";
-import { locations, products, stockMovements, suppliers, users } from "../src/db/schema";
+import { customers, locations, moneyAccounts, products, stockMovements, suppliers, users } from "../src/db/schema";
+import { createOrder, dispatchOrder, registerPayment } from "../src/lib/sales";
+import { eq } from "drizzle-orm";
 import { hashPassword } from "../src/lib/password";
 
 async function main() {
@@ -47,6 +49,27 @@ async function main() {
       left = Math.round((left - q) * 100) / 100; d -= 1 + (d % 3);
     }
     if (left > 0) await db.insert(stockMovements).values({ productId: p.id, locationId: locId, type: "sale", qtyChange: -left, unitCostCents: cost * 100, unitPriceCents: price * 100, reference: "REM-299", createdAt: new Date(now - 864e5) });
+  }
+  // Customers (manufacturers), bank accounts, orders and payments.
+  const [admin] = await db.select().from(users).where(eq(users.username, "admin"));
+  const cs = await db.insert(customers).values([
+    { name: "Confecciones Andina SAS", nit: "900123456-7", contact: "Marta Gómez", phone: "300 555 0101", city: "Medellín", address: "Cra 50 # 10-20, Guayabal", creditDays: 30, creditLimitCents: 40_000_000_00 },
+    { name: "Hogar Textil del Valle", nit: "805987654-1", contact: "Luis Restrepo", phone: "315 555 0202", city: "Cali", address: "Calle 15 # 32-10, Acopi", creditDays: 45 },
+    { name: "Muebles Ébano", nit: "811222333-4", contact: "Paula Ríos", phone: "310 555 0303", city: "Itagüí", address: "Cl 30 # 52-15", creditDays: 0 },
+    { name: "Colchones La Estrella", nit: "890444555-2", contact: "Andrés Mejía", city: "La Estrella", address: "Autopista Sur km 4", creditDays: 60 },
+  ]).onConflictDoNothing().returning();
+  await db.insert(moneyAccounts).values([{ name: "Bancolombia corriente", kind: "banco" }, { name: "Davivienda ahorros", kind: "banco" }, { name: "Caja Medellín", kind: "caja" }]).onConflictDoNothing();
+  if (cs.length === 4 && admin) {
+    const ps = new Map((await db.select().from(products)).map((p) => [p.sku, p.id]));
+    const mk = (c: number, lines: [string, number][]) => createOrder({ customerId: cs[c].id, locationId: locId, userId: admin.id, allowPrices: true, lines: lines.map(([sku, qty]) => ({ productId: ps.get(sku)!, qty })) });
+    const back = async (id: number, days: number) => sql`update orders set dispatched_at = now() - make_interval(days => ${days}::int), due_date = due_date - ${days}::int where id = ${id}`;
+    const o1 = await mk(0, [["TEL-POL-001", 220.5], ["COB-FLA-005", 40]]); await dispatchOrder({ orderId: o1, userId: admin.id, vehicle: "TKL-482", driver: "Carlos" }); await back(o1, 52);
+    const o2 = await mk(1, [["TEL-SHE-003", 35.25], ["ALF-SHA-007", 4]]); await dispatchOrder({ orderId: o2, userId: admin.id, invoiceNumber: "FE-1043", docType: "factura" }); await back(o2, 20);
+    const o3 = await mk(3, [["TEL-JAC-004", 3]]); await dispatchOrder({ orderId: o3, userId: admin.id }); await back(o3, 5);
+    await mk(2, [["TEL-MIC-002", 120], ["TOA-ALG-009", 6]]);
+    await mk(0, [["COB-COR-006", 10], ["TEL-POL-001", 80]]);
+    const [acc] = await db.select().from(moneyAccounts).where(eq(moneyAccounts.name, "Bancolombia corriente"));
+    await registerPayment({ customerId: cs[0].id, amountCents: 1_000_000_00, receivedOn: new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10), method: "transferencia", accountId: acc.id, reference: "TRF 88231", userId: admin.id });
   }
   console.log("Seed listo · usuarios: admin / demo1234 y jesus / bodega1234");
   await sql.end();

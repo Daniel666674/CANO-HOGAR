@@ -1,5 +1,5 @@
 import {
-  pgTable, serial, text, integer, boolean, timestamp, pgEnum, index, check, numeric,
+  pgTable, serial, text, integer, boolean, timestamp, pgEnum, index, check, numeric, bigint, date, pgSequence,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -83,6 +83,101 @@ export const stockMovements = pgTable(
     check("qty_nonzero", sql`${t.qtyChange} <> 0`),
   ],
 );
+
+/* ───────────── Sales: customers, orders, dispatch, receivables, payments ───────────── */
+
+// Amounts that can exceed 21 million pesos are stored as bigint cents.
+const cents = (name: string) => bigint(name, { mode: "number" });
+
+export const customers = pgTable("customers", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),            // razón social
+  nit: text("nit").unique(),
+  contact: text("contact"),
+  phone: text("phone"),
+  email: text("email"),
+  address: text("address"),
+  city: text("city"),
+  creditDays: integer("credit_days").notNull().default(30), // 0 = contado
+  creditLimitCents: cents("credit_limit_cents"),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+// confirmed: stock is reserved. dispatched: goods left, a receivable exists. cancelled: nothing pending.
+export const orderStatus = pgEnum("order_status", ["confirmed", "dispatched", "cancelled"]);
+export const docType = pgEnum("doc_type", ["remision", "factura"]);
+export const remisionSeq = pgSequence("remision_number_seq", { startWith: 1 });
+
+export const orders = pgTable("orders", {
+  id: serial("id").primaryKey(),
+  customerId: integer("customer_id").notNull().references(() => customers.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  status: orderStatus("status").notNull().default("confirmed"),
+  customerRef: text("customer_ref"), // the customer's purchase order number
+  notes: text("notes"),
+  totalCents: cents("total_cents").notNull().default(0),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  remisionNumber: integer("remision_number").unique(),
+  docType: docType("doc_type").notNull().default("remision"),
+  invoiceNumber: text("invoice_number"), // electronic invoice number from the billing provider
+  dispatchedAt: timestamp("dispatched_at"),
+  dispatchedBy: integer("dispatched_by").references(() => users.id),
+  vehicle: text("vehicle"),
+  driver: text("driver"),
+  freightCents: cents("freight_cents"), // what the rented truck cost (our expense)
+  dueDate: date("due_date", { mode: "string" }),
+  cancelledAt: timestamp("cancelled_at"),
+  cancelledBy: integer("cancelled_by").references(() => users.id),
+  cancelReason: text("cancel_reason"),
+}, (t) => [index("orders_customer_idx").on(t.customerId), index("orders_status_idx").on(t.status)]);
+
+export const orderLines = pgTable("order_lines", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").notNull().references(() => orders.id),
+  productId: integer("product_id").notNull().references(() => products.id),
+  qty: qty("qty").notNull(),
+  unitPriceCents: integer("unit_price_cents").notNull(),
+}, (t) => [index("order_lines_order_idx").on(t.orderId), check("order_line_qty_positive", sql`${t.qty} > 0`)]);
+
+export const moneyAccounts = pgTable("money_accounts", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(), // "Bancolombia ahorros 1234", "Caja"
+  kind: text("kind").notNull().default("banco"), // banco | caja
+  active: boolean("active").notNull().default(true),
+});
+
+export const paymentMethod = pgEnum("payment_method", ["transferencia", "efectivo", "consignacion", "cheque", "otro"]);
+
+export const payments = pgTable("payments", {
+  id: serial("id").primaryKey(),
+  customerId: integer("customer_id").notNull().references(() => customers.id),
+  accountId: integer("account_id").references(() => moneyAccounts.id),
+  amountCents: cents("amount_cents").notNull(),
+  method: paymentMethod("method").notNull().default("transferencia"),
+  receivedOn: date("received_on", { mode: "string" }).notNull(),
+  reference: text("reference"),
+  note: text("note"),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  voidedAt: timestamp("voided_at"),
+  voidedBy: integer("voided_by").references(() => users.id),
+}, (t) => [index("payments_customer_idx").on(t.customerId), check("payment_positive", sql`${t.amountCents} > 0`)]);
+
+// Which order each payment pays. A payment's unallocated remainder is the customer's credit.
+export const paymentAllocations = pgTable("payment_allocations", {
+  id: serial("id").primaryKey(),
+  paymentId: integer("payment_id").notNull().references(() => payments.id),
+  orderId: integer("order_id").notNull().references(() => orders.id),
+  amountCents: cents("amount_cents").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("alloc_payment_idx").on(t.paymentId), index("alloc_order_idx").on(t.orderId), check("alloc_positive", sql`${t.amountCents} > 0`)]);
+
+export type Customer = typeof customers.$inferSelect;
+export type Order = typeof orders.$inferSelect;
+export type MoneyAccount = typeof moneyAccounts.$inferSelect;
 
 export type User = typeof users.$inferSelect;
 export type Role = (typeof userRole.enumValues)[number];

@@ -3,7 +3,10 @@ import { PageHead } from "@/components/ui";
 
 const FAQ: [string, string][] = [
   ["¿Por qué no puedo editar el stock directamente?", "Porque cada cambio debe dejar rastro. El stock es la suma de todos los movimientos; si algo está mal, registra un ajuste con una nota y queda claro quién, cuándo y por qué."],
-  ["Vendí algo y no lo registré. ¿Qué hago?", "Regístralo ahora en Ventas (o en el Escáner). La fecha será la de hoy; pon la referencia del pedido en la nota para recordar el día real."],
+  ["¿Cuál es la diferencia entre un pedido y un despacho?", "El pedido aparta la mercancía (no sale todavía). Al despacharlo sale de la bodega, se numera la remisión y empieza a correr el plazo de pago del cliente."],
+  ["Un cliente pagó. ¿Dónde lo registro?", "En Pagos (o desde la ficha del cliente). El pago se aplica solo a las remisiones más antiguas; si sobra, queda como saldo a favor y se usa en el próximo despacho."],
+  ["La remisión salió mal o devolvieron todo.", "En el pedido despachado usa «Anular despacho» (solo administrador). La mercancía vuelve a la bodega y los pagos aplicados quedan como saldo a favor."],
+  ["¿El sistema genera facturas electrónicas?", "No. Genera remisiones internas. Si facturas por fuera, escribe el número de la factura electrónica en el pedido para tenerlo a mano."],
   ["El sistema dice «Stock insuficiente» pero tengo el producto en la estantería.", "El sistema cree que no hay. Haz un Conteo físico de ese producto: el ajuste corrige la diferencia y deja el historial."],
   ["¿Cómo cargo todo mi catálogo de una vez?", "Productos → Importar CSV. Descarga la plantilla, llénala en Excel y súbela. Si incluyes la columna stock, se registra como compra inicial."],
   ["¿Qué pasa si cambio el precio de un producto?", "Las ventas anteriores conservan el precio con el que se hicieron, así tus reportes de margen siguen siendo correctos."],
@@ -32,7 +35,8 @@ export default function Help() {
           <h2>Tu día a día</h2>
           <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.8 }}>
             <li>Al recibir mercancía → <Link href="/purchases">Compras</Link>.</li>
-            <li>Al vender → <Link href="/scan">Escáner</Link> o <Link href="/sales">Ventas</Link>.</li>
+            <li>Llega un pedido → <Link href="/orders/new">Nuevo pedido</Link>; al cargar el camión → «Despachar» e imprime la remisión.</li>
+            <li>Entra un pago → <Link href="/payments">Pagos</Link>; revisa la <Link href="/receivables">Cartera</Link> cada semana.</li>
             <li>Cada semana → revisa <Link href="/reorder">Por reponer</Link> y haz el pedido.</li>
             <li>Cada mes → <Link href="/count">Conteo físico</Link> de una categoría y <Link href="/reports">Reportes</Link>.</li>
             <li>De vez en cuando → <Link href="/abc">Análisis ABC</Link> y <Link href="/pricing">Precios</Link>.</li>

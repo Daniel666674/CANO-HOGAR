@@ -9,10 +9,20 @@ Stock is never edited directly. Every change is a row in `stock_movements`
 Selling more than what exists is rejected inside a locked transaction.
 Quantities allow 3 decimals (fabric by meter or kilo); units such as `und` and `rollo` only accept whole numbers.
 
+## Sales flow (pedidos, remisiones, cartera)
+1. **Pedido** (`confirmed`): reserves goods; "available" = stock − reserved by confirmed orders. No stock movement yet.
+2. **Despacho:** one transaction creates the `sale` movements, assigns the next remisión number (`remision_number_seq`),
+   and sets `due_date` = today (Bogotá) + the customer's credit days. Fails as a whole if any line is short.
+3. **Pagos:** recorded per customer and money account (bank or cash). Each payment is allocated to the oldest open
+   remisiones first (`payment_allocations`); any remainder is customer credit, applied on the next dispatch.
+4. **Anular despacho** (admin) returns the goods with `return` movements and frees the allocated payments.
+The system issues internal remisiones only; it never creates DIAN invoices (an external invoice number can be stored).
+
 ## Users and roles
 Each person signs in with their own user. Every movement stores who recorded it.
 - **Administrador:** everything, including costs, margins, money reports, backups and users.
-- **Bodega:** products, stock, entries and exits, transfers, counts, labels. No costs, margins or money reports
+- **Bodega:** products, stock, entries and exits, transfers, counts, labels, customers, orders and dispatch (list prices only).
+  No costs, prices, balances, Cartera, Pagos or money reports
   (blocked in `src/proxy.ts` and hidden in shared pages).
 
 The first administrator (`admin`) is created by `scripts/migrate.ts` with the password in `APP_PASSWORD`.
@@ -24,8 +34,9 @@ Ready for later growth:
 
 ## Modules (sidebar)
 - **Principal:** Resumen (KPIs, 14-day chart, alerts), Escáner (barcode/SKU quick sale, receive, return, write-off)
+- **Ventas:** Pedidos (create, dispatch, printable remisión), Clientes (credit days and limit, statement), Cartera (aging), Pagos (money accounts)
 - **Inventario:** Productos (search, filters, edit, kardex, CSV import/export), Categorías, Existencias por bodega, Etiquetas (printable EAN-13 / Code 128)
-- **Operaciones:** Movimientos, Ventas, Compras, Devoluciones, Traslados, Ajustes y mermas, Conteo físico
+- **Operaciones:** Movimientos, Compras, Devoluciones, Traslados, Ajustes y mermas, Conteo físico
 - **Abastecimiento:** Por reponer (suggested order per supplier), Proveedores
 - **Análisis:** Reportes (sales, margin, losses, valuation, slow movers), Análisis ABC, Precios y márgenes (bulk price change)
 - **Administración:** Bodegas, Usuarios, Respaldo y datos, Ayuda

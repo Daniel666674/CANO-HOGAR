@@ -12,7 +12,7 @@ const SIGN: Record<Exclude<MovementType, "adjustment">, 1 | -1> = {
 
 export class InventoryError extends Error {}
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Movement timestamps are stored in UTC; reports group by Colombian calendar days. */
 const localTs = sql`(${stockMovements.createdAt} at time zone 'UTC' at time zone 'America/Bogota')`;
@@ -97,6 +97,9 @@ async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) 
     userId: m.userId ?? null,
   });
 }
+
+/** Records a movement inside a transaction the caller already opened (e.g. dispatching an order). */
+export const recordMovementTx = (tx: Tx, m: MovementInput) => insertMovement(tx, m);
 
 export function recordMovement(m: MovementInput) {
   return db.transaction((tx) => insertMovement(tx, m));
