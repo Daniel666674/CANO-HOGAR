@@ -105,7 +105,7 @@ async function main() {
   // passwords and sessions
   assert.ok(verifyPassword("secreto123", u.passwordHash)); assert.ok(!verifyPassword("otra", u.passwordHash));
   assert.notEqual(hashPassword("x"), hashPassword("x"), "salted");
-  const tok = await makeSessionToken({ uid: u.id, name: "Tester", role: "bodega" });
+  const tok = await makeSessionToken({ uid: u.id, name: "Tester", role: "bodega", sv: 1, mc: false });
   assert.equal((await readSession(tok))?.uid, u.id);
   assert.equal(await readSession(tok.slice(0, -2) + "00"), null, "tampered signature rejected");
   const [body, sig] = tok.split(".");

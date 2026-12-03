@@ -36,6 +36,7 @@ async function toggleActive(formData: FormData) {
 }
 
 export default async function ProductPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+  await requireUser();
   const [{ id: rawId }, sp] = await Promise.all([params, searchParams]);
   const id = Number(rawId);
   if (!Number.isInteger(id)) notFound();

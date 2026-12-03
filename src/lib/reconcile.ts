@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { bankLines, customers, moneyAccounts, payments } from "@/db/schema";
 import { parseAmount, parseCsv } from "@/lib/csv";
 import { InventoryError } from "@/lib/inventory";
-import { registerPayment } from "@/lib/sales";
+import { registerPaymentTx } from "@/lib/sales";
 
 export const MATCH_DAYS = 5;
 
@@ -115,16 +115,18 @@ export async function matchLine(lineId: number, paymentId: number) {
   });
 }
 
-/** Records the bank credit as a new payment from a customer and links it. */
+/** Records the bank credit as a new payment from a customer and links it, all or nothing. */
 export async function registerFromLine(lineId: number, customerId: number, userId: number) {
-  const [l] = await db.select().from(bankLines).where(eq(bankLines.id, lineId));
-  if (!l || l.status !== "pending") throw new InventoryError("Este movimiento ya no está pendiente.");
-  const pid = await registerPayment({
-    customerId, amountCents: l.amountCents, receivedOn: l.postedOn, method: "transferencia", accountId: l.accountId,
-    reference: l.reference || l.description.slice(0, 80) || null, note: "Registrado desde el extracto bancario", userId,
+  return db.transaction(async (tx) => {
+    const [l] = await tx.select().from(bankLines).where(eq(bankLines.id, lineId)).for("update");
+    if (!l || l.status !== "pending") throw new InventoryError("Este movimiento ya no está pendiente.");
+    const pid = await registerPaymentTx(tx, {
+      customerId, amountCents: l.amountCents, receivedOn: l.postedOn, method: "transferencia", accountId: l.accountId,
+      reference: l.reference || l.description.slice(0, 80) || null, note: "Registrado desde el extracto bancario", userId,
+    });
+    await tx.update(bankLines).set({ status: "matched", paymentId: pid }).where(eq(bankLines.id, lineId));
+    return pid;
   });
-  await matchLine(lineId, pid);
-  return pid;
 }
 
 export async function setLineStatus(lineId: number, status: "pending" | "ignored") {

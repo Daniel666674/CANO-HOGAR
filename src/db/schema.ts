@@ -23,7 +23,26 @@ export const users = pgTable("users", {
   role: userRole("role").notNull().default("bodega"),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  // Security
+  mustChangePassword: boolean("must_change_password").notNull().default(false), // set when an admin sets the password
+  sessionVersion: integer("session_version").notNull().default(1), // bump to sign the user out everywhere
+  lastLoginAt: timestamp("last_login_at"),
+  totpSecret: text("totp_secret"), // two-step verification secret, encrypted (AES-GCM)
+  totpEnabled: boolean("totp_enabled").notNull().default(false),
+  totpLastStep: bigint("totp_last_step", { mode: "number" }), // last code used, so a code works only once
 });
+
+/** Sign-in history and security changes, for the access log and lockouts. */
+export const loginEvents = pgTable("login_events", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").references(() => users.id),
+  username: text("username").notNull(), // as typed, lowercase
+  event: text("event").notNull(), // ok, bad_password, bad_code, blocked, inactive, logout, password_changed, password_reset, totp_on, totp_off, sessions_revoked, unlocked
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+  at: timestamp("at").notNull().defaultNow(),
+}, (t) => [index("login_events_username_at").on(t.username, t.at), index("login_events_ip_at").on(t.ip, t.at), index("login_events_user_at").on(t.userId, t.at)]);
+export type LoginEvent = typeof loginEvents.$inferSelect;
 
 // Quantities allow decimals: fabric is sold by meters and kilos.
 const qty = (name: string) => numeric(name, { precision: 14, scale: 3, mode: "number" });

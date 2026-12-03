@@ -36,6 +36,7 @@ async function toggleSupplier(formData: FormData) {
 }
 
 export default async function Suppliers({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const [list, stock] = await Promise.all([listSuppliers(true), listStock()]);
   const bySupplier = (id: number) => stock.filter((p) => p.supplierId === id && p.active);

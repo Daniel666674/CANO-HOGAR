@@ -11,7 +11,8 @@ import { unitShort } from "@/lib/units";
 const schema = z.object({
   productId: z.string().optional(), code: z.string().trim().optional(),
   locationId: z.coerce.number().int().positive(), toLocationId: z.coerce.number().int().optional(),
-  kind: z.enum(["purchase", "sale", "return", "adjust_add", "adjust_sub", "transfer"]),
+  // Sales are not recorded here: they leave the warehouse only by dispatching an order (remisión + receivable).
+  kind: z.enum(["purchase", "return", "adjust_add", "adjust_sub", "transfer"], { message: "Las ventas se registran con un pedido y su despacho." }),
   quantity: z.string().trim().transform((v) => Number(v.replace(",", "."))).pipe(z.number({ message: "Escribe una cantidad válida" }).positive("La cantidad debe ser mayor que cero")),
   cost: z.string().optional(), price: z.string().optional(),
   reference: z.string().trim().optional(), note: z.string().trim().optional(),
@@ -51,7 +52,6 @@ export async function addMovement(formData: FormData) {
         quantity: d.kind === "adjust_sub" ? -d.quantity : d.quantity,
         // Only administrators may set costs and prices; everyone else uses the product's.
         unitCostCents: fin && d.kind === "purchase" ? pesos(d.cost) : null,
-        unitPriceCents: fin && d.kind === "sale" ? pesos(d.price) : null,
       });
       done = `${type === "adjustment" ? (d.kind === "adjust_add" ? "Ajuste +" : "Ajuste −") : MOVEMENT_LABEL[type]}: ${amount} de ${product.name}`;
     }

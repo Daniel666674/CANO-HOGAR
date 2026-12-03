@@ -5,11 +5,11 @@ import { fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 
 const KINDS: [string, string][] = [
-  ["sale", "Venta (sale del inventario)"], ["purchase", "Compra (entra al inventario)"], ["return", "Devolución de cliente (entra)"],
+  ["purchase", "Compra (entra al inventario)"], ["return", "Devolución de cliente (entra)"],
   ["adjust_add", "Ajuste: sumar"], ["adjust_sub", "Ajuste: restar (daño, pérdida)"], ["transfer", "Traslado entre bodegas"],
 ];
 
-export function MovementForm({ products, locations, back, productId, defaultKind = "sale", kinds, finance = false }: {
+export function MovementForm({ products, locations, back, productId, defaultKind = "purchase", kinds, finance = false }: {
   products?: StockRow[]; locations: Location[]; back: string; productId?: number; defaultKind?: string; kinds?: string[]; finance?: boolean;
 }) {
   const multi = locations.length > 1;

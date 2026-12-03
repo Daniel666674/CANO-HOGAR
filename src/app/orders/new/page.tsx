@@ -31,7 +31,7 @@ async function saveOrder(formData: FormData) {
     id = await createOrder({
       customerId: Number(formData.get("customerId")), locationId: Number(formData.get("locationId")), lines,
       customerRef: String(formData.get("customerRef") ?? "").trim() || null, notes: String(formData.get("notes") ?? "").trim() || null,
-      userId: me.id, allowPrices: fin,
+      userId: me.id, allowPrices: fin, overrideCredit: fin && formData.get("overrideCredit") === "1",
     });
   } catch (e) { if (e instanceof InventoryError) redirect(msg("/orders/new", "error", e.message)); throw e; }
   redirect(msg(`/orders/${id}`, "ok", "Pedido creado. La mercancía queda apartada hasta que lo despaches."));
@@ -85,6 +85,7 @@ export default async function NewOrder({ searchParams }: { searchParams: SP }) {
           </div>
           <h2 style={{ marginTop: 18 }}>Productos</h2>
           <OrderLinesInput products={products} locationIds={locIds} finance={fin} initialCode={one(sp.add)} />
+          {fin && <label className="row-check" style={{ marginTop: 12 }}><input type="checkbox" name="overrideCredit" value="1" /> Autorizar sobrecupo (si el pedido supera el cupo de crédito del cliente)</label>}
           <div style={{ marginTop: 16, display: "flex", gap: 10 }}>
             <button>Crear pedido</button>
             <Link className="btn ghost" href="/orders">Cancelar</Link>

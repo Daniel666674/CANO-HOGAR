@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/session";
 import { count, max } from "drizzle-orm";
 import { db } from "@/db";
 import { locations, products, stockMovements, suppliers } from "@/db/schema";
@@ -7,6 +8,7 @@ import { PageHead } from "@/components/ui";
 export const dynamic = "force-dynamic";
 
 export default async function DataPage() {
+  await requireAdmin();
   const [[p], [m], [s], [l], [last]] = await Promise.all([
     db.select({ n: count() }).from(products), db.select({ n: count() }).from(stockMovements),
     db.select({ n: count() }).from(suppliers), db.select({ n: count() }).from(locations),

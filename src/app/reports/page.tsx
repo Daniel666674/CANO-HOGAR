@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/session";
 import Link from "next/link";
 import { listStock, salesSummary, slowMovers, topSold, valuation } from "@/lib/inventory";
 import { daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format";
@@ -14,6 +15,7 @@ const PRESETS: [string, string, () => [string, string]][] = [
 ];
 
 export default async function Reports({ searchParams }: { searchParams: SP }) {
+  await requireAdmin();
   const sp = await searchParams;
   const from = one(sp.from) ?? daysAgoISO(29), to = one(sp.to) ?? todayISO();
   const [sum, top, slow, stock] = await Promise.all([salesSummary(from, to), topSold(from, to, 10), slowMovers(60), listStock()]);

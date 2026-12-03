@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { listOrders, orderLabel, remisionLabel } from "@/lib/sales";
 import { dateTime, money } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 const TABS = [["confirmed", "Por despachar"], ["dispatched", "Despachados"], ["cancelled", "Anulados"], ["all", "Todos"]] as const;
 
 export default async function Orders({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   const tab = TABS.find(([k]) => k === one(sp.s))?.[0] ?? "confirmed";

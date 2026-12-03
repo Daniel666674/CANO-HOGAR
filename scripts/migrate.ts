@@ -19,12 +19,12 @@ async function main() {
   await migrate(db, { migrationsFolder: "./drizzle" });
   const existing = await db.select().from(locations).limit(1);
   if (existing.length === 0) await db.insert(locations).values({ name: "Bodega Medellín" });
-  // First administrator: user "admin" with the password in APP_PASSWORD. Change it after the first login.
+  // First administrator: user "admin" with the password in APP_PASSWORD. They must replace it at the first sign-in.
   const anyUser = await db.select({ id: users.id }).from(users).limit(1);
   if (anyUser.length === 0) {
     const pw = process.env.APP_PASSWORD;
     if (pw) {
-      await db.insert(users).values({ name: "Administrador", username: "admin", role: "admin", passwordHash: hashPassword(pw) });
+      await db.insert(users).values({ name: "Administrador", username: "admin", role: "admin", passwordHash: hashPassword(pw), mustChangePassword: true });
       console.log("Created first administrator: admin");
     } else console.warn("No users and no APP_PASSWORD: create an administrator to sign in.");
   }

@@ -1,4 +1,4 @@
-import { currentUser, requireAdmin, seesFinance } from "@/lib/session";
+import { currentUser, requireAdmin, seesFinance, requireUser } from "@/lib/session";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -43,6 +43,7 @@ async function deactivateLocation(formData: FormData) {
 }
 
 export default async function Locations({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const admin = seesFinance(await currentUser());
   const locs = await listLocations();

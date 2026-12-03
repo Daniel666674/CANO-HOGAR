@@ -28,6 +28,7 @@ async function create(formData: FormData) {
 const TABS = [["open", "Abiertos"], ["transit", "En tránsito"], ["port", "En puerto"], ["received", "Recibidos"], ["all", "Todos"]] as const;
 
 export default async function Imports({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const tab = TABS.find(([k]) => k === one(sp.s))?.[0] ?? "open";
   const q = one(sp.q);

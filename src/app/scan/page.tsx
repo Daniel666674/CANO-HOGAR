@@ -32,6 +32,7 @@ async function assign(f: FormData) {
 }
 
 export default async function Scan({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const code = one(sp.code)?.trim();
   const id = code ? await findByCode(code) : null;
@@ -78,7 +79,7 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
               {locs.length > 1 ? <label>Bodega<select name="locationId">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label> : <input type="hidden" name="locationId" value={locId} />}
               <label>Cantidad<input name="quantity" type="number" min="0.001" step="any" defaultValue={1} required inputMode="decimal" style={{ fontSize: 20 }} /></label>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button name="kind" value="sale" style={{ minHeight: 48 }}>Vender</button>
+                <Link className="btn" href={`/orders/new?add=${encodeURIComponent(code!)}`} style={{ minHeight: 48, display: "inline-flex", alignItems: "center" }}>Nuevo pedido</Link>
                 <button name="kind" value="purchase" className="ghost" style={{ minHeight: 48 }}>Recibir (compra)</button>
                 <button name="kind" value="return" className="ghost" style={{ minHeight: 48 }}>Devolución</button>
                 <button name="kind" value="adjust_sub" className="danger" style={{ minHeight: 48 }}>Baja por daño</button>

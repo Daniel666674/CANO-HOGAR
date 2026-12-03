@@ -23,6 +23,7 @@ async function createProduct(formData: FormData) {
 }
 
 export default async function NewProduct({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   return (

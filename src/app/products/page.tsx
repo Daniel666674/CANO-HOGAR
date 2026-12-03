@@ -4,7 +4,7 @@ import { listStock, stockStatus } from "@/lib/inventory";
 import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead, StockPill } from "@/components/ui";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,7 @@ const FILTERS = [["all", "Activos"], ["low", "Por reponer"], ["out", "Agotados"]
 const SORTS: Record<string, string> = { name: "Nombre", stock: "Stock (menor)", value: "Valor", margin: "Margen" };
 
 export default async function Products({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   const sorts = fin ? SORTS : { name: SORTS.name, stock: SORTS.stock };

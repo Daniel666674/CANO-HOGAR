@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { alerts, type Alert } from "@/lib/alerts";
 import { Empty, PageHead } from "@/components/ui";
 
@@ -9,6 +9,7 @@ const TONE = { bad: "out", warn: "low", info: "" } as const;
 const LEVEL = { bad: "Urgente", warn: "Atención", info: "Para saber" } as const;
 
 export default async function AlertsPage() {
+  await requireUser();
   const list = await alerts(seesFinance(await currentUser()));
   const areas = new Map<string, Alert[]>();
   for (const a of list) areas.set(a.area, [...(areas.get(a.area) ?? []), a]);

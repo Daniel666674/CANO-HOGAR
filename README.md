@@ -7,15 +7,20 @@ Inventory and operations system for Cano Hogar, a textile importer and distribut
 Stock is never edited directly. Every change is a row in `stock_movements`
 (compra, venta, devolución, ajuste, traslado). Current stock = sum of the rows.
 Selling more than what exists is rejected inside a locked transaction.
+Sales only happen through orders and dispatch (no direct sale movement).
+Product cost is a weighted average: each purchase or container receipt with a unit cost is averaged with the stock on hand.
+Inactive warehouses cannot receive goods.
 Quantities allow 3 decimals (fabric by meter or kilo); units such as `und` and `rollo` only accept whole numbers.
 
 ## Sales flow (pedidos, remisiones, cartera)
-1. **Pedido** (`confirmed`): reserves goods; "available" = stock − reserved by confirmed orders. No stock movement yet.
-2. **Despacho:** one transaction creates the `sale` movements, assigns the next remisión number (`remision_number_seq`),
+1. **Pedido** (`confirmed`): reserves goods. If the customer has a credit limit and open balance + new order exceeds it,
+   the order is refused (an admin can tick "Autorizar sobrecupo"); "available" = stock − reserved by confirmed orders. No stock movement yet.
+2. **Despacho:** one transaction creates the `sale` movements, then assigns the next remisión number (`remision_number_seq`, so a failed dispatch leaves no gap),
    and sets `due_date` = today (Bogotá) + the customer's credit days. Fails as a whole if any line is short.
 3. **Pagos:** recorded per customer and money account (bank or cash). Each payment is allocated to the oldest open
    remisiones first (`payment_allocations`); any remainder is customer credit, applied on the next dispatch.
-4. **Anular despacho** (admin) returns the goods with `return` movements and frees the allocated payments.
+4. **Anular despacho** (admin) returns the goods at their original cost with `return` movements and frees the allocated payments.
+   Payments cannot be dated in the future; voiding a payment sends its bank line back to pending in Conciliación.
 The system issues internal remisiones only; it never creates DIAN invoices (an external invoice number can be stored).
 
 ## Users and roles
@@ -25,8 +30,20 @@ Each person signs in with their own user. Every movement stores who recorded it.
   No costs, prices, balances, Cartera, Pagos or money reports
   (blocked in `src/proxy.ts` and hidden in shared pages).
 
-The first administrator (`admin`) is created by `scripts/migrate.ts` with the password in `APP_PASSWORD`.
-Change it in **Mi cuenta** after the first sign-in and create the other users in **Usuarios**.
+The first administrator (`admin`) is created by `scripts/migrate.ts` with the password in `APP_PASSWORD`
+and must set a new one at the first sign-in. Create the other users in **Usuarios** with a temporary password
+(button "Generar"); they must replace it at their first sign-in.
+
+## Sign-in security
+- Passwords: scrypt hashes, 10–128 characters, no common passwords, sequences or the user's own name.
+- Lockout: 5 failures for a user within 15 minutes (or 30 from one IP) blocks sign-in; an admin can unlock in **Usuarios**.
+- Optional two-step verification (TOTP, Google/Microsoft Authenticator) per user in **Mi cuenta**; the secret is
+  encrypted with a key derived from `SESSION_SECRET`, and codes cannot be reused.
+- Sessions: signed `__Host-` cookies, 7 days. Changing password, role or "Cerrar sesión en los demás dispositivos"
+  revokes every other session (`session_version`). Deactivated users are cut off on their next request.
+- Every sign-in, failure, lockout and admin action is logged in `login_events` (shown in **Usuarios** and **Mi cuenta**).
+- Security headers (CSP, HSTS, frame-ancestors none, no-store for pages) in `next.config.ts`.
+- Permissions are checked in `src/proxy.ts` and again on every page, action and export (re-reading the user from the DB).
 
 Ready for later growth:
 - **More warehouses:** every movement already has a `location_id`; transfers turn on when a second warehouse (e.g. Bodega Cali) is added.

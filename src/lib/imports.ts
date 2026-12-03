@@ -37,6 +37,9 @@ export async function createShipment(input: {
 }) {
   const container = input.container.trim().toUpperCase().replace(/\s+/g, " ");
   if (!container) throw new InventoryError("Escribe el número del contenedor.");
+  if (input.arrivedOn && (!/^\d{4}-\d{2}-\d{2}$/.test(input.arrivedOn) || input.arrivedOn > todayISO())) throw new InventoryError("La fecha de llegada no puede ser futura.");
+  const [loc] = await db.select().from(locations).where(eq(locations.id, input.locationId));
+  if (!loc || !loc.active) throw new InventoryError("Elige una bodega de destino activa.");
   return db.transaction(async (tx) => {
     const [dup] = await tx.select({ id: shipments.id }).from(shipments).where(eq(shipments.container, container));
     if (dup) throw new InventoryError(`Ya existe el contenedor ${container}.`);
@@ -62,6 +65,10 @@ export async function updateShipment(id: number, f: {
 }) {
   const s = await openShipment(id);
   if (s.status === "received" && f.locationId && f.locationId !== s.locationId) throw new InventoryError("Ya se recibió: no se puede cambiar la bodega.");
+  if (f.locationId && f.locationId !== s.locationId) {
+    const [loc] = await db.select().from(locations).where(eq(locations.id, f.locationId));
+    if (!loc || !loc.active) throw new InventoryError("Elige una bodega de destino activa.");
+  }
   await db.update(shipments).set(f).where(eq(shipments.id, id));
 }
 
@@ -75,6 +82,7 @@ export async function markArrived(id: number, on: string) {
 
 export async function setDoc(docId: number, f: { receivedOn: string | null; number?: string | null; note?: string | null }) {
   if (f.receivedOn && !/^\d{4}-\d{2}-\d{2}$/.test(f.receivedOn)) throw new InventoryError("Fecha inválida.");
+  if (f.receivedOn && f.receivedOn > todayISO()) throw new InventoryError("La fecha de recibido no puede ser futura.");
   await db.update(shipmentDocs).set({ receivedOn: f.receivedOn, number: opt(f.number), note: opt(f.note) }).where(eq(shipmentDocs.id, docId));
 }
 

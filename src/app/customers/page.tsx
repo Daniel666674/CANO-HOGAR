@@ -27,6 +27,7 @@ async function createCustomer(formData: FormData) {
 const FILTERS = [["all", "Activos"], ["debt", "Con saldo"], ["overdue", "Con vencidos"], ["inactive", "Inactivos"]] as const;
 
 export default async function Customers({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   const q = one(sp.q)?.trim().toLowerCase() ?? "";

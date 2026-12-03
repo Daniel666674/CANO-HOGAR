@@ -58,6 +58,7 @@ async function invoice(formData: FormData) {
 }
 
 export default async function OrderPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+  await requireUser();
   const [{ id: raw }, sp] = await Promise.all([params, searchParams]);
   const id = Number(raw);
   if (!Number.isInteger(id)) notFound();

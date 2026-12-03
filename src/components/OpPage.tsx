@@ -4,13 +4,14 @@ import { dateTime, daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format
 import { numParam, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead, Pager, Qty, TypePill } from "@/components/ui";
 import { MovementForm } from "@/components/MovementForm";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 
 /** One reusable page for each kind of operation (ventas, compras, devoluciones, traslados, ajustes). */
 export async function OpPage(props: {
   title: string; sub: string; path: string; types: MovementType[]; kinds: string[]; defaultKind: string;
   valueLabel: string; formTitle: string; searchParams: SP; blockForm?: React.ReactNode;
 }) {
+  await requireUser();
   const sp = await props.searchParams;
   const fin = seesFinance(await currentUser());
   const from = one(sp.from) ?? daysAgoISO(29), to = one(sp.to) ?? todayISO(), q = one(sp.q), page = numParam(sp.page) ?? 1;

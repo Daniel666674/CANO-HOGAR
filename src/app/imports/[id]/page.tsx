@@ -67,6 +67,7 @@ async function receive(f: FormData) {
 }
 
 export default async function ShipmentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+  await requireUser();
   const [{ id: raw }, sp] = await Promise.all([params, searchParams]);
   const s = await getShipment(Number(raw));
   if (!s) notFound();

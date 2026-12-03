@@ -23,6 +23,7 @@ async function renameCategory(formData: FormData) {
 }
 
 export default async function Categories({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   const val = valuation(await listStock());

@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/lib/session";
 import Link from "next/link";
 import { abcAnalysis } from "@/lib/inventory";
 import { daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format";
@@ -9,6 +10,7 @@ export const dynamic = "force-dynamic";
 const PERIODS = [["30", "30 días"], ["90", "90 días"], ["180", "6 meses"], ["365", "1 año"]];
 
 export default async function Abc({ searchParams }: { searchParams: SP }) {
+  await requireAdmin();
   const sp = await searchParams;
   const d = PERIODS.some(([k]) => k === one(sp.d)) ? Number(one(sp.d)) : 90;
   const { ranked, unsold, total, days } = await abcAnalysis(daysAgoISO(d - 1), todayISO());

@@ -10,19 +10,21 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts"
+    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts && tsx scripts/test-logic.ts && tsx scripts/test-security.ts"
   },
   "dependencies": {
     "bwip-js": "^4.11.4",
     "drizzle-orm": "^0.45.4",
     "next": "^16.4.6",
     "postgres": "^4.2.0",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/qrcode": "^1.5.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "drizzle-kit": "^0.31.11",

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { getOrder, orderLabel, remisionLabel } from "@/lib/sales";
 import { dateTime, fmtQty, money } from "@/lib/format";
 import { unitShort } from "@/lib/units";
@@ -11,6 +11,7 @@ import { shortDate } from "@/components/sales-ui";
 export const dynamic = "force-dynamic";
 
 export default async function Remision({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
+  await requireUser();
   const [{ id: raw }, sp] = await Promise.all([params, searchParams]);
   const o = await getOrder(Number(raw));
   if (!o || !o.remisionNumber) notFound();

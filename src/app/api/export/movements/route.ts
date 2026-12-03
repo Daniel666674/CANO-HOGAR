@@ -1,3 +1,4 @@
+import { isAdmin } from "@/lib/session";
 import type { NextRequest } from "next/server";
 import { movementsPage, type MovementType } from "@/lib/inventory";
 import { movementType } from "@/db/schema";
@@ -7,6 +8,7 @@ import { MOVEMENT_LABEL } from "@/lib/format";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  if (!(await isAdmin())) return new Response("Solo administradores", { status: 403 });
   const sp = req.nextUrl.searchParams;
   const type = movementType.enumValues.find((t) => t === sp.get("type")) as MovementType | undefined;
   const types = (sp.get("types") ?? "").split(",").filter((t): t is MovementType => (movementType.enumValues as readonly string[]).includes(t));

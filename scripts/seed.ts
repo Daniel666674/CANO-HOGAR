@@ -14,7 +14,7 @@ async function main() {
   const locId = loc?.id ?? (await db.select().from(locations))[0].id;
   await db.insert(users).values([
     { name: "Administrador", username: "admin", role: "admin", passwordHash: hashPassword("demo1234") },
-    { name: "Jesús", username: "jesus", role: "bodega", passwordHash: hashPassword("bodega1234") },
+    { name: "Jesús Coy", username: "jesus", role: "bodega", passwordHash: hashPassword("bodega1234") },
   ]).onConflictDoNothing();
   const sup = await db.insert(suppliers).values([
     { name: "Shaoxing Textile Co.", email: "sales@shaoxing-textile.example", notes: "China · contenedores por Buenaventura" },

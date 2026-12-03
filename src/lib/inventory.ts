@@ -68,8 +68,10 @@ async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) 
     throw new InventoryError(`Este producto se maneja por ${unitShort(prod.unit)}: la cantidad debe ser un número entero.`);
   }
 
-  const [loc] = await tx.select({ id: locations.id }).from(locations).where(eq(locations.id, m.locationId));
+  const [loc] = await tx.select({ id: locations.id, active: locations.active }).from(locations).where(eq(locations.id, m.locationId));
   if (!loc) throw new InventoryError("Bodega no encontrada.");
+  // An inactive warehouse can still be emptied, but nothing new goes in.
+  if (!loc.active && delta > 0) throw new InventoryError("Esa bodega está inactiva: no puede recibir mercancía.");
 
   if (delta < 0) {
     const have = await currentStock(tx, m.productId, m.locationId);
@@ -79,9 +81,14 @@ async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) 
   }
 
   const unitCost = m.unitCostCents ?? prod.cost;
-  // A purchase at a new cost becomes the product's current cost.
-  if (m.type === "purchase" && m.unitCostCents != null && m.unitCostCents !== prod.cost) {
-    await tx.update(products).set({ costCents: m.unitCostCents }).where(eq(products.id, m.productId));
+  // Weighted average cost (costo promedio ponderado): goods coming in at a known cost (a purchase or import,
+  // or a return at its original cost) blend with what is already in stock across all warehouses.
+  if ((m.type === "purchase" || m.type === "return") && m.unitCostCents != null && delta > 0) {
+    const [all] = await tx.select({ qty: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8` })
+      .from(stockMovements).where(eq(stockMovements.productId, m.productId));
+    const before = Math.max(0, all.qty);
+    const avg = Math.round((before * prod.cost + delta * m.unitCostCents) / (before + delta));
+    if (avg !== prod.cost) await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId));
   }
 
   await tx.insert(stockMovements).values({

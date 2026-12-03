@@ -3,7 +3,7 @@ import Link from "next/link";
 import { dailySeries, listStock, movementsPage, salesSummary, stockStatus } from "@/lib/inventory";
 import { dateTime, int, money, todayISO, fmtQty } from "@/lib/format";
 import { Empty, Flash, FlowChart, PageHead, Qty, StockPill, TypePill } from "@/components/ui";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { one, type SP } from "@/lib/params";
 import { listOrders, orderLabel, salesOverview } from "@/lib/sales";
 import { listShipments } from "@/lib/imports";
@@ -11,6 +11,7 @@ import { listShipments } from "@/lib/imports";
 export const dynamic = "force-dynamic";
 
 export default async function Dashboard({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const me = await currentUser();
   const fin = seesFinance(me);

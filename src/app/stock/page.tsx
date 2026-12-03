@@ -1,3 +1,4 @@
+import { requireUser } from "@/lib/session";
 import Link from "next/link";
 import { stockMatrix, stockStatus } from "@/lib/inventory";
 import { int, fmtQty } from "@/lib/format";
@@ -7,6 +8,7 @@ import { Empty, PageHead } from "@/components/ui";
 export const dynamic = "force-dynamic";
 
 export default async function StockPage({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const q = one(sp.q)?.toLowerCase() ?? "";
   const { products, locations, qty } = await stockMatrix();

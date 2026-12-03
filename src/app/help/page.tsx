@@ -14,8 +14,13 @@ const FAQ: [string, string][] = [
   ["¿Cuándo uso Traslados?", "Cuando tengas dos o más bodegas. Sale de una y entra en la otra en un solo paso; nunca queda mercancía «en el aire»."],
   ["¿Cómo conecto el lector de códigos de barras?", "Conéctalo por USB, no hay que instalar nada. Pruébalo en Administración → Probar lector. Escanea en cualquier pantalla y aparece la ficha del producto; en Nuevo pedido, Recibir contenedor y Conteo físico cada escaneo va directo a la lista. Si un código no existe, asígnalo a un producto desde el Escáner."],
   ["¿Cómo registro un contenedor?", "En Importaciones → Nuevo contenedor. Agrega los productos según la lista de empaque, marca la llegada a puerto (desde ahí corren los 15 días) y ve marcando BL, lista de empaque y factura a medida que lleguen. Al bajar la mercancía, cuenta con el lector y confirma la recepción."],
-  ["¿Qué es el costo puesto en bodega?", "El costo del proveedor más el flete y la nacionalización, repartidos según el valor de cada producto. Al recibir el contenedor queda como el costo del producto, así los márgenes son reales."],
+  ["¿Qué es el costo puesto en bodega?", "El costo del proveedor más el flete y la nacionalización, repartidos según el valor de cada producto. Al recibir el contenedor se promedia con el costo de lo que ya tenías en bodega (costo promedio ponderado), así los márgenes son reales."],
   ["¿Cómo concilio el banco?", "Descarga los movimientos del banco en CSV y súbelos en Conciliación. Por cada abono el sistema sugiere el pago de cliente con el mismo valor; si no lo habías registrado, regístralo ahí mismo."],
+  ["¿Por qué no puedo registrar una venta directa?", "Toda venta pasa por un pedido y su despacho. Así la mercancía queda apartada, la remisión sale numerada sin saltos y la cartera del cliente siempre cuadra."],
+  ["El pedido dice que el cliente superó su cupo.", "El cliente tiene un cupo de crédito y lo que debe más el nuevo pedido lo supera. Un administrador puede marcar «Autorizar sobrecupo» al crear el pedido, o registrar primero el pago pendiente."],
+  ["Olvidé mi contraseña o quedé bloqueado.", "Tras 5 intentos fallidos el usuario se bloquea 15 minutos. Un administrador puede desbloquearte o asignarte una contraseña temporal en Usuarios; al entrar deberás crear una nueva."],
+  ["¿Cómo activo la verificación en dos pasos?", "En Mi cuenta (clic en tu nombre abajo a la izquierda). Instala Google Authenticator o Microsoft Authenticator, escanea el código y escribe los 6 dígitos. Desde ahí, además de la contraseña te pedirá el código del celular. Recomendado para administradores."],
+  ["Veo un ingreso que no reconozco.", "Cambia tu contraseña en Mi cuenta y usa «Cerrar sesión en los demás dispositivos». Avisa al administrador: en Usuarios aparece el registro de accesos con fecha, dispositivo e IP."],
 ];
 
 export default function Help() {
@@ -28,7 +33,7 @@ export default function Help() {
           <p style={{ marginTop: 0 }}>El inventario se basa en un <b>libro de movimientos</b>: cada compra, venta, devolución, ajuste o traslado es un registro que nunca se modifica. El stock de hoy es la suma de todos esos registros.</p>
           <dl className="kv">
             <dt><span className="pill in">Compra</span></dt><dd>Entra mercancía (suma)</dd>
-            <dt><span className="pill out">Venta</span></dt><dd>Sale mercancía (resta)</dd>
+            <dt><span className="pill out">Venta</span></dt><dd>Sale mercancía al despachar un pedido (resta)</dd>
             <dt><span className="pill in">Devolución</span></dt><dd>El cliente devuelve (suma)</dd>
             <dt><span className="pill adj">Ajuste</span></dt><dd>Corrección, daño o pérdida (±)</dd>
             <dt><span className="pill adj">Traslado</span></dt><dd>Pasa de una bodega a otra</dd>

@@ -193,3 +193,11 @@ tr.scan-hit td { animation:scanhit 1.2s ease-out; }
 .recon { display:flex; flex-direction:column; gap:6px; align-items:flex-start; }
 .recon form.inline { flex-wrap:wrap; }
 .recon select { max-width:200px; }
+
+/* Security */
+.qr { width:min(220px,100%); margin:6px 0 10px; padding:10px; background:#fff; border:1px solid var(--line); border-radius:10px; }
+.qr svg { display:block; width:100%; height:auto; }
+.totp-key { font-size:13px; letter-spacing:.06em; word-break:break-all; user-select:all; }
+.sec-pills { display:flex; flex-wrap:wrap; gap:4px; min-width:150px; }
+.useropts { display:flex; flex-direction:column; gap:10px; margin-top:8px; min-width:260px; }
+.useropts form.fields { padding:10px; border:1px solid var(--line); border-radius:10px; }

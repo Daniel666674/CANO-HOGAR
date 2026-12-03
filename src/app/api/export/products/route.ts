@@ -1,9 +1,11 @@
+import { isAdmin } from "@/lib/session";
 import { listStock, stockStatus } from "@/lib/inventory";
 import { toCsv } from "@/lib/csv";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  if (!(await isAdmin())) return new Response("Solo administradores", { status: 403 });
   const rows = await listStock();
   const csv = toCsv([
     ["sku", "nombre", "categoria", "unidad", "costo", "precio", "stock_minimo", "codigo_de_barras", "stock", "proveedor", "estado", "activo"],

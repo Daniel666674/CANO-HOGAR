@@ -3,11 +3,12 @@ import Link from "next/link";
 import { listStock, stockStatus, suggestOrder as suggest } from "@/lib/inventory";
 import { int, money, fmtQty } from "@/lib/format";
 import { PageHead, Empty } from "@/components/ui";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export default async function Reorder() {
+  await requireUser();
   const fin = seesFinance(await currentUser());
   const low = (await listStock()).filter((p) => p.active && stockStatus(p) !== "ok");
   const groups = new Map<string, typeof low>();

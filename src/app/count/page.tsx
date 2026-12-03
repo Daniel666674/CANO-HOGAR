@@ -30,6 +30,7 @@ async function submitCount(formData: FormData) {
 }
 
 export default async function CountPage({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const locations = await listLocations();
   const locationId = numParam(sp.loc) ?? locations[0]?.id;

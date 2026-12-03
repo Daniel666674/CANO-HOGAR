@@ -4,16 +4,18 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
-  customers, locations, moneyAccounts, orderLines, orders, paymentAllocations, payments, products, users,
+  bankLines, customers, locations, moneyAccounts, orderLines, orders, paymentAllocations, payments, products, stockMovements, users,
 } from "@/db/schema";
 import { InventoryError, recordMovementTx, type Tx } from "@/lib/inventory";
 import { allowsDecimals, round3, unitShort } from "@/lib/units";
+import { todayISO } from "@/lib/format";
 
 export const orderLabel = (id: number) => `PED-${String(id).padStart(5, "0")}`;
 export const remisionLabel = (n: number | null | undefined) => (n ? `REM-${String(n).padStart(5, "0")}` : "—");
 export const ORDER_STATUS_LABEL = { confirmed: "Por despachar", dispatched: "Despachado", cancelled: "Anulado" } as const;
 export const PAYMENT_METHOD_LABEL = { transferencia: "Transferencia", efectivo: "Efectivo", consignacion: "Consignación", cheque: "Cheque", otro: "Otro" } as const;
 
+const pesos = (cents: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(cents / 100);
 const TODAY = sql`(now() at time zone 'America/Bogota')::date`;
 
 /* ───────────────────────── Orders ───────────────────────── */
@@ -25,6 +27,8 @@ export async function createOrder(input: {
   customerRef?: string | null; notes?: string | null; userId: number;
   /** Only administrators may set prices; otherwise each line uses the product's list price. */
   allowPrices: boolean;
+  /** An administrator authorises going over the customer's credit limit. */
+  overrideCredit?: boolean;
 }) {
   const lines = input.lines.filter((l) => l.productId && l.qty);
   if (lines.length === 0) throw new InventoryError("Agrega al menos un producto con su cantidad.");
@@ -47,6 +51,20 @@ export async function createOrder(input: {
       return { productId: p.id, qty: q, unitPriceCents: price };
     });
     const total = rows.reduce((s, r) => s + Math.round(r.qty * r.unitPriceCents), 0);
+    if (c.creditLimitCents != null && c.creditDays > 0 && !(input.allowPrices && input.overrideCredit)) {
+      // Exposure = everything ordered or dispatched (not cancelled) − every valid payment, plus this order.
+      await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, c.id)).for("update");
+      const [e] = await tx.execute<{ exposure: number }>(sql`select (
+          coalesce((select sum(o.total_cents) from ${orders} o where o.customer_id = ${c.id} and o.status in ('confirmed', 'dispatched')), 0)
+        - coalesce((select sum(p.amount_cents) from ${payments} p where p.customer_id = ${c.id} and p.voided_at is null), 0)
+      )::float8 as exposure`);
+      const after = e.exposure + total;
+      if (after > c.creditLimitCents) {
+        throw new InventoryError(input.allowPrices
+          ? `Este pedido deja a ${c.name} en ${pesos(after)} y su cupo es ${pesos(c.creditLimitCents)}. Marca «Autorizar sobrecupo» si lo apruebas.`
+          : `Este pedido supera el cupo de crédito de ${c.name}. Un administrador debe crearlo o autorizarlo.`);
+      }
+    }
     const [o] = await tx.insert(orders).values({
       customerId: c.id, locationId: loc.id, totalCents: total, customerRef: input.customerRef || null,
       notes: input.notes || null, createdBy: input.userId,
@@ -67,15 +85,18 @@ export async function dispatchOrder(input: {
     if (o.status !== "confirmed") throw new InventoryError(`Este pedido ya está ${ORDER_STATUS_LABEL[o.status].toLowerCase()}.`);
     const [c] = await tx.select().from(customers).where(eq(customers.id, o.customerId));
     const lines = await tx.select().from(orderLines).where(eq(orderLines.orderId, o.id)).orderBy(asc(orderLines.productId));
-    const [{ n }] = await tx.execute<{ n: number }>(sql`select nextval('remision_number_seq')::int as n`);
-    const rem = remisionLabel(n);
     // Sorted by product so concurrent dispatches lock rows in the same order.
     for (const l of lines) {
       await recordMovementTx(tx, {
         productId: l.productId, locationId: o.locationId, type: "sale", quantity: l.qty,
-        unitPriceCents: l.unitPriceCents, reference: rem, note: `${orderLabel(o.id)} · ${c.name}`, userId: input.userId,
+        unitPriceCents: l.unitPriceCents, reference: orderLabel(o.id), note: c.name, userId: input.userId,
       });
     }
+    // Numbered last, so a dispatch that fails (not enough stock) doesn't burn a remisión number.
+    const [{ n }] = await tx.execute<{ n: number }>(sql`select nextval('remision_number_seq')::int as n`);
+    const rem = remisionLabel(n);
+    await tx.update(stockMovements).set({ reference: rem, note: `${orderLabel(o.id)} · ${c.name}` })
+      .where(and(eq(stockMovements.reference, orderLabel(o.id)), eq(stockMovements.type, "sale")));
     await tx.update(orders).set({
       status: "dispatched", remisionNumber: n, dispatchedAt: new Date(), dispatchedBy: input.userId,
       docType: input.docType ?? "remision", invoiceNumber: input.invoiceNumber || null,
@@ -109,9 +130,12 @@ export async function voidDispatch(orderId: number, userId: number, reason: stri
     if (o.status !== "dispatched") throw new InventoryError("Este pedido no está despachado.");
     await tx.select({ id: customers.id }).from(customers).where(eq(customers.id, o.customerId)).for("update");
     const lines = await tx.select().from(orderLines).where(eq(orderLines.orderId, o.id)).orderBy(asc(orderLines.productId));
+    const out = await tx.select({ productId: stockMovements.productId, cost: stockMovements.unitCostCents }).from(stockMovements)
+      .where(and(eq(stockMovements.reference, remisionLabel(o.remisionNumber)), eq(stockMovements.type, "sale")));
+    const costOf = new Map(out.map((m) => [m.productId, m.cost]));
     for (const l of lines) {
       await recordMovementTx(tx, {
-        productId: l.productId, locationId: o.locationId, type: "return", quantity: l.qty,
+        productId: l.productId, locationId: o.locationId, type: "return", quantity: l.qty, unitCostCents: costOf.get(l.productId) ?? null,
         reference: `ANULA ${remisionLabel(o.remisionNumber)}`, note: reason, userId,
       });
     }
@@ -157,13 +181,21 @@ export async function applyCredit(tx: Tx, customerId: number) {
   }
 }
 
-export async function registerPayment(input: {
+export interface PaymentInput {
   customerId: number; amountCents: number; receivedOn: string; method: keyof typeof PAYMENT_METHOD_LABEL;
   accountId?: number | null; reference?: string | null; note?: string | null; orderId?: number | null; userId: number;
-}) {
+}
+
+export function registerPayment(input: PaymentInput) {
+  return db.transaction((tx) => registerPaymentTx(tx, input));
+}
+
+/** Same as registerPayment, inside a transaction the caller already opened. */
+export async function registerPaymentTx(tx: Tx, input: PaymentInput) {
   if (!Number.isFinite(input.amountCents) || input.amountCents <= 0) throw new InventoryError("El valor del pago debe ser mayor que cero.");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.receivedOn)) throw new InventoryError("Fecha del pago inválida.");
-  return db.transaction(async (tx) => {
+  if (input.receivedOn > todayISO()) throw new InventoryError("La fecha del pago no puede ser futura.");
+  {
     const [c] = await tx.select().from(customers).where(eq(customers.id, input.customerId)).for("update");
     if (!c) throw new InventoryError("Cliente no encontrado.");
     const [p] = await tx.insert(payments).values({
@@ -181,7 +213,7 @@ export async function registerPayment(input: {
     }
     await applyCredit(tx, c.id);
     return p.id;
-  });
+  }
 }
 
 export async function voidPayment(paymentId: number, userId: number) {
@@ -191,6 +223,8 @@ export async function voidPayment(paymentId: number, userId: number) {
     if (p.voidedAt) throw new InventoryError("Este pago ya estaba anulado.");
     await tx.update(payments).set({ voidedAt: new Date(), voidedBy: userId }).where(eq(payments.id, paymentId));
     await tx.delete(paymentAllocations).where(eq(paymentAllocations.paymentId, paymentId));
+    // If the bank statement line was matched to this payment, it goes back to pending.
+    await tx.update(bankLines).set({ status: "pending", paymentId: null }).where(eq(bankLines.paymentId, paymentId));
     await applyCredit(tx, p.customerId);
   });
 }

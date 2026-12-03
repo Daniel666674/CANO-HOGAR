@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { listLocations, listStock, movementsPage, type MovementType } from "@/lib/inventory";
 import { movementType } from "@/db/schema";
 import { MOVEMENT_LABEL, dateTime, money } from "@/lib/format";
@@ -10,6 +10,7 @@ import { MovementForm } from "@/components/MovementForm";
 export const dynamic = "force-dynamic";
 
 export default async function Movements({ searchParams }: { searchParams: SP }) {
+  await requireUser();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   const type = movementType.enumValues.find((t) => t === one(sp.type)) as MovementType | undefined;
