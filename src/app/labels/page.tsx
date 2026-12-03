@@ -7,6 +7,17 @@ import { Empty, Flash, PageHead } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
 import { assignMissingBarcodes, missingBarcodeCount } from "@/lib/internal-barcode";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { LabelPrefs } from "@/components/LabelPrefs";
+
+// Sticker sizes (width x height in mm) for roll label printers such as the 4BARCODE 4B-2054TG.
+const SIZES = ["50x25", "40x25", "50x30", "60x40", "76x51", "100x50", "100x75", "100x150"];
+const parseSize = (v?: string) => {
+  const m = /^(\d{2,3})x(\d{2,3})$/.exec(v ?? "");
+  if (!m) return null;
+  const w = Number(m[1]), h = Number(m[2]);
+  return w >= 20 && w <= 110 && h >= 15 && h <= 200 ? { w, h } : null;
+};
 
 async function assignCodes() {
   "use server";
@@ -29,6 +40,12 @@ export default async function Labels({ searchParams }: { searchParams: SP }) {
   const all = (await listStock()).filter((p) => p.active);
   const picked = all.filter((p) => ids.has(p.id));
   const labels = picked.flatMap((p) => Array.from({ length: copies }, () => p));
+  // Format: a sticker size for the roll printer (remembered per device) or a letter sheet for a normal printer.
+  const custom = parseSize(`${one(sp.w) ?? ""}x${one(sp.h) ?? ""}`);
+  const chosen = one(sp.size) ?? (await cookies()).get("cano_label")?.value ?? "50x25";
+  const sheet = chosen === "sheet" && !custom;
+  const size = custom ?? parseSize(chosen) ?? { w: 50, h: 25 };
+  const sizeKey = sheet ? "sheet" : `${size.w}x${size.h}`;
 
   return (
     <>
@@ -48,6 +65,15 @@ export default async function Labels({ searchParams }: { searchParams: SP }) {
         )}
         <form action="/labels" className="card" key={markAll ? "all" : "some"}>
           <div className="filters" style={{ marginBottom: 12 }}>
+            <label>Formato<select name="size" defaultValue={sizeKey}>
+              {SIZES.map((z) => <option key={z} value={z}>Rollo {z.replace("x", " × ")} mm</option>)}
+              {!sheet && !SIZES.includes(sizeKey) && <option value={sizeKey}>Rollo {size.w} × {size.h} mm</option>}
+              <option value="sheet">Hoja carta (impresora normal)</option>
+            </select></label>
+            <label>Otro tamaño (mm)<span style={{ display: "flex", gap: 4, alignItems: "center" }}>
+              <input type="number" name="w" min="20" max="110" placeholder="Ancho" defaultValue={custom?.w} style={{ minWidth: 0 }} />×
+              <input type="number" name="h" min="15" max="200" placeholder="Alto" defaultValue={custom?.h} style={{ minWidth: 0 }} />
+            </span></label>
             <label>Copias por producto<input type="number" name="copies" min="1" max="50" defaultValue={copies} /></label>
             {fin && <label>Mostrar precio<select name="price" defaultValue={showPrice ? "1" : "0"}><option value="1">Sí</option><option value="0">No</option></select></label>}
             <button>Generar vista previa</button>
@@ -65,11 +91,18 @@ export default async function Labels({ searchParams }: { searchParams: SP }) {
           )}
         </form>
       </div>
-      <div className="labels">
+      {labels.length > 0 && !sheet && (
+        <p className="no-print muted small" style={{ margin: "0 0 10px" }}>
+          Al imprimir elige la impresora de etiquetas, tamaño de papel {size.w} × {size.h} mm, márgenes «Ninguno» y escala 100 %. Sale una etiqueta por adhesivo.
+        </p>
+      )}
+      <LabelPrefs value={sizeKey} />
+      {!sheet && <style>{`@media print { @page { size: ${size.w}mm ${size.h}mm; margin: 0; } }`}</style>}
+      <div className={sheet ? "labels" : "labels roll"} style={sheet ? undefined : ({ "--lw": `${size.w}mm`, "--lh": `${size.h}mm` } as React.CSSProperties)}>
         {labels.map((p, i) => (
           <div className="label" key={i}>
             <div className="label-name">{p.name}</div>
-            <div className="label-bars" dangerouslySetInnerHTML={{ __html: barcodeSvg(p.barcode ?? p.sku) }} />
+            <div className="label-bars" dangerouslySetInnerHTML={{ __html: sheet ? barcodeSvg(p.barcode ?? p.sku) : barcodeSvg(p.barcode ?? p.sku).replace("<svg ", '<svg preserveAspectRatio="none" ') }} />
             <div className="label-meta"><span>{p.barcode ?? p.sku}</span>{showPrice && p.priceCents > 0 && <b>{money(p.priceCents)}</b>}</div>
           </div>
         ))}

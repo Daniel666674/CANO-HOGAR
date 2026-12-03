@@ -3,6 +3,7 @@ import "./globals.css";
 import { Nav } from "@/components/Nav";
 import { Pwa } from "@/components/Pwa";
 import { Scanner } from "@/components/Scanner";
+import { MobileMenu } from "@/components/MobileMenu";
 import { logout } from "./actions";
 import { currentUser, seesFinance } from "@/lib/session";
 import { COOKIE, ROLE_LABEL, readSession } from "@/lib/auth";
@@ -31,6 +32,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         {user && !user.mustChangePassword ? (
           <div className="shell">
+            <MobileMenu />
             <aside className="side">
               <div className="brand">
                 <img src="/brand/mono.jpg" alt="" />
