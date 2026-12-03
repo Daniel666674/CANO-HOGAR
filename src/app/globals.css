@@ -283,3 +283,21 @@ tr.scan-hit td { animation:scanhit 1.2s ease-out; }
     background:var(--brand); color:var(--brand-ink); text-decoration:none; font-weight:600; box-shadow:0 8px 24px rgba(0,0,0,.25); }
   .pos-toast { bottom:84px; }
 }
+
+/* Camera scanner */
+.pos-search { display:flex; gap:8px; align-items:stretch; } .pos-search input { flex:1; min-width:0; }
+.cam-btn { display:inline-flex; align-items:center; gap:6px; flex:none; padding:0 14px; border-radius:12px; font-weight:600; }
+.cam-btn svg { width:22px; height:22px; }
+.cam { position:fixed; inset:0; z-index:80; background:#000; color:#fff; display:flex; flex-direction:column; }
+.cam video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.cam-frame { position:absolute; inset:0; display:grid; place-items:center; pointer-events:none; }
+.cam-frame span { width:min(78vw,420px); height:min(34vw,180px); border:3px solid var(--gold); border-radius:14px; box-shadow:0 0 0 100vmax rgba(0,0,0,.45); }
+.cam-top, .cam-bottom { position:relative; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; background:linear-gradient(rgba(0,0,0,.6),transparent); font-weight:600; }
+.cam-top { padding-top:max(14px, env(safe-area-inset-top)); }
+.cam-bottom { margin-top:auto; background:linear-gradient(transparent,rgba(0,0,0,.7)); padding-bottom:max(18px, env(safe-area-inset-bottom)); flex-direction:column; align-items:stretch; }
+.cam-top button { min-height:0; padding:8px 14px; border-radius:999px; background:rgba(255,255,255,.15); border:1px solid rgba(255,255,255,.35); color:#fff; }
+.cam-last { text-align:center; font-size:16px; } .cam-last.muted { color:rgba(255,255,255,.8); font-weight:500; font-size:14px; }
+.cam-done { min-height:52px; font-size:17px; font-weight:700; }
+body.cam-open { overflow:hidden; }
+body.cam-open .pos-toast { z-index:90; bottom:120px; }
+@media (max-width:860px) { .cam-btn { padding:0 12px; } }

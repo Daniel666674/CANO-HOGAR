@@ -3,6 +3,7 @@
 // It lives inside the server <form> and sends the same fields as before (line_product / line_qty / line_price).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createBurstDetector } from "@/components/Scanner";
+import { CameraScan } from "@/components/CameraScan";
 
 export interface PosProduct {
   id: number; sku: string; name: string; barcode: string | null; unit: string; category: string | null;
@@ -134,6 +135,7 @@ export function PosOrder({ products, customers, locations, defaultLocation, fina
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
           <input id="pos-search" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar producto, color o código… (o escanea)" autoComplete="off"
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (shown.length === 1) { add(shown[0]); say(`+1 ${shown[0].name}`); setQ(""); } } }} />
+          <CameraScan hint="Sigue escaneando: cada código suma 1 al pedido." />
         </div>
         {categories.length > 1 && (
           <div className="pos-chips">

@@ -13,6 +13,8 @@
     "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts && tsx scripts/test-logic.ts && tsx scripts/test-security.ts && tsx scripts/test-barcodes.ts"
   },
   "dependencies": {
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
     "bwip-js": "^4.11.4",
     "drizzle-orm": "^0.45.4",
     "next": "^16.4.6",

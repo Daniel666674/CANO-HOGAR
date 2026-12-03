@@ -11,6 +11,7 @@ import { defaultLocationId, findByCode, getProduct, listLocations, listStock, st
 import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Flash, PageHead, StockPill } from "@/components/ui";
+import { CameraScan } from "@/components/CameraScan";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,9 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
 
   return (
     <>
-      <PageHead title="Escáner" sub="Escanea (o escribe) un código y registra la operación con un toque. Ideal para el lector de códigos de barras." />
+      <PageHead title="Escáner" sub="Escanea con el lector o con la cámara del celular (o escribe el código) y registra la operación con un toque.">
+        <CameraScan label="Escanear con la cámara" className="" hint="Apunta al código: se abre la ficha del producto." />
+      </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
       <form action="/scan" className="card" style={{ display: "flex", gap: 10 }}>
         <input name="code" defaultValue={code} placeholder="Escanea el código o escribe el SKU y pulsa Enter" autoFocus autoComplete="off" style={{ fontSize: 18, minHeight: 52 }} aria-label="Código" />
