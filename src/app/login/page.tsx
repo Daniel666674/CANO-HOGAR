@@ -1,3 +1,4 @@
+import { Pwa } from "@/components/Pwa";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
@@ -36,6 +37,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
             <label>Contraseña<input name="password" type="password" required autoFocus={!!u} autoComplete="current-password" /></label>
             <button>Entrar</button>
           </form>
+          <Pwa />
         </div>
       </div>
     </div>

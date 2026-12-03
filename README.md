@@ -41,6 +41,12 @@ Ready for later growth:
 - **Análisis:** Reportes (sales, margin, losses, valuation, slow movers), Análisis ABC, Precios y márgenes (bulk price change)
 - **Administración:** Bodegas, Usuarios, Respaldo y datos, Ayuda
 
+## Installable app (PWA)
+The app can be installed on phones and computers ("Instalar app" in the sidebar or login, or the browser's
+"Add to Home Screen"). Icons in `public/icons` come from the logo; the manifest is `src/app/manifest.ts`.
+`public/sw.js` caches only static files: pages and data always come from the server (stock and balances stay live
+and private), with `public/offline.html` shown when there is no connection.
+
 ## Run locally
 ```bash
 npm install

@@ -1,9 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE, isAdminPath, readSession } from "@/lib/auth";
 
+// Files the browser must fetch without a session: brand, PWA manifest, icons, service worker, offline page.
+const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png"];
+
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
-  if (path === "/login" || path.startsWith("/brand/")) return NextResponse.next();
+  if (path === "/login" || PUBLIC.some((p) => path === p || path.startsWith(p + "/"))) return NextResponse.next();
   const s = await readSession(req.cookies.get(COOKIE)?.value);
   if (!s) return NextResponse.redirect(new URL("/login", req.url));
   if (s.role !== "admin" && isAdminPath(path)) {

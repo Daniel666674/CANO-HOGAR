@@ -151,3 +151,8 @@ ul.plain { list-style:none; padding:0; margin:0; display:grid; gap:8px; }
 @media print { .doc { padding:0; max-width:none; border-radius:0; } }
 @media (max-width:640px) { .doc { padding:16px; } .doc-head { flex-direction:column; } .doc-title { text-align:left; } .doc-sign { grid-template-columns:1fr; gap:36px; } }
 .stat.link { text-decoration:none; color:var(--ink); display:block; } .stat.link:hover { border-color:var(--brand); }
+/* PWA install button */
+.install { display:flex; align-items:center; gap:10px; width:100%; margin:10px 0 4px; padding:9px 12px; border-radius:12px; border:1px solid color-mix(in srgb, var(--brand) 55%, transparent); background:color-mix(in srgb, var(--brand) 14%, transparent); color:inherit; font-weight:600; font-size:14px; cursor:pointer; }
+.install img { width:24px; height:24px; border-radius:6px; }
+.install:hover { background:color-mix(in srgb, var(--brand) 24%, transparent); }
+@media (display-mode: standalone) { .install { display:none; } }
