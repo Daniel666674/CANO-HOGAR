@@ -12,7 +12,7 @@ export const productSchema = z.object({
   // Missing for users who don't see money: the stored values are left as they are.
   cost: pesos, price: pesos,
   reorderPoint: z.coerce.number().min(0, "El mínimo no puede ser negativo"),
-  barcode: z.string().trim().optional(),
+  barcode: z.string().transform((v) => v.replace(/\s+/g, "")).pipe(z.string().max(48, "Código de barras demasiado largo")).optional(),
   supplierId: z.string().optional(),
 });
 

@@ -128,6 +128,8 @@ export const customers = pgTable("customers", {
 export const orderStatus = pgEnum("order_status", ["confirmed", "dispatched", "cancelled"]);
 export const docType = pgEnum("doc_type", ["remision", "factura"]);
 export const remisionSeq = pgSequence("remision_number_seq", { startWith: 1 });
+/** Internal barcodes (EAN-13 "29" + 10 digits + check digit) for products without a factory barcode. */
+export const internalBarcodeSeq = pgSequence("internal_barcode_seq", { startWith: 1 });
 
 export const orders = pgTable("orders", {
   id: serial("id").primaryKey(),

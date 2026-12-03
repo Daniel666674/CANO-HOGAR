@@ -1,3 +1,4 @@
+import { nextInternalBarcode } from "@/lib/internal-barcode";
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { locations, products, stockMovements, suppliers, movementType, users } from "@/db/schema";
@@ -375,7 +376,7 @@ export async function importProducts(table: string[][], locationId: number, user
       const [p] = await db.insert(products).values({
         sku, name, category: get(r, "category") || null, unit,
         costCents: Math.round(cost * 100), priceCents: Math.round(price * 100), reorderPoint: reorder,
-        barcode: get(r, "barcode") || null, supplierId,
+        barcode: get(r, "barcode").replace(/\s+/g, "") || await nextInternalBarcode(), supplierId,
       }).returning();
       existing.add(sku.toLowerCase());
       if (stock > 0) await recordMovement({ productId: p.id, locationId, type: "purchase", quantity: stock, reference: "Importación", note: "Stock inicial", userId });

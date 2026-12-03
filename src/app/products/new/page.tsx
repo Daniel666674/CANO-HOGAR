@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { products } from "@/db/schema";
 import { listSuppliers } from "@/lib/inventory";
+import { nextInternalBarcode } from "@/lib/internal-barcode";
 import { productSchema, toRow } from "@/lib/product-form";
 import { msg, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
@@ -15,11 +16,13 @@ async function createProduct(formData: FormData) {
   if (!parsed.success) redirect(msg("/products/new", "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
   let id: number;
   try {
-    [{ id }] = await db.insert(products).values(toRow(parsed.data, seesFinance(me))).returning({ id: products.id });
+    const row = toRow(parsed.data, seesFinance(me));
+    // No factory barcode: give it an internal one so it can be scanned and labelled right away.
+    [{ id }] = await db.insert(products).values({ ...row, barcode: row.barcode ?? await nextInternalBarcode() }).returning({ id: products.id });
   } catch {
     redirect(msg("/products/new", "error", "Ese SKU o código de barras ya existe"));
   }
-  redirect(msg(`/products/${id}`, "ok", "Producto creado. Registra su primera compra para cargar stock."));
+  redirect(msg(`/products/${id}`, "ok", "Producto creado. Registra su primera compra para cargar stock e imprime su etiqueta en Etiquetas."));
 }
 
 export default async function NewProduct({ searchParams }: { searchParams: SP }) {

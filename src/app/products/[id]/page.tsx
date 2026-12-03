@@ -1,3 +1,4 @@
+import { nextInternalBarcode } from "@/lib/internal-barcode";
 import { unitShort } from "@/lib/units";
 import { currentUser, requireUser, seesFinance } from "@/lib/session";
 import Link from "next/link";
@@ -22,7 +23,15 @@ async function updateProduct(formData: FormData) {
   const parsed = productSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) redirect(msg(back, "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
   let failed = false;
-  try { await db.update(products).set(toRow(parsed.data, seesFinance(me))).where(eq(products.id, id)); } catch { failed = true; }
+  const row = toRow(parsed.data, seesFinance(me));
+  try {
+    // Blank barcode box: keep the current code (labels may already be printed); a product without one gets an internal code.
+    if (!row.barcode) {
+      const [cur] = await db.select({ barcode: products.barcode }).from(products).where(eq(products.id, id));
+      row.barcode = cur?.barcode ?? await nextInternalBarcode();
+    }
+    await db.update(products).set(row).where(eq(products.id, id));
+  } catch { failed = true; }
   if (failed) redirect(msg(back, "error", "Ese SKU o código de barras ya lo usa otro producto"));
   redirect(msg(back, "ok", "Cambios guardados"));
 }

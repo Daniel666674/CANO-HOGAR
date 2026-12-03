@@ -65,6 +65,13 @@ that burst (≥3 characters, under 60 ms between keys, ending in Enter or Tab) a
 - Scans typed into a quantity box on those pages are taken back out of the box and treated as scans.
 - Unknown codes can be assigned to a product from Escáner. `/scanner` is a test page (speed, Enter suffix, tips).
 
+## Internal barcodes
+Products without a factory barcode get an internal EAN-13 automatically (on create, on edit if blank, on CSV import):
+`29` + 10-digit sequence (`internal_barcode_seq`) + check digit, e.g. `2900000000018`. Prefix 2 is GS1's in-store range,
+so codes never collide with factory (GS1, `770…` in Colombia) barcodes; any code typed by hand is skipped.
+**Etiquetas → Crear códigos internos** assigns codes to existing products in bulk. Logic in `src/lib/internal-barcode.ts`.
+For retail chains that require GTINs, join GS1 Colombia (Logyca) and type those codes on the products instead.
+
 ## Imports and bank reconciliation
 - A container (`shipments`) gets three required documents (BL, packing list, commercial invoice). The clock starts
   when it arrives at port: `doc_days` (15 by default) to deliver them; alerts at 5 days left and when late.
