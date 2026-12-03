@@ -70,7 +70,7 @@ export default async function Labels({ searchParams }: { searchParams: SP }) {
           <div className="label" key={i}>
             <div className="label-name">{p.name}</div>
             <div className="label-bars" dangerouslySetInnerHTML={{ __html: barcodeSvg(p.barcode ?? p.sku) }} />
-            <div className="label-meta"><span>{p.barcode ?? p.sku}</span>{showPrice && <b>{money(p.priceCents)}</b>}</div>
+            <div className="label-meta"><span>{p.barcode ?? p.sku}</span>{showPrice && p.priceCents > 0 && <b>{money(p.priceCents)}</b>}</div>
           </div>
         ))}
       </div>

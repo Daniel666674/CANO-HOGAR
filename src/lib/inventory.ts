@@ -88,7 +88,8 @@ async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) 
     const [all] = await tx.select({ qty: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8` })
       .from(stockMovements).where(eq(stockMovements.productId, m.productId));
     const before = Math.max(0, all.qty);
-    const avg = Math.round((before * prod.cost + delta * m.unitCostCents) / (before + delta));
+    // A product loaded without a cost (cost 0 = unknown) takes the first real cost instead of averaging it with zero.
+    const avg = prod.cost > 0 ? Math.round((before * prod.cost + delta * m.unitCostCents) / (before + delta)) : m.unitCostCents;
     if (avg !== prod.cost) await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId));
   }
 

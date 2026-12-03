@@ -25,6 +25,14 @@ async function main() {
   await recordMovement({ productId: p.id, locationId: loc.id, type: "purchase", quantity: 10 }); // no cost given (bodega): average unchanged
   assert.equal(await cost(), 150000);
 
+  // Stock loaded without a cost: the first real cost is taken as is, not averaged with zero
+  const [nc] = await db.insert(products).values({ sku: "NC" + tag, name: "Sin costo", unit: "rollo" }).returning();
+  await recordMovement({ productId: nc.id, locationId: loc.id, type: "purchase", quantity: 50 });
+  await recordMovement({ productId: nc.id, locationId: loc.id, type: "purchase", quantity: 10, unitCostCents: 30000000 });
+  assert.equal((await getProduct(nc.id))!.costCents, 30000000, "unknown cost takes the first real cost");
+  await recordMovement({ productId: nc.id, locationId: loc.id, type: "purchase", quantity: 60, unitCostCents: 20000000 });
+  assert.equal((await getProduct(nc.id))!.costCents, 25000000, "then averages normally");
+
   // Inactive warehouse: nothing comes in
   await assert.rejects(recordMovement({ productId: p.id, locationId: off.id, type: "purchase", quantity: 1 }), /inactiva/);
 
