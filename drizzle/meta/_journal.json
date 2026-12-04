@@ -85,6 +85,13 @@
       "when": 1796416576258,
       "tag": "0011_trm_daily",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796418854674,
+      "tag": "0012_data_tasks",
+      "breakpoints": true
     }
   ]
 }

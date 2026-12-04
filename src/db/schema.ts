@@ -390,6 +390,13 @@ export const fxRates = pgTable("fx_rates", {
   fetchedAt: timestamp("fetched_at").notNull().defaultNow(),
 }, (t) => [check("fx_rates_rate_ok", sql`${t.rate} > 0`)]);
 
+/** One-time data loads already applied (see scripts/data-tasks.ts). */
+export const dataTasks = pgTable("data_tasks", {
+  name: text("name").primaryKey(),
+  result: text("result"),
+  ranAt: timestamp("ran_at").notNull().defaultNow(),
+});
+
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;
 export type Supplier = typeof suppliers.$inferSelect;
