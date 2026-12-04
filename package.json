@@ -10,7 +10,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts && tsx scripts/test-logic.ts && tsx scripts/test-security.ts && tsx scripts/test-barcodes.ts && tsx scripts/test-counts.ts && tsx scripts/test-codes.ts"
+    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts && tsx scripts/test-logic.ts && tsx scripts/test-security.ts && tsx scripts/test-barcodes.ts && tsx scripts/test-counts.ts && tsx scripts/test-codes.ts && tsx scripts/test-import-finance.ts"
   },
   "dependencies": {
     "@zxing/browser": "^0.2.1",

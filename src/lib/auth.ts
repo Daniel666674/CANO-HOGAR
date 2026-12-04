@@ -70,7 +70,7 @@ export async function readPending(token?: string): Promise<Pending | null> {
 }
 
 /** Sections with costs, margins, money reports or user management: administrators only. */
-const ADMIN_ONLY = ["/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report"];
+const ADMIN_ONLY = ["/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report", "/payables", "/api/export/payables"];
 export const isAdminPath = (path: string) => ADMIN_ONLY.some((p) => path === p || path.startsWith(p + "/"));
 export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", bodega: "Bodega" };
 

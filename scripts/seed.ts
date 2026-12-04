@@ -4,6 +4,7 @@ import { db, sql } from "../src/db";
 import { customers, locations, moneyAccounts, products, stockMovements, suppliers, users } from "../src/db/schema";
 import { createOrder, dispatchOrder, registerPayment } from "../src/lib/sales";
 import { addLine, createShipment, setDoc } from "../src/lib/imports";
+import { addCost, addInvoicePlan, addPayment } from "../src/lib/import-finance";
 import { importStatement } from "../src/lib/reconcile";
 import { shipmentDocs } from "../src/db/schema";
 import { eq } from "drizzle-orm";
@@ -17,10 +18,13 @@ async function main() {
     { name: "Jesús Coy", username: "jesus", role: "bodega", passwordHash: hashPassword("bodega1234") },
   ]).onConflictDoNothing();
   const sup = await db.insert(suppliers).values([
-    { name: "Shaoxing Textile Co.", email: "sales@shaoxing-textile.example", notes: "China · contenedores por Buenaventura" },
-    { name: "Panipat Home Textiles", email: "export@panipat.example", notes: "India" },
+    { name: "Shaoxing Textile Co.", email: "sales@shaoxing-textile.example", notes: "Contenedores por Buenaventura", kind: "fabricante", country: "China", contactName: "Lily Wang", currency: "USD", depositPct: 30, paymentTerms: "30% anticipo con la orden, 70% contra copia del BL" },
+    { name: "Panipat Home Textiles", email: "export@panipat.example", kind: "fabricante", country: "India", contactName: "Rahul Mehta", currency: "USD", depositPct: 40, paymentTerms: "40% anticipo, 60% antes del zarpe" },
+    { name: "Pacific Freight Logistics", kind: "agente_carga", country: "China", currency: "USD", paymentTerms: "Flete prepagado antes de liberar el BL" },
+    { name: "Aduanas del Pacífico SIA", kind: "agencia_aduanas", country: "Colombia", currency: "COP", taxId: "900.123.456-7", paymentTerms: "Anticipo de tributos 3 días antes del levante" },
+    { name: "Transportes La Sabana", kind: "transportador", country: "Colombia", currency: "COP", phone: "315 555 0199" },
   ]).onConflictDoNothing().returning();
-  const [s1, s2] = sup;
+  const [s1, s2, fwd, agency, truck] = sup;
 
   // sku, name, category, unit, cost, price, minimum, stock
   const items = [
@@ -85,10 +89,16 @@ async function main() {
     await addLine(c1, ps.get("TEL-POL-001")!, 1800, 620000);
     await addLine(c1, ps.get("COB-FLA-005")!, 300, 2150000);
     await addLine(c1, ps.get("COB-COR-006")!, 120, null);
-    await sql`update shipments set freight_cents = 320000000, duties_cents = 480000000 where id = ${c1}`;
-    const c2 = await createShipment({ container: "TGHU 884512-0", supplierId: s2.id, origin: "India", eta: iso(10), locationId: locId, userId: admin.id });
-    await addLine(c2, ps.get("ALF-SHA-007")!, 60, null);
-    await addLine(c2, ps.get("ALF-YUT-008")!, 400, null);
+    await addCost({ shipmentId: c1, concept: "flete", supplierId: fwd.id, currency: "COP", amountCents: 3_200_000_00, userId: admin.id });
+    await addCost({ shipmentId: c1, concept: "nacionalizacion", supplierId: agency.id, currency: "COP", amountCents: 4_800_000_00, dueOn: iso(2), userId: admin.id });
+    // At sea from India: supplier invoice in dollars, 40% deposit already paid at its TRM, balance and freight to pay.
+    const c2 = await createShipment({ container: "TGHU 884512-0", supplierId: s2.id, origin: "India", eta: iso(10), locationId: locId, userId: admin.id, orderedOn: iso(-40), etd: iso(-20), fxRate: 4050 });
+    await addLine(c2, ps.get("ALF-SHA-007")!, 60, null, 22);
+    await addLine(c2, ps.get("ALF-YUT-008")!, 400, null, 4.2);
+    const [dep] = await addInvoicePlan({ shipmentId: c2, supplierId: s2.id, currency: "USD", totalCents: 3_000_00, depositPct: 40, depositDue: iso(-40), balanceDue: iso(4), userId: admin.id });
+    await addPayment({ costId: dep, paidOn: iso(-38), amountCents: 1_200_00, fxRate: 4012.5, reference: "SWIFT 7781", userId: admin.id });
+    await addCost({ shipmentId: c2, concept: "flete", supplierId: fwd.id, currency: "USD", amountCents: 900_00, dueOn: iso(-1), userId: admin.id });
+    await addCost({ shipmentId: c2, concept: "transporte", supplierId: truck.id, currency: "COP", amountCents: 900_000_00, dueOn: iso(14), userId: admin.id });
     const [acc] = await db.select().from(moneyAccounts).where(eq(moneyAccounts.name, "Bancolombia corriente"));
     await importStatement(acc.id, [
       { postedOn: iso(-9), description: "TRANSF CONFECCIONES ANDINA", reference: "88231", amountCents: 1_000_000_00 },

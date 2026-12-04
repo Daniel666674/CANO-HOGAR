@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { requireUser } from "@/lib/session";
+import { currentUser, requireUser, seesFinance } from "@/lib/session";
+import { costsOf } from "@/lib/import-finance";
+import { itemStatus, usd, type CostItem } from "@/lib/import-costing";
+import { parseAmount } from "@/lib/csv";
+import { money } from "@/lib/format";
 import { InventoryError, defaultLocationId, listLocations, listSuppliers } from "@/lib/inventory";
-import { createShipment, listShipments, type ShipmentStatus } from "@/lib/imports";
+import { INCOTERMS, createShipment, listShipments, type ShipmentStatus } from "@/lib/imports";
 import { todayISO } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
@@ -20,15 +24,18 @@ async function create(formData: FormData) {
     id = await createShipment({
       container: s("container") ?? "", supplierId: Number(s("supplierId")) || null, origin: s("origin"), port: s("port"),
       blNumber: s("blNumber"), eta: s("eta"), arrivedOn: s("arrivedOn"), locationId: Number(s("locationId")), notes: s("notes"), userId: me.id,
+      orderedOn: s("orderedOn"), etd: s("etd"), incoterm: s("incoterm"),
+      fxRate: seesFinance(me) && s("fx") ? (Number.isFinite(parseAmount(s("fx")!)) ? parseAmount(s("fx")!) : -1) : null,
     });
   } catch (e) { if (e instanceof InventoryError) redirect(msg("/imports", "error", e.message)); throw e; }
-  redirect(msg(`/imports/${id}`, "ok", "Contenedor creado. Agrega los productos que trae y marca los documentos a medida que lleguen."));
+  redirect(msg(`/imports/${id}${seesFinance(me) ? "?tab=costos" : "?tab=productos"}`, "ok", seesFinance(me) ? "Contenedor creado. Registra la factura del proveedor con su anticipo y saldo, luego agrega los productos." : "Contenedor creado. Agrega los productos que trae."));
 }
 
 const TABS = [["open", "Abiertos"], ["transit", "En tránsito"], ["port", "En puerto"], ["received", "Recibidos"], ["all", "Todos"]] as const;
 
 export default async function Imports({ searchParams }: { searchParams: SP }) {
   await requireUser();
+  const fin = seesFinance(await currentUser());
   const sp = await searchParams;
   const tab = TABS.find(([k]) => k === one(sp.s))?.[0] ?? "open";
   const q = one(sp.q);
@@ -36,14 +43,40 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
     listShipments({ status: tab === "all" ? undefined : (tab as ShipmentStatus | "open"), q }), listSuppliers(), listLocations(), defaultLocationId(),
   ]);
   const urgent = rows.filter((r) => r.clock.state === "late" || r.clock.state === "soon").length;
+  // Money per container (administrators): total, paid and the next payment due.
+  const money_ = new Map<number, { total: number; paid: number; usd: number; next: string | null; late: boolean }>();
+  if (fin) {
+    const { items, payments } = await costsOf(rows.map((r) => r.id));
+    const fxOf = new Map(rows.map((r) => [r.id, r.fxRate]));
+    const today = todayISO();
+    for (const i of items) {
+      const st = itemStatus(i as CostItem, payments.filter((p) => p.costId === i.id), fxOf.get(i.shipmentId) ?? null, today);
+      const e = money_.get(i.shipmentId) ?? { total: 0, paid: 0, usd: 0, next: null, late: false };
+      e.total += st.copTotal ?? st.copPaid; e.paid += st.copPaid; if (i.currency === "USD") e.usd += i.amountCents;
+      if (st.balance > 0 && i.dueOn && (!e.next || i.dueOn < e.next)) e.next = i.dueOn;
+      if (st.balance > 0 && (st.daysLate ?? 0) > 0) e.late = true;
+      money_.set(i.shipmentId, e);
+    }
+  }
+  const openRows = rows.filter((r) => r.status === "transit" || r.status === "port");
+  const owed = [...money_.entries()].reduce((t, [, e]) => t + (e.total - e.paid), 0);
+  const onWater = openRows.reduce((t, r) => t + (money_.get(r.id)?.total ?? 0), 0);
 
   return (
     <>
-      <PageHead title="Importaciones" sub="Contenedores desde China e India por Buenaventura. Desde que llegan a puerto hay 15 días para entregar BL, lista de empaque y factura.">
+      <PageHead title="Importaciones" sub="Contenedores desde China e India por Buenaventura: costos en dólares y pesos, abonos a proveedores, documentos y recepción en bodega.">
+        {fin && <Link className="btn ghost" href="/payables">Cuentas por pagar</Link>}
         <a className="btn" href="#nuevo">Nuevo contenedor</a>
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
       {urgent > 0 && tab === "open" && <div className="flash error">{urgent === 1 ? "1 contenedor tiene" : `${urgent} contenedores tienen`} el plazo de documentos vencido o por vencer.</div>}
+      {fin && rows.length > 0 && (
+        <div className="stats">
+          <div className="stat"><span>Contenedores abiertos</span><b>{openRows.length}</b><small>{openRows.filter((r) => r.status === "transit").length} en tránsito · {openRows.filter((r) => r.status === "port").length} en puerto</small></div>
+          <div className="stat"><span>Valor de lo que viene</span><b>{money(onWater)}</b><small>Costo total estimado de los abiertos</small></div>
+          <Link className={"stat link" + (owed > 0 ? " warn" : "")} href="/payables"><span>Por pagar</span><b>{money(owed)}</b><small>Ver cuentas por pagar →</small></Link>
+        </div>
+      )}
       <div className="chips">
         {TABS.map(([k, l]) => <Link key={k} className={"chip" + (tab === k ? " on" : "")} href={`/imports?s=${k}`}>{l}</Link>)}
       </div>
@@ -55,13 +88,25 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
       <div className="card flush">
         {rows.length === 0 ? <Empty title={tab === "open" ? "No hay contenedores abiertos" : "Sin resultados"}>Registra uno con «Nuevo contenedor».</Empty> : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Contenedor</th><th>Proveedor</th><th>Estado</th><th className="hide-sm">Llegada</th><th>Documentos</th></tr></thead>
+            <thead><tr><th>Contenedor</th><th>Proveedor</th><th>Estado</th><th className="hide-sm">Llegada</th>{fin && <th className="num">Costo y pagos</th>}<th>Documentos</th></tr></thead>
             <tbody>{rows.map((r) => (
               <tr key={r.id}>
                 <td><Link className="row" href={`/imports/${r.id}`}>{r.container}</Link><div className="muted small">{r.blNumber ? `BL ${r.blNumber}` : "Sin BL"} · {r.lines} productos</div></td>
                 <td>{r.supplier ?? "—"}{r.origin && <div className="muted small">{r.origin}</div>}</td>
                 <td><ShipmentPill status={r.status} /></td>
                 <td className="hide-sm">{r.arrivedOn ? `Llegó ${shortDate(r.arrivedOn)}` : r.eta ? `ETA ${shortDate(r.eta)}` : "—"}<div className="muted small">{r.port}</div></td>
+                {fin && (() => {
+                  const e = money_.get(r.id);
+                  if (!e) return <td className="num"><Link className="small" href={`/imports/${r.id}?tab=costos`}>Registrar costos</Link></td>;
+                  const p = e.total > 0 ? Math.min(100, (e.paid / e.total) * 100) : 0;
+                  return (
+                    <td className="num" style={{ minWidth: 150 }}>
+                      <b>{money(e.total)}</b>{e.usd > 0 && <div className="muted small">{usd(e.usd)}</div>}
+                      <i className="meter"><span style={{ width: `${p}%` }} /></i>
+                      <div className="small">{Math.round(p)}% pagado{e.next && <> · <span className={e.late ? "bad-text" : "muted"}>{e.late ? "pago vencido" : `próx. ${shortDate(e.next)}`}</span></>}</div>
+                    </td>
+                  );
+                })()}
                 <td style={{ minWidth: 170 }}>
                   <div className="small">{r.docs - r.missing} de {r.docs} recibidos</div>
                   {r.status !== "received" && <DocClockPill clock={r.clock} />}
@@ -77,13 +122,17 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
         <h2>Nuevo contenedor</h2>
         <form action={create} className="fields">
           <label>N.º de contenedor<input name="container" required placeholder="MSKU 220781-4" autoCapitalize="characters" /></label>
-          <label>Proveedor<select name="supplierId" defaultValue=""><option value="">— Elegir —</option>{sups.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <label>Proveedor<select name="supplierId" defaultValue=""><option value="">— Elegir —</option>{sups.filter((s) => s.kind === "fabricante").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <label>Incoterm<select name="incoterm" defaultValue="FOB">{INCOTERMS.map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label>Fecha de pedido<input name="orderedOn" type="date" defaultValue={todayISO()} /></label>
+          <label>Zarpe (ETD)<input name="etd" type="date" /></label>
           <label>Origen<select name="origin" defaultValue="China"><option>China</option><option>India</option><option>Otro</option></select></label>
           <label>Puerto<input name="port" defaultValue="Buenaventura" /></label>
           <label>N.º de BL<input name="blNumber" placeholder="Opcional" /></label>
           <label>Llegada estimada (ETA)<input name="eta" type="date" /></label>
           <label>Ya llegó a puerto el<input name="arrivedOn" type="date" max={todayISO()} /></label>
           <label>Bodega de destino<select name="locationId" defaultValue={defLoc}>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+          {fin && <label>TRM estimada<input name="fx" inputMode="decimal" placeholder="Ej. 4.050" /></label>}
           <label>Notas<input name="notes" placeholder="Agente de aduanas, naviera…" /></label>
           <button>Crear contenedor</button>
         </form>

@@ -1,90 +1,88 @@
-import { requireUser, requireAdmin, seesFinance } from "@/lib/session";
-import { eq } from "drizzle-orm";
+import Link from "next/link";
+import { currentUser, requireUser, seesFinance } from "@/lib/session";
 import { redirect } from "next/navigation";
-import { z } from "zod";
 import { db } from "@/db";
 import { suppliers } from "@/db/schema";
-import { listStock, listSuppliers, stockStatus, suggestOrder } from "@/lib/inventory";
+import { listStock, listSuppliers, stockStatus } from "@/lib/inventory";
+import { payables } from "@/lib/import-finance";
+import { SUPPLIER_KINDS, usd } from "@/lib/import-costing";
+import { supplierRow, supplierSchema } from "@/lib/supplier-form";
+import { money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
+import { SupplierFields } from "@/components/SupplierFields";
 
 export const dynamic = "force-dynamic";
 
-const schema = z.object({ name: z.string().trim().min(1, "El nombre es obligatorio"), phone: z.string().trim().optional(), email: z.string().trim().optional(), notes: z.string().trim().optional() });
-const clean = (d: z.infer<typeof schema>) => ({ name: d.name, phone: d.phone || null, email: d.email || null, notes: d.notes || null });
-
-async function saveSupplier(formData: FormData) {
+async function createSupplier(formData: FormData) {
   "use server";
-  const me = await requireUser();
-  const parsed = schema.safeParse(Object.fromEntries(formData));
+  await requireUser();
+  const parsed = supplierSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) redirect(msg("/suppliers", "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
-  const id = Number(formData.get("id") || 0);
-  let failed = false;
-  try {
-    if (id) await db.update(suppliers).set(clean(parsed.data)).where(eq(suppliers.id, id));
-    else await db.insert(suppliers).values(clean(parsed.data));
-  } catch { failed = true; }
-  if (failed) redirect(msg("/suppliers", "error", "Ya existe un proveedor con ese nombre"));
-  redirect(msg("/suppliers", "ok", id ? "Proveedor actualizado" : "Proveedor creado"));
+  let id = 0;
+  try { [{ id }] = await db.insert(suppliers).values(supplierRow(parsed.data)).returning({ id: suppliers.id }); }
+  catch { redirect(msg("/suppliers", "error", "Ya existe un proveedor con ese nombre")); }
+  redirect(msg(`/suppliers/${id}`, "ok", "Proveedor creado"));
 }
 
-async function toggleSupplier(formData: FormData) {
-  "use server";
-  const me = await requireUser();
-  await db.update(suppliers).set({ active: formData.get("activate") === "1" }).where(eq(suppliers.id, Number(formData.get("id"))));
-  redirect("/suppliers");
-}
+const KINDS = Object.entries(SUPPLIER_KINDS) as [keyof typeof SUPPLIER_KINDS, string][];
 
 export default async function Suppliers({ searchParams }: { searchParams: SP }) {
   await requireUser();
+  const fin = seesFinance(await currentUser());
   const sp = await searchParams;
-  const [list, stock] = await Promise.all([listSuppliers(true), listStock()]);
-  const bySupplier = (id: number) => stock.filter((p) => p.supplierId === id && p.active);
+  const kind = KINDS.find(([k]) => k === one(sp.k))?.[0];
+  const [list, stock, owed] = await Promise.all([listSuppliers(true), listStock(), fin ? payables() : Promise.resolve(null)]);
+  const shown = list.filter((s) => !kind || s.kind === kind);
+  const debt = new Map<number, { cop: number; usd: number; late: number; n: number }>();
+  for (const r of owed?.rows ?? []) {
+    if (!r.supplierId) continue;
+    const e = debt.get(r.supplierId) ?? { cop: 0, usd: 0, late: 0, n: 0 };
+    e.cop += r.status.copPending ?? 0; e.n++; if (r.currency === "USD") e.usd += r.status.balance; if (r.bucket === "vencido") e.late += r.status.copPending ?? 0;
+    debt.set(r.supplierId, e);
+  }
 
   return (
     <>
-      <PageHead title="Proveedores" sub="Quién te surte cada producto y qué necesitas pedirle." />
+      <PageHead title="Proveedores" sub="Fabricantes, navieras y agentes de carga, agencias de aduanas y transportadores: contacto, condiciones de pago y lo que se les debe.">
+        <a className="btn" href="#nuevo">Nuevo proveedor</a>
+      </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
-      <div className="card">
+      <div className="chips">
+        <Link className={"chip" + (!kind ? " on" : "")} href="/suppliers">Todos ({list.length})</Link>
+        {KINDS.map(([k, l]) => { const n = list.filter((s) => s.kind === k).length; return n ? <Link key={k} className={"chip" + (kind === k ? " on" : "")} href={`/suppliers?k=${k}`}>{l} ({n})</Link> : null; })}
+      </div>
+
+      {shown.length === 0 ? <div className="card"><Empty title="Aún no hay proveedores" /></div> : (
+        <div className="card flush">
+          <div className="table-wrap"><table>
+            <thead><tr><th>Proveedor</th><th className="hide-sm">Contacto</th><th className="hide-sm">Condiciones</th>{fin && <th className="num">Por pagar</th>}<th className="num">Productos</th></tr></thead>
+            <tbody>{shown.map((s) => {
+              const items = stock.filter((p) => p.supplierId === s.id && p.active);
+              const low = items.filter((p) => stockStatus(p) !== "ok").length;
+              const d = debt.get(s.id);
+              return (
+                <tr key={s.id} style={s.active ? undefined : { opacity: 0.55 }}>
+                  <td><Link className="row" href={`/suppliers/${s.id}`}>{s.name}</Link>
+                    <div className="muted small">{SUPPLIER_KINDS[s.kind as keyof typeof SUPPLIER_KINDS] ?? s.kind}{s.country ? ` · ${s.country}` : ""}{!s.active ? " · inactivo" : ""}</div></td>
+                  <td className="hide-sm">{s.contactName ?? "—"}<div className="muted small">{[s.phone, s.email].filter(Boolean).join(" · ")}</div></td>
+                  <td className="hide-sm wrap">{s.paymentTerms ?? <span className="muted">—</span>}<div className="muted small">Factura en {s.currency === "USD" ? "dólares" : "pesos"}</div></td>
+                  {fin && <td className="num">{d ? <><b>{money(d.cop)}</b>{d.usd > 0 && <div className="muted small">{usd(d.usd)}</div>}{d.late > 0 && <div><span className="pill out">Vencido {money(d.late)}</span></div>}</> : <span className="muted">—</span>}</td>}
+                  <td className="num">{items.length || "—"}{low > 0 && <div><span className="pill low">{low} por pedir</span></div>}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table></div>
+        </div>
+      )}
+
+      <div className="card" id="nuevo">
         <h2>Nuevo proveedor</h2>
-        <form action={saveSupplier} className="fields">
-          <label>Nombre<input name="name" required /></label><label>Teléfono<input name="phone" inputMode="tel" /></label>
-          <label>Correo<input name="email" type="email" /></label><label>Notas<input name="notes" /></label>
+        <form action={createSupplier} className="fields">
+          <SupplierFields finance={fin} s={{ kind: kind ?? "fabricante" }} />
           <button>Agregar</button>
         </form>
       </div>
-
-      {list.length === 0 ? <div className="card"><Empty title="Aún no hay proveedores" /></div> : list.map((s) => {
-        const items = bySupplier(s.id), toOrder = items.filter((p) => stockStatus(p) !== "ok");
-        return (
-          <div className="card" key={s.id} style={s.active ? undefined : { opacity: 0.6 }}>
-            <div className="card-head" style={{ padding: 0, border: 0 }}>
-              <div><h2 style={{ marginBottom: 2 }}>{s.name} {!s.active && <span className="pill">Inactivo</span>}</h2>
-                <div className="muted small">{[s.phone, s.email, s.notes].filter(Boolean).join(" · ") || "Sin datos de contacto"} · {items.length} productos</div></div>
-              {toOrder.length > 0 && <span className="pill low">{toOrder.length} por pedir</span>}
-            </div>
-            {toOrder.length > 0 && (
-              <div className="table-wrap" style={{ marginTop: 10 }}><table>
-                <thead><tr><th>Por pedir</th><th className="num">Stock</th><th className="num">Mínimo</th><th className="num">Sugerido</th></tr></thead>
-                <tbody>{toOrder.map((p) => <tr key={p.id}><td>{p.name} <span className="muted small">{p.sku}</span></td><td className="num">{p.qty}</td><td className="num">{p.reorderPoint}</td><td className="num"><b>{suggestOrder(p)}</b></td></tr>)}</tbody>
-              </table></div>
-            )}
-            <details className="edit" style={{ marginTop: 12 }}>
-              <summary>Editar</summary>
-              <form action={saveSupplier} className="fields">
-                <input type="hidden" name="id" value={s.id} />
-                <label>Nombre<input name="name" required defaultValue={s.name} /></label><label>Teléfono<input name="phone" defaultValue={s.phone ?? ""} /></label>
-                <label>Correo<input name="email" defaultValue={s.email ?? ""} /></label><label>Notas<input name="notes" defaultValue={s.notes ?? ""} /></label>
-                <button>Guardar</button>
-              </form>
-              <form action={toggleSupplier} style={{ marginTop: 10 }}>
-                <input type="hidden" name="id" value={s.id} /><input type="hidden" name="activate" value={s.active ? "0" : "1"} />
-                <button className={s.active ? "danger sm" : "sm"}>{s.active ? "Desactivar" : "Activar"}</button>
-              </form>
-            </details>
-          </div>
-        );
-      })}
     </>
   );
 }

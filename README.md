@@ -56,7 +56,7 @@ Ready for later growth:
 - **Ventas:** Pedidos (create, dispatch, printable remisión, send PDF by WhatsApp), Clientes (credit days and limit, statement PDF), Cartera (aging, WhatsApp payment reminders), Pagos (money accounts), Conciliación (bank statement CSV upload and matching)
 - **Inventario:** Productos (search, filters, edit, kardex, CSV import/export), Categorías, Existencias por bodega, Etiquetas (printable EAN-13 / Code 128)
 - **Operaciones:** Movimientos, Compras, Devoluciones, Traslados, Ajustes y mermas, Conteo físico (blind count with approval)
-- **Abastecimiento:** Importaciones (containers, document checklist with the 15-day deadline, landed cost, receiving), Por reponer (suggested order per supplier), Proveedores
+- **Abastecimiento:** Importaciones (containers, timeline, document checklist with the 15-day deadline, costs in USD/COP, abonos, landed cost and margin, receiving), Cuentas por pagar, Por reponer (suggested order per supplier), Proveedores (type, terms, balances)
 - **Análisis:** Reportes (monthly trend, margin per product, sales per customer per month, CSV export, losses, valuation, slow movers), Análisis ABC, Precios y márgenes (bulk price change)
 - **Administración:** Bodegas, Usuarios, Respaldo y datos, Probar lector, Ayuda
 
@@ -102,8 +102,27 @@ For retail chains that require GTINs, join GS1 Colombia (Logyca) and type those 
 ## Imports and bank reconciliation
 - A container (`shipments`) gets three required documents (BL, packing list, commercial invoice). The clock starts
   when it arrives at port: `doc_days` (15 by default) to deliver them; alerts at 5 days left and when late.
-- Receiving creates one purchase movement per product, in one transaction, at landed cost: supplier cost plus
-  freight and duties prorated by line value. That becomes the product cost.
+- Receiving creates one purchase movement per product, in one transaction, at landed cost. That becomes the product cost.
+- Container page tabs: Resumen and Costos y pagos (administrators only), Productos y recepción, Documentos. A timeline
+  shows Pedido → Zarpe → Llegada → Levante → En bodega.
+
+## Import costs, abonos and cuentas por pagar
+- Every container cost is an item (`import_costs`) owed to a supplier, shipping line, customs agency or trucker, in
+  USD or COP, with a due date. Concepts: mercancía, flete marítimo, seguro, gastos en origen, arancel, IVA, agencia,
+  puerto, nacionalización, transporte, otro. The supplier invoice is entered once with its deposit % and becomes
+  "Anticipo" and "Saldo" items.
+- Each item takes many abonos (`import_payments`), each at the TRM actually paid. COP cost of an item = what was paid
+  at the real TRM + the balance at the estimated TRM (the item's or the container's).
+- Landed cost = items marked "va al costo" spread over the lines by FOB value. Import VAT is recoverable, so it is
+  shown apart and not added. The summary shows cost per unit, margin and profit per product, USD exposure, how much
+  the cost moves per $100 of TRM, the break-even TRM and a "what if the TRM is…" simulator.
+- "Costo final en el inventario" re-applies the real cost after receiving: the difference goes to the units of that
+  container still in stock. Can be run again after each abono.
+- Cuentas por pagar (`/payables`, administrators): totals, overdue, next 7 and 30 days, 8-week payment flow, balance
+  per beneficiary, abonos inline, recent abonos and CSV export. Overdue items and items due within 5 days are alerts.
+- Proveedores have a type, country, NIT, contact, currency, payment terms, deposit % and bank details (the last three
+  only for administrators), and a page with balances, containers, abonos and products.
+- Logic in `src/lib/import-costing.ts` (pure) and `src/lib/import-finance.ts`; tests in `scripts/test-import-finance.ts`.
 - Conciliación reads a bank CSV (`,` `;` or tab; Latin-1 or UTF-8; columns found by name), keeps only credits,
   skips duplicates, and suggests customer payments with the same amount within 5 days.
 

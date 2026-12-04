@@ -1,13 +1,16 @@
 // Imports from China and India through Buenaventura.
 //   transit (on the water) -> port (arrived; the document deadline starts) -> received (goods enter the warehouse)
 // Documents (BL, packing list, commercial invoice) must be delivered within `docDays` (15) days of arrival.
-// Receiving creates "purchase" movements at landed cost: supplier cost plus freight and duties, prorated by value.
+// Receiving creates "purchase" movements at landed cost: every cost item of the container (src/lib/import-finance.ts),
+// real for what was paid and at the estimated TRM for the rest, spread over the products by value.
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { locations, products, shipmentDocs, shipmentLines, shipments, suppliers, users } from "@/db/schema";
 import { InventoryError, recordMovementTx } from "@/lib/inventory";
 import { todayISO } from "@/lib/format";
 import { allowsDecimals, round3, unitShort } from "@/lib/units";
+import { costLinesOf, costsOf, validFx } from "@/lib/import-finance";
+import { costShipment } from "@/lib/import-costing";
 
 export const SHIPMENT_STATUS_LABEL = { transit: "En tránsito", port: "En puerto", received: "Recibido", cancelled: "Anulado" } as const;
 export type ShipmentStatus = keyof typeof SHIPMENT_STATUS_LABEL;
@@ -34,7 +37,10 @@ const opt = (v?: string | null) => (v && v.trim() ? v.trim() : null);
 export async function createShipment(input: {
   container: string; supplierId?: number | null; origin?: string | null; port?: string | null; blNumber?: string | null;
   eta?: string | null; arrivedOn?: string | null; locationId: number; notes?: string | null; userId: number;
+  orderedOn?: string | null; etd?: string | null; incoterm?: string | null; fxRate?: number | null;
 }) {
+  checkDates(input);
+  if (input.fxRate != null && !validFx(input.fxRate)) throw new InventoryError("La TRM estimada no parece válida (ej. 4.050).");
   const container = input.container.trim().toUpperCase().replace(/\s+/g, " ");
   if (!container) throw new InventoryError("Escribe el número del contenedor.");
   if (input.arrivedOn && (!/^\d{4}-\d{2}-\d{2}$/.test(input.arrivedOn) || input.arrivedOn > todayISO())) throw new InventoryError("La fecha de llegada no puede ser futura.");
@@ -47,11 +53,26 @@ export async function createShipment(input: {
       container, supplierId: input.supplierId || null, origin: opt(input.origin), port: opt(input.port) ?? "Buenaventura",
       blNumber: opt(input.blNumber), eta: opt(input.eta), arrivedOn: opt(input.arrivedOn), status: input.arrivedOn ? "port" : "transit",
       locationId: input.locationId, notes: opt(input.notes), createdBy: input.userId,
+      orderedOn: opt(input.orderedOn), etd: opt(input.etd), incoterm: opt(input.incoterm)?.toUpperCase() ?? "FOB", fxRate: input.fxRate ?? null,
     }).returning({ id: shipments.id });
     await tx.insert(shipmentDocs).values(DEFAULT_DOCS.map(([kind, label]) => ({ shipmentId: s.id, kind, label })));
     return s.id;
   });
 }
+
+const INCOTERMS = ["EXW", "FOB", "CFR", "CIF", "DAP", "DDP"];
+function checkDates(d: { orderedOn?: string | null; etd?: string | null; eta?: string | null; arrivedOn?: string | null; releasedOn?: string | null; incoterm?: string | null }) {
+  for (const [k, label] of [["orderedOn", "pedido"], ["etd", "zarpe"], ["eta", "llegada estimada"], ["arrivedOn", "llegada"], ["releasedOn", "levante"]] as const) {
+    const v = d[k];
+    if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new InventoryError(`Fecha de ${label} inválida.`);
+  }
+  if (d.releasedOn && d.releasedOn > todayISO()) throw new InventoryError("La fecha de levante no puede ser futura.");
+  if (d.orderedOn && d.etd && d.etd < d.orderedOn) throw new InventoryError("El zarpe no puede ser antes del pedido.");
+  if (d.etd && d.eta && d.eta < d.etd) throw new InventoryError("La llegada estimada no puede ser antes del zarpe.");
+  if (d.arrivedOn && d.releasedOn && d.releasedOn < d.arrivedOn) throw new InventoryError("El levante no puede ser antes de la llegada a puerto.");
+  if (d.incoterm && !INCOTERMS.includes(d.incoterm.toUpperCase())) throw new InventoryError(`Incoterm inválido. Usa ${INCOTERMS.join(", ")}.`);
+}
+export { INCOTERMS };
 
 async function openShipment(id: number) {
   const [s] = await db.select().from(shipments).where(eq(shipments.id, id));
@@ -61,9 +82,13 @@ async function openShipment(id: number) {
 
 export async function updateShipment(id: number, f: {
   supplierId?: number | null; origin?: string | null; port?: string; blNumber?: string | null; eta?: string | null;
-  locationId?: number; notes?: string | null; freightCents?: number | null; dutiesCents?: number | null; docDays?: number;
+  locationId?: number; notes?: string | null; docDays?: number;
+  orderedOn?: string | null; etd?: string | null; releasedOn?: string | null; incoterm?: string; fxRate?: number | null;
 }) {
   const s = await openShipment(id);
+  checkDates({ ...f, arrivedOn: s.arrivedOn });
+  if (f.fxRate != null && !validFx(f.fxRate)) throw new InventoryError("La TRM estimada no parece válida (ej. 4.050).");
+  if (f.incoterm) f.incoterm = f.incoterm.toUpperCase();
   if (s.status === "received" && f.locationId && f.locationId !== s.locationId) throw new InventoryError("Ya se recibió: no se puede cambiar la bodega.");
   if (f.locationId && f.locationId !== s.locationId) {
     const [loc] = await db.select().from(locations).where(eq(locations.id, f.locationId));
@@ -99,7 +124,7 @@ export async function removeDoc(docId: number) {
   await db.delete(shipmentDocs).where(eq(shipmentDocs.id, docId));
 }
 
-export async function addLine(shipmentId: number, productId: number, qtyExpected: number, unitCostCents: number | null) {
+export async function addLine(shipmentId: number, productId: number, qtyExpected: number, unitCostCents: number | null, unitPriceUsd: number | null = null) {
   const s = await openShipment(shipmentId);
   if (s.status === "received" || s.status === "cancelled") throw new InventoryError("El contenedor ya está cerrado.");
   const [p] = await db.select().from(products).where(eq(products.id, productId));
@@ -107,8 +132,30 @@ export async function addLine(shipmentId: number, productId: number, qtyExpected
   const q = round3(qtyExpected);
   if (!(q > 0)) throw new InventoryError("La cantidad debe ser mayor que cero.");
   if (!allowsDecimals(p.unit) && !Number.isInteger(q)) throw new InventoryError(`«${p.name}» se maneja por ${unitShort(p.unit)}: usa un número entero.`);
-  const [l] = await db.insert(shipmentLines).values({ shipmentId, productId, qtyExpected: q, unitCostCents: unitCostCents ?? p.costCents }).returning({ id: shipmentLines.id });
+  if (unitPriceUsd != null && !(unitPriceUsd >= 0 && unitPriceUsd < 1e6)) throw new InventoryError("Precio en dólares inválido.");
+  const [l] = await db.insert(shipmentLines).values({ shipmentId, productId, qtyExpected: q, unitCostCents: unitCostCents ?? p.costCents, unitPriceUsd }).returning({ id: shipmentLines.id });
   return l.id;
+}
+
+/** Corrects the quantity or supplier price of a line while the container is open. */
+export async function updateLine(lineId: number, f: { qtyExpected?: number; unitPriceUsd?: number | null }) {
+  const [l] = await db.select().from(shipmentLines).where(eq(shipmentLines.id, lineId));
+  if (!l) throw new InventoryError("Línea no encontrada.");
+  const s = await openShipment(l.shipmentId);
+  if (s.status === "received" || s.status === "cancelled") throw new InventoryError("El contenedor ya está cerrado.");
+  const set: Partial<typeof shipmentLines.$inferInsert> = {};
+  if (f.qtyExpected !== undefined) {
+    const [p] = await db.select().from(products).where(eq(products.id, l.productId));
+    const q = round3(f.qtyExpected);
+    if (!(q > 0)) throw new InventoryError("La cantidad debe ser mayor que cero.");
+    if (!allowsDecimals(p.unit) && !Number.isInteger(q)) throw new InventoryError(`«${p.name}» se maneja por ${unitShort(p.unit)}: usa un número entero.`);
+    set.qtyExpected = q;
+  }
+  if (f.unitPriceUsd !== undefined) {
+    if (f.unitPriceUsd != null && !(f.unitPriceUsd >= 0 && f.unitPriceUsd < 1e6)) throw new InventoryError("Precio en dólares inválido.");
+    set.unitPriceUsd = f.unitPriceUsd;
+  }
+  await db.update(shipmentLines).set(set).where(eq(shipmentLines.id, lineId));
 }
 
 export async function removeLine(lineId: number) {
@@ -151,11 +198,18 @@ export async function receiveShipment(id: number, received: Map<number, number>,
     const got = lines.map((l) => ({ ...l, qty: round3(received.get(l.id) ?? 0) }));
     if (got.some((l) => !Number.isFinite(l.qty) || l.qty < 0)) throw new InventoryError("Las cantidades recibidas deben ser 0 o más.");
     if (got.every((l) => l.qty === 0)) throw new InventoryError("No se registró ninguna cantidad recibida.");
-    const landed = landedCosts(got, (s.freightCents ?? 0) + (s.dutiesCents ?? 0));
+    // Landed cost with the quantities actually received: every cost item of the container spread by value.
+    const { items, payments } = await costsOf([id]);
+    const priced = await costLinesOf(id, false);
+    const costing = costShipment({
+      items, payments, fxRate: s.fxRate, today: todayISO(),
+      lines: got.map((l) => ({ id: l.id, qty: l.qty, unitPriceUsd: l.unitPriceUsd, unitCostCents: l.unitCostCents, priceCents: priced.find((x) => x.id === l.id)?.priceCents ?? 0 })),
+    });
+    if (costing.missingFx) throw new InventoryError("Hay valores en dólares sin TRM: escribe la TRM estimada del contenedor antes de recibir.");
     for (const l of got) {
-      await tx.update(shipmentLines).set({ qtyReceived: l.qty }).where(eq(shipmentLines.id, l.id));
+      const cost = costing.lines.get(l.id)?.landed ?? l.unitCostCents;
+      await tx.update(shipmentLines).set({ qtyReceived: l.qty, landedCents: l.qty > 0 && cost > 0 ? cost : null }).where(eq(shipmentLines.id, l.id));
       if (l.qty === 0) continue;
-      const cost = landed.get(l.id)!;
       await recordMovementTx(tx, {
         productId: l.productId, locationId: s.locationId, type: "purchase", quantity: l.qty,
         unitCostCents: cost > 0 ? cost : null, reference: s.container, note: `Importación ${s.container}`, userId,
@@ -174,7 +228,7 @@ export async function listShipments(f: { status?: ShipmentStatus | "open"; q?: s
   const q = f.q?.trim();
   const rows = await db.select({
     id: shipments.id, container: shipments.container, status: shipments.status, origin: shipments.origin, port: shipments.port,
-    eta: shipments.eta, arrivedOn: shipments.arrivedOn, docDays: shipments.docDays, blNumber: shipments.blNumber,
+    eta: shipments.eta, arrivedOn: shipments.arrivedOn, docDays: shipments.docDays, blNumber: shipments.blNumber, fxRate: shipments.fxRate,
     supplier: suppliers.name, location: locations.name, missing: missingSql,
     docs: sql<number>`(select count(*) from ${shipmentDocs} d where d.shipment_id = ${shipments.id} and d.required)::int`,
     lines: sql<number>`(select count(*) from ${shipmentLines} l where l.shipment_id = ${shipments.id})::int`,
@@ -199,12 +253,12 @@ export async function getShipment(id: number) {
   const docs = await db.select().from(shipmentDocs).where(eq(shipmentDocs.shipmentId, id)).orderBy(asc(shipmentDocs.id));
   const lines = await db.select({
     id: shipmentLines.id, productId: shipmentLines.productId, qtyExpected: shipmentLines.qtyExpected, qtyReceived: shipmentLines.qtyReceived,
-    unitCostCents: shipmentLines.unitCostCents, sku: products.sku, name: products.name, unit: products.unit, barcode: products.barcode,
+    unitCostCents: shipmentLines.unitCostCents, unitPriceUsd: shipmentLines.unitPriceUsd, landedCents: shipmentLines.landedCents, priceCents: products.priceCents,
+    sku: products.sku, name: products.name, unit: products.unit, barcode: products.barcode,
   }).from(shipmentLines).innerJoin(products, eq(products.id, shipmentLines.productId)).where(eq(shipmentLines.shipmentId, id)).orderBy(asc(shipmentLines.id));
   const [rb] = s.receivedBy ? await db.select({ name: users.name }).from(users).where(eq(users.id, s.receivedBy)) : [null];
   const missing = docs.filter((d) => d.required && !d.receivedOn).length;
-  const landed = landedCosts(lines.map((l) => ({ id: l.id, qty: l.qtyReceived ?? l.qtyExpected, unitCostCents: l.unitCostCents })), (s.freightCents ?? 0) + (s.dutiesCents ?? 0));
-  return { ...s, supplier, location, docs, lines, missing, clock: docClock(s, missing), landed, receivedByName: rb?.name ?? null };
+  return { ...s, supplier, location, docs, lines, missing, clock: docClock(s, missing), receivedByName: rb?.name ?? null };
 }
 export type ShipmentDetail = NonNullable<Awaited<ReturnType<typeof getShipment>>>;
 

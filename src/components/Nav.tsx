@@ -30,6 +30,7 @@ const I = {
   coins: "M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
   people: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 7M18 14a6 6 0 0 1 4 7",
   user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  invoice: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3",
   ship: "M2 15h20l-2 5H4zM5 15V9h6v6M11 15V6h7v9M7 12h2M13 9h3M13 12h3",
   bank: "M3 10 12 4l9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 21h18",
   bell: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4",
@@ -41,7 +42,7 @@ const GROUPS: { title?: string; links: NavItem[] }[] = [
   { title: "Ventas", links: [["/orders", "Pedidos", "doc"], ["/customers", "Clientes", "people"], ["/receivables", "Cartera", "wallet"], ["/payments", "Pagos", "coins"], ["/reconcile", "Conciliación", "bank"]] },
   { title: "Inventario", links: [["/products", "Productos", "box"], ["/categories", "Categorías", "layers"], ["/stock", "Existencias por bodega", "grid"], ["/labels", "Etiquetas", "barcode"]] },
   { title: "Operaciones", links: [["/movements", "Movimientos", "swap"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"]] },
-  { title: "Abastecimiento", links: [["/imports", "Importaciones", "ship"], ["/reorder", "Por reponer", "alert"], ["/suppliers", "Proveedores", "truck"]] },
+  { title: "Abastecimiento", links: [["/imports", "Importaciones", "ship"], ["/payables", "Cuentas por pagar", "invoice"], ["/reorder", "Por reponer", "alert"], ["/suppliers", "Proveedores", "truck"]] },
   { title: "Análisis", links: [["/reports", "Reportes", "chart"], ["/abc", "Análisis ABC", "trend"], ["/pricing", "Precios y márgenes", "percent"]] },
   { title: "Administración", links: [["/locations", "Bodegas", "pin"], ["/users", "Usuarios", "user"], ["/data", "Respaldo y datos", "db"], ["/scanner", "Probar lector", "barcode"], ["/help", "Ayuda", "help"]] },
 ];

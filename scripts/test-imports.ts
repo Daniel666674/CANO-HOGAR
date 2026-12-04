@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db, sql } from "../src/db";
 import { bankLines, customers, locations, moneyAccounts, products, shipmentDocs, users } from "../src/db/schema";
 import { InventoryError, getProduct, listStock } from "../src/lib/inventory";
+import { addCost } from "../src/lib/import-finance";
 import { addLine, cancelShipment, createShipment, docClock, getShipment, landedCosts, markArrived, receiveShipment, setDoc } from "../src/lib/imports";
 import { candidates, importStatement, listBankLines, matchLine, parseDate, parseStatement, registerFromLine, setLineStatus } from "../src/lib/reconcile";
 import { openReceivables, registerPayment } from "../src/lib/sales";
@@ -61,7 +62,7 @@ async function main() {
   s = (await getShipment(id))!;
   assert.equal(s.missing, 0);
   await db.update(shipmentDocs).set({ receivedOn: null }).where(eq(shipmentDocs.shipmentId, id));
-  await sql`update shipments set freight_cents = 6000000, duties_cents = 0 where id = ${id}`; // 60.000 COP extra
+  await addCost({ shipmentId: id, concept: "flete", currency: "COP", amountCents: 6000000, userId: u.id }); // 60.000 COP extra
   // goods value: 1000 m × 4.000 = 4M; 100 × 20.000 = 2M -> freight split 2/3 and 1/3
   const n = await receiveShipment(id, new Map([[l1, 980], [l2, 100]]), u.id);
   assert.equal(n, 2);

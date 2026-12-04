@@ -60,6 +60,15 @@ export const suppliers = pgTable("suppliers", {
   email: text("email"),
   notes: text("notes"),
   active: boolean("active").notNull().default(true),
+  // fabricante | agente_carga (naviera / freight forwarder) | agencia_aduanas | transportador | otro
+  kind: text("kind").notNull().default("fabricante"),
+  country: text("country"),
+  taxId: text("tax_id"),            // NIT, RUC, GST…
+  contactName: text("contact_name"),
+  currency: text("currency").notNull().default("USD"), // USD | COP: the currency it bills in
+  paymentTerms: text("payment_terms"), // "30% anticipo, 70% contra copia del BL"
+  depositPct: integer("deposit_pct"),  // usual deposit, used to plan the payments of a new container
+  bankInfo: text("bank_info"),
 });
 
 export const products = pgTable("products", {
@@ -228,9 +237,13 @@ export const shipments = pgTable("shipments", {
   docDays: integer("doc_days").notNull().default(15),
   status: shipmentStatus("status").notNull().default("transit"),
   locationId: integer("location_id").notNull().references(() => locations.id), // destination warehouse
-  freightCents: cents("freight_cents"), // international freight, in COP
-  dutiesCents: cents("duties_cents"),   // customs, taxes, agency, inland transport
   notes: text("notes"),
+  incoterm: text("incoterm").notNull().default("FOB"),
+  orderedOn: date("ordered_on", { mode: "string" }),   // purchase order / proforma
+  etd: date("etd", { mode: "string" }),                // sailing date
+  releasedOn: date("released_on", { mode: "string" }), // customs release (levante)
+  fxRate: numeric("fx_rate", { precision: 10, scale: 2, mode: "number" }), // estimated TRM (COP per USD) for what is not paid yet
+  costClosedAt: timestamp("cost_closed_at"),           // last time the final cost was applied to inventory
   createdBy: integer("created_by").references(() => users.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   receivedAt: timestamp("received_at"),
@@ -255,7 +268,48 @@ export const shipmentLines = pgTable("shipment_lines", {
   qtyExpected: qty("qty_expected").notNull(),
   qtyReceived: qty("qty_received"),
   unitCostCents: integer("unit_cost_cents").notNull().default(0), // supplier cost per unit in COP, before freight and duties
+  unitPriceUsd: numeric("unit_price_usd", { precision: 12, scale: 4, mode: "number" }), // supplier price per unit (FOB) in USD
+  landedCents: integer("landed_cents"), // landed unit cost applied to inventory (at receipt, then at each cost close)
 }, (t) => [index("shipment_lines_shipment_idx").on(t.shipmentId), check("shipment_line_qty_positive", sql`${t.qtyExpected} > 0`)]);
+
+/* ───────────── Import costs and supplier payables ───────────── */
+
+// What a container costs: the supplier invoice (often split into deposit and balance), freight, insurance, duties,
+// VAT, customs agency, port and trucking. Each is an amount owed to someone, in USD or COP, with a due date.
+export const importCosts = pgTable("import_costs", {
+  id: serial("id").primaryKey(),
+  shipmentId: integer("shipment_id").notNull().references(() => shipments.id),
+  supplierId: integer("supplier_id").references(() => suppliers.id), // who is paid
+  concept: text("concept").notNull(), // see COST_CONCEPTS in src/lib/import-costing.ts
+  description: text("description"),
+  currency: text("currency").notNull().default("COP"), // USD | COP
+  amountCents: cents("amount_cents").notNull(),        // in the currency's cents
+  fxRate: numeric("fx_rate", { precision: 10, scale: 2, mode: "number" }), // estimated TRM for this item (else the container's)
+  dueOn: date("due_on", { mode: "string" }),
+  inCost: boolean("in_cost").notNull().default(true), // part of the product cost (import VAT is recoverable: no)
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  voidedAt: timestamp("voided_at"),
+  voidedBy: integer("voided_by").references(() => users.id),
+}, (t) => [index("import_costs_shipment_idx").on(t.shipmentId), index("import_costs_supplier_idx").on(t.supplierId),
+  check("import_cost_positive", sql`${t.amountCents} > 0`), check("import_cost_currency", sql`${t.currency} in ('USD','COP')`)]);
+
+// Abonos: each payment of an import cost, at the TRM actually paid.
+export const importPayments = pgTable("import_payments", {
+  id: serial("id").primaryKey(),
+  costId: integer("cost_id").notNull().references(() => importCosts.id),
+  paidOn: date("paid_on", { mode: "string" }).notNull(),
+  amountCents: cents("amount_cents").notNull(), // in the cost's currency
+  fxRate: numeric("fx_rate", { precision: 10, scale: 2, mode: "number" }), // TRM paid (USD only)
+  copCents: cents("cop_cents").notNull(),       // what it cost in pesos
+  accountId: integer("account_id").references(() => moneyAccounts.id),
+  reference: text("reference"),
+  note: text("note"),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  voidedAt: timestamp("voided_at"),
+  voidedBy: integer("voided_by").references(() => users.id),
+}, (t) => [index("import_payments_cost_idx").on(t.costId), check("import_payment_positive", sql`${t.amountCents} > 0`)]);
 
 /* ───────────── Bank reconciliation (step 3) ───────────── */
 

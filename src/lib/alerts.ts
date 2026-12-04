@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { orders } from "@/db/schema";
 import { docAlerts } from "@/lib/imports";
+import { payableAlerts } from "@/lib/import-finance";
+import { inCurrency } from "@/lib/import-costing";
 import { listStock, stockStatus } from "@/lib/inventory";
 import { openReceivables, orderLabel, remisionLabel } from "@/lib/sales";
 import { reconcileSummary } from "@/lib/reconcile";
@@ -12,7 +14,7 @@ import { unitShort } from "@/lib/units";
 
 export interface Alert {
   level: "bad" | "warn" | "info";
-  area: "Importaciones" | "Cartera" | "Despachos" | "Inventario" | "Bancos";
+  area: "Importaciones" | "Proveedores" | "Cartera" | "Despachos" | "Inventario" | "Bancos";
   title: string;
   detail: string;
   href: string;
@@ -23,7 +25,7 @@ export interface Alert {
 const RANK = { bad: 0, warn: 1, info: 2 };
 
 export async function alerts(finance: boolean): Promise<Alert[]> {
-  const [docs, recv, stock, rec, late, waiting] = await Promise.all([
+  const [docs, recv, stock, rec, late, waiting, pay] = await Promise.all([
     docAlerts(), finance ? openReceivables() : Promise.resolve([]), listStock(),
     finance ? reconcileSummary() : Promise.resolve(null),
     db.execute<{ id: number; customer: string; days: number }>(sql`
@@ -31,6 +33,7 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
       from ${orders} o join customers c on c.id = o.customer_id
       where o.status = 'confirmed' and o.created_at < now() - interval '2 days' order by o.id`),
     finance ? countsWaiting() : Promise.resolve(0),
+    finance ? payableAlerts() : Promise.resolve([]),
   ]);
   const out: Alert[] = [];
   for (const s of docs) {
@@ -38,6 +41,14 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
       level: s.clock.state === "late" ? "bad" : "warn", area: "Importaciones",
       title: `Contenedor ${s.container}: ${s.clock.label.toLowerCase()}`,
       detail: `Faltan ${s.missing} de ${s.docs} documentos${s.supplier ? ` · ${s.supplier}` : ""}`, href: `/imports/${s.id}`,
+    });
+  }
+  for (const p of pay) {
+    const d = p.status.daysLate ?? 0;
+    out.push({
+      level: d > 0 ? "bad" : "warn", area: "Proveedores", finance: true,
+      title: `${d > 0 ? "Pago vencido" : d === 0 ? "Pago vence hoy" : `Pago en ${-d} ${d === -1 ? "día" : "días"}`}: ${p.supplier ?? p.label} ${inCurrency(p.status.balance, p.currency)}`,
+      detail: `${p.label} · ${p.container}${d > 0 ? ` · vencido hace ${d} ${d === 1 ? "día" : "días"}` : ""}`, href: `/imports/${p.shipmentId}?tab=costos`,
     });
   }
   for (const r of recv.filter((x) => x.days_overdue > 0)) {

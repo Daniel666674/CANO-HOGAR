@@ -64,6 +64,20 @@
       "when": 1796410700070,
       "tag": "0008_product_packs",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796413839077,
+      "tag": "0009_import_finance",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796413852463,
+      "tag": "0010_drop_shipment_lump_costs",
+      "breakpoints": true
     }
   ]
 }
