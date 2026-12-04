@@ -3,12 +3,16 @@ import { barcodeSvg } from "@/lib/barcode";
 import { money } from "@/lib/format";
 import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { msg, one, type SP } from "@/lib/params";
-import { Empty, Flash, PageHead } from "@/components/ui";
+import { Flash, PageHead } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
 import { assignMissingBarcodes, missingBarcodeCount } from "@/lib/internal-barcode";
+import { activePacks, packLabel } from "@/lib/codes";
+import { decodeItems, encodeItems, MAX_LABELS, type LabelItem } from "@/lib/labels";
+import { allowsDecimals, unitShort } from "@/lib/units";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { LabelPrefs } from "@/components/LabelPrefs";
+import { LabelQueue } from "@/components/LabelQueue";
 
 // Sticker sizes (width x height in mm) for roll label printers such as the 4BARCODE 4B-2054TG.
 const SIZES = ["50x25", "40x25", "50x30", "60x40", "76x51", "100x50", "100x75", "100x150"];
@@ -23,35 +27,62 @@ async function assignCodes() {
   "use server";
   await requireUser();
   const n = await assignMissingBarcodes();
-  redirect(msg("/labels?all=1", "ok", n ? `Se crearon ${n} códigos internos. Ya están marcados abajo: genera la vista previa e imprime.` : "Todos los productos ya tienen código."));
+  redirect(msg("/labels", "ok", n ? `Se crearon ${n} códigos internos. Ya puedes agregarlos a la lista e imprimir.` : "Todos los productos ya tienen código."));
 }
 
 export const dynamic = "force-dynamic";
 
+interface Printed { name: string; code: string; pack: string | null; priceCents: number }
+
 export default async function Labels({ searchParams }: { searchParams: SP }) {
   await requireUser();
   const sp = await searchParams;
-  const ids = new Set([sp.id].flat().filter(Boolean).map(Number));
-  const markAll = one(sp.all) === "1";
-  const missing = await missingBarcodeCount();
-  const copies = Math.min(Math.max(Number(one(sp.copies) ?? 1) || 1, 1), 50);
   const fin = seesFinance(await currentUser());
+  const [missing, stock, packs] = await Promise.all([missingBarcodeCount(), listStock(), activePacks()]);
+  const all = stock.filter((p) => p.active);
+  const byId = new Map(all.map((p) => [p.id, p]));
+  const packById = new Map(packs.map((k) => [k.id, k]));
+
+  // The list: ?items=p12x24,k3x2. Older links (?id=1&id=2&copies=3) still work.
+  let items: LabelItem[] = decodeItems(one(sp.items));
+  if (!items.length && sp.id) {
+    const copies = Math.min(Math.max(Number(one(sp.copies) ?? 1) || 1, 1), 50);
+    items = [sp.id].flat().filter(Boolean).map((v) => ({ kind: "p" as const, id: Number(v), n: copies })).filter((i) => Number.isInteger(i.id));
+  }
+  items = items.filter((i) => (i.kind === "p" ? byId.has(i.id) : packById.has(i.id)));
+
   const showPrice = fin && one(sp.price) !== "0";
-  const all = (await listStock()).filter((p) => p.active);
-  const picked = all.filter((p) => ids.has(p.id));
-  const labels = picked.flatMap((p) => Array.from({ length: copies }, () => p));
+  const labels: Printed[] = [];
+  for (const i of items) {
+    const p = i.kind === "p" ? byId.get(i.id)! : byId.get(packById.get(i.id)!.productId);
+    if (!p) continue;
+    const k = i.kind === "k" ? packById.get(i.id)! : null;
+    const one_: Printed = k
+      ? { name: p.name, code: k.barcode, pack: packLabel(k, p.unit), priceCents: Math.round(p.priceCents * k.qty) }
+      : { name: p.name, code: p.barcode ?? p.sku, pack: null, priceCents: p.priceCents };
+    for (let n = 0; n < i.n && labels.length < MAX_LABELS; n++) labels.push(one_);
+  }
+
   // Format: a sticker size for the roll printer (remembered per device) or a letter sheet for a normal printer.
   const custom = parseSize(`${one(sp.w) ?? ""}x${one(sp.h) ?? ""}`);
   const chosen = one(sp.size) ?? (await cookies()).get("cano_label")?.value ?? "50x25";
   const sheet = chosen === "sheet" && !custom;
   const size = custom ?? parseSize(chosen) ?? { w: 50, h: 25 };
   const sizeKey = sheet ? "sheet" : `${size.w}x${size.h}`;
+  const svgs = new Map<string, string>();
+  const svgFor = (code: string) => {
+    if (!svgs.has(code)) svgs.set(code, sheet ? barcodeSvg(code) : barcodeSvg(code).replace("<svg ", '<svg preserveAspectRatio="none" '));
+    return svgs.get(code)!;
+  };
+
+  const qProducts = all.map((p) => ({ id: p.id, name: p.name, sku: p.sku, code: p.barcode ?? p.sku, category: p.category ?? "", qty: p.qty, whole: !allowsDecimals(p.unit), unit: unitShort(p.unit) }));
+  const qPacks = packs.filter((k) => byId.has(k.productId)).map((k) => ({ id: k.id, productId: k.productId, label: packLabel(k, byId.get(k.productId)!.unit), code: k.barcode, qty: k.qty }));
 
   return (
     <>
       <div className="no-print">
-        <PageHead title="Etiquetas" sub="Imprime etiquetas con el código de barras de cada producto: el de fábrica o el interno que crea el sistema.">
-          {labels.length > 0 && <PrintButton label={`Imprimir ${labels.length} etiquetas`} />}
+        <PageHead title="Etiquetas" sub="Arma la lista de etiquetas: busca, filtra o escanea. Las cajas, bultos y rollos tienen su propia etiqueta.">
+          {labels.length > 0 && <PrintButton label={`Imprimir ${labels.length} ${labels.length === 1 ? "etiqueta" : "etiquetas"}`} />}
         </PageHead>
         <Flash ok={one(sp.ok)} error={one(sp.error)} />
         {missing > 0 && (
@@ -63,8 +94,8 @@ export default async function Labels({ searchParams }: { searchParams: SP }) {
             <button>Crear códigos internos</button>
           </form>
         )}
-        <form action="/labels" className="card" key={markAll ? "all" : "some"}>
-          <div className="filters" style={{ marginBottom: 12 }}>
+        <LabelQueue products={qProducts} packs={qPacks} initial={items} rendered={labels.length ? encodeItems(items) : ""}>
+          <div className="filters" style={{ margin: "12px 0" }}>
             <label>Formato<select name="size" defaultValue={sizeKey}>
               {SIZES.map((z) => <option key={z} value={z}>Rollo {z.replace("x", " × ")} mm</option>)}
               {!sheet && !SIZES.includes(sizeKey) && <option value={sizeKey}>Rollo {size.w} × {size.h} mm</option>}
@@ -74,36 +105,24 @@ export default async function Labels({ searchParams }: { searchParams: SP }) {
               <input type="number" name="w" min="20" max="110" placeholder="Ancho" defaultValue={custom?.w} style={{ minWidth: 0 }} />×
               <input type="number" name="h" min="15" max="200" placeholder="Alto" defaultValue={custom?.h} style={{ minWidth: 0 }} />
             </span></label>
-            <label>Copias por producto<input type="number" name="copies" min="1" max="50" defaultValue={copies} /></label>
             {fin && <label>Mostrar precio<select name="price" defaultValue={showPrice ? "1" : "0"}><option value="1">Sí</option><option value="0">No</option></select></label>}
-            <button>Generar vista previa</button>
-            <a className="small" href={markAll ? "/labels" : "/labels?all=1"} style={{ alignSelf: "center" }}>{markAll ? "Desmarcar todos" : "Marcar todos"}</a>
           </div>
-          {all.length === 0 ? <Empty title="No hay productos" /> : (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(240px,1fr))", gap: 6, maxHeight: 280, overflow: "auto" }}>
-              {all.map((p) => (
-                <label key={p.id} style={{ flexDirection: "row", alignItems: "center", gap: 8, color: "var(--ink)" }}>
-                  <input type="checkbox" name="id" value={p.id} defaultChecked={markAll || ids.has(p.id)} style={{ width: 18, minHeight: 18 }} />
-                  <span>{p.name} <span className="muted small">{p.barcode ?? p.sku}</span></span>
-                </label>
-              ))}
-            </div>
-          )}
-        </form>
+        </LabelQueue>
+        {labels.length > 0 && !sheet && (
+          <p className="muted small" style={{ margin: "16px 0 10px" }}>
+            Al imprimir elige la impresora de etiquetas, tamaño de papel {size.w} × {size.h} mm, márgenes «Ninguno» y escala 100 %. Sale una etiqueta por adhesivo.
+          </p>
+        )}
       </div>
-      {labels.length > 0 && !sheet && (
-        <p className="no-print muted small" style={{ margin: "0 0 10px" }}>
-          Al imprimir elige la impresora de etiquetas, tamaño de papel {size.w} × {size.h} mm, márgenes «Ninguno» y escala 100 %. Sale una etiqueta por adhesivo.
-        </p>
-      )}
       <LabelPrefs value={sizeKey} />
       {!sheet && <style>{`@media print { @page { size: ${size.w}mm ${size.h}mm; margin: 0; } }`}</style>}
       <div className={sheet ? "labels" : "labels roll"} style={sheet ? undefined : ({ "--lw": `${size.w}mm`, "--lh": `${size.h}mm` } as React.CSSProperties)}>
-        {labels.map((p, i) => (
-          <div className="label" key={i}>
-            <div className="label-name">{p.name}</div>
-            <div className="label-bars" dangerouslySetInnerHTML={{ __html: sheet ? barcodeSvg(p.barcode ?? p.sku) : barcodeSvg(p.barcode ?? p.sku).replace("<svg ", '<svg preserveAspectRatio="none" ') }} />
-            <div className="label-meta"><span>{p.barcode ?? p.sku}</span>{showPrice && p.priceCents > 0 && <b>{money(p.priceCents)}</b>}</div>
+        {labels.map((l, i) => (
+          <div className={"label" + (l.pack ? " pack" : "")} key={i}>
+            <div className="label-name">{l.name}</div>
+            {l.pack && <div className="label-pack">{l.pack.toUpperCase()}</div>}
+            <div className="label-bars" dangerouslySetInnerHTML={{ __html: svgFor(l.code) }} />
+            <div className="label-meta"><span className="label-code">{l.code}</span>{showPrice && l.priceCents > 0 && <b>{money(l.priceCents)}</b>}</div>
           </div>
         ))}
       </div>

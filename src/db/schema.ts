@@ -78,6 +78,21 @@ export const products = pgTable("products", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+/**
+ * Packaging with its own barcode: a box of 24 towels, a bale of 30 comforters, a 100 m roll.
+ * Scanning the pack's code counts the whole pack (qty units of the product) in one go.
+ */
+export const productPacks = pgTable("product_packs", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  name: text("name").notNull(), // Caja, Bulto, Rollo, Paquete
+  qty: qty("qty").notNull(),    // product units per pack
+  barcode: text("barcode").notNull().unique(),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("product_packs_product_idx").on(t.productId), check("pack_qty_positive", sql`${t.qty} > 0`)]);
+export type ProductPack = typeof productPacks.$inferSelect;
+
 // Append-only ledger. Current stock = SUM(qty_change). Never update or delete rows;
 // fix mistakes with a new "adjustment" movement.
 export const stockMovements = pgTable(

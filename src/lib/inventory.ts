@@ -1,4 +1,5 @@
 import { nextInternalBarcode } from "@/lib/internal-barcode";
+import { codeProblem } from "@/lib/code-check";
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { locations, products, stockMovements, suppliers, movementType, users } from "@/db/schema";
@@ -163,13 +164,15 @@ export async function getProduct(id: number) {
   return (await listStock()).find((p) => p.id === id) ?? null;
 }
 
-/** Resolve what a scanner or the keyboard typed: exact barcode, then exact SKU. */
+/** Resolve what a scanner or the keyboard typed: exact barcode, a pack's barcode, then exact SKU. */
 export async function findByCode(code: string) {
   const c = code.trim();
   if (!c) return null;
   const [row] = await db.select({ id: products.id }).from(products)
     .where(or(eq(products.barcode, c), sql`lower(${products.sku}) = lower(${c})`)).limit(1);
-  return row?.id ?? null;
+  if (row) return row.id;
+  const [pack] = await db.execute<{ product_id: number }>(sql`select product_id from product_packs where barcode = ${c} limit 1`);
+  return pack?.product_id ?? null;
 }
 
 export async function stockByLocation(productId: number) {
@@ -373,11 +376,18 @@ export async function importProducts(table: string[][], locationId: number, user
         supplierId = created.id; supplierIds.set(sup.toLowerCase(), created.id);
       }
     }
+    const typed = get(r, "barcode").replace(/\s+/g, "");
+    if (typed) {
+      const bad = codeProblem(typed);
+      if (bad) { result.errors.push(`Fila ${line} (${sku}): ${bad}`); continue; }
+      const [clash] = await db.execute<{ id: number }>(sql`select id from product_packs where barcode = ${typed} limit 1`);
+      if (clash) { result.errors.push(`Fila ${line} (${sku}): el código ${typed} ya es de un empaque.`); continue; }
+    }
     try {
       const [p] = await db.insert(products).values({
         sku, name, category: get(r, "category") || null, unit,
         costCents: Math.round(cost * 100), priceCents: Math.round(price * 100), reorderPoint: reorder,
-        barcode: get(r, "barcode").replace(/\s+/g, "") || await nextInternalBarcode(), supplierId,
+        barcode: typed || await nextInternalBarcode(), supplierId,
       }).returning();
       existing.add(sku.toLowerCase());
       if (stock > 0) await recordMovement({ productId: p.id, locationId, type: "purchase", quantity: stock, reference: "Importación", note: "Stock inicial", userId });

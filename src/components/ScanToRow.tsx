@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createBurstDetector, isEditable } from "@/components/Scanner";
 
-export interface ScanRow { codes: string[]; input: string; label: string; whole: boolean }
+/** packs: codes of boxes, bales or rolls of this product; a scan adds the whole pack. */
+export interface ScanRow { codes: string[]; input: string; label: string; whole: boolean; packs?: { code: string; qty: number; label: string }[] }
 
 export function ScanToRow({ rows, hint = "Escanea un producto" }: { rows: ScanRow[]; hint?: string }) {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -13,14 +14,22 @@ export function ScanToRow({ rows, hint = "Escanea un producto" }: { rows: ScanRo
 
   handle.current = (code: string) => {
     const c = code.trim().toLowerCase();
-    const row = rows.find((r) => r.codes.some((x) => x && x.toLowerCase() === c));
+    let pack: { qty: number; label: string } | undefined;
+    const row = rows.find((r) => r.codes.some((x) => x && x.toLowerCase() === c))
+      ?? rows.find((r) => (pack = r.packs?.find((k) => k.code.toLowerCase() === c)));
     if (!row) { setMsg({ ok: false, text: `«${code}» no está en esta lista` }); return; }
     const input = document.querySelector<HTMLInputElement>(`input[name="${row.input}"]`);
     if (!input) return;
     const tr = input.closest("tr");
     tr?.classList.remove("scan-hit"); void tr?.offsetWidth; tr?.classList.add("scan-hit");
     tr?.scrollIntoView({ block: "center", behavior: "smooth" });
-    if (row.whole) {
+    if (pack) {
+      const n = Math.round(((Number(String(input.value).replace(",", ".")) || 0) + pack.qty) * 1000) / 1000;
+      input.value = String(n);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      setMsg({ ok: true, text: `+${pack.qty} ${row.label} (${pack.label}) = ${n}` });
+      box.current?.focus();
+    } else if (row.whole) {
       const n = (Number(String(input.value).replace(",", ".")) || 0) + 1;
       input.value = String(n);
       input.dispatchEvent(new Event("input", { bubbles: true }));

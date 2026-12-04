@@ -22,8 +22,10 @@ const custLabel = (c: PosCustomer) => `${c.name}${c.city ? ` · ${c.city}` : ""}
 
 type Line = { id: number; qty: string; price: string };
 
-export function PosOrder({ products, customers, locations, defaultLocation, finance, initialCustomer, initialCode, restore }: {
-  products: PosProduct[]; customers: PosCustomer[]; locations: PosLocation[]; defaultLocation: number;
+export interface PosPack { code: string; productId: number; qty: number; label: string }
+
+export function PosOrder({ products, packs = [], customers, locations, defaultLocation, finance, initialCustomer, initialCode, restore }: {
+  products: PosProduct[]; packs?: PosPack[]; customers: PosCustomer[]; locations: PosLocation[]; defaultLocation: number;
   finance: boolean; initialCustomer?: number; initialCode?: string; restore?: boolean;
 }) {
   const [lines, setLines] = useState<Line[]>([]);
@@ -38,11 +40,13 @@ export function PosOrder({ products, customers, locations, defaultLocation, fina
   const root = useRef<HTMLDivElement>(null);
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  // A code is a product (adds 1) or one of its packs (adds the pack: a box of 24, a 100 m roll).
   const byCode = useMemo(() => {
-    const m = new Map<string, PosProduct>();
-    for (const p of products) { m.set(p.sku.toLowerCase(), p); if (p.barcode) m.set(p.barcode.toLowerCase(), p); }
+    const m = new Map<string, { p: PosProduct; qty: number; pack?: string }>();
+    for (const k of packs) { const p = products.find((x) => x.id === k.productId); if (p) m.set(k.code.toLowerCase(), { p, qty: k.qty, pack: k.label }); }
+    for (const p of products) { m.set(p.sku.toLowerCase(), { p, qty: 1 }); if (p.barcode) m.set(p.barcode.toLowerCase(), { p, qty: 1 }); }
     return m;
-  }, [products]);
+  }, [products, packs]);
   const customer = customers.find((c) => custLabel(c).toLowerCase() === custText.trim().toLowerCase())
     ?? customers.find((c) => c.name.toLowerCase() === custText.trim().toLowerCase());
   const categories = useMemo(() => [...new Set(products.map((p) => p.category || "Sin categoría"))].sort((a, b) => a.localeCompare(b, "es")), [products]);
@@ -70,8 +74,9 @@ export function PosOrder({ products, customers, locations, defaultLocation, fina
   latest.current = { byCode, add, say };
   useEffect(() => {
     const onScan = (code: string) => {
-      const p = latest.current.byCode.get(code.trim().toLowerCase());
-      if (p) { latest.current.add(p); latest.current.say(`+1 ${p.name}`); } else latest.current.say(`Código ${code} no encontrado`, true);
+      const hit = latest.current.byCode.get(code.trim().toLowerCase());
+      if (hit) { latest.current.add(hit.p, hit.qty); latest.current.say(`+${fmt(hit.qty)} ${hit.p.name}${hit.pack ? ` (${hit.pack})` : ""}`); }
+      else latest.current.say(`Código ${code} no encontrado`, true);
     };
     const onBarcode = (e: Event) => { e.preventDefault(); onScan((e as CustomEvent<{ code: string }>).detail.code); };
     let code = "";
@@ -104,8 +109,8 @@ export function PosOrder({ products, customers, locations, defaultLocation, fina
   useEffect(() => { try { sessionStorage.setItem(KEY, JSON.stringify({ lines, cust: custText, loc })); } catch { /* ignore */ } }, [lines, custText, loc]);
   useEffect(() => {
     if (!initialCode) return;
-    const p = byCode.get(initialCode.toLowerCase());
-    if (p) add(p);
+    const hit = byCode.get(initialCode.toLowerCase());
+    if (hit) add(hit.p, hit.qty);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

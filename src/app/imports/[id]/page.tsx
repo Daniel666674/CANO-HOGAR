@@ -13,6 +13,8 @@ import { Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
 import { DocClockBar, DocClockPill, ShipmentPill } from "@/components/imports-ui";
 import { ScanToRow } from "@/components/ScanToRow";
+import { activePacks, packLabel } from "@/lib/codes";
+import { labelsFor, labelsHref } from "@/lib/labels";
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +75,8 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
   if (!s) notFound();
   const fin = seesFinance(await currentUser());
   const open = s.status === "transit" || s.status === "port";
-  const [sups, locs, stock] = await Promise.all([listSuppliers(true), listLocations(), open ? listStock() : Promise.resolve([])]);
+  const [sups, locs, stock, packs] = await Promise.all([listSuppliers(true), listLocations(), open ? listStock() : Promise.resolve([]), open ? activePacks() : Promise.resolve([])]);
+  const toPrint = s.status === "received" ? s.lines.map((l) => ({ kind: "p" as const, id: l.productId, n: labelsFor(l.qtyReceived ?? 0, !allowsDecimals(l.unit)) })).filter((i) => i.n > 0) : [];
   const goods = s.lines.reduce((t, l) => t + (l.qtyReceived ?? l.qtyExpected) * l.unitCostCents, 0);
   const extra = (s.freightCents ?? 0) + (s.dutiesCents ?? 0);
 
@@ -89,7 +92,10 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
         <div className="card">
           <h2>Plazo de documentos</h2>
           {s.status === "received" ? (
-            <p>Recibido en bodega {s.receivedAt ? dateTime(s.receivedAt) : ""}{s.receivedByName ? ` por ${s.receivedByName}` : ""}.</p>
+            <>
+              <p>Recibido en bodega {s.receivedAt ? dateTime(s.receivedAt) : ""}{s.receivedByName ? ` por ${s.receivedByName}` : ""}.</p>
+              {toPrint.length > 0 && <Link className="btn" href={labelsHref(toPrint)}>Imprimir etiquetas de lo recibido ({toPrint.reduce((t, i) => t + i.n, 0)})</Link>}
+            </>
           ) : (
             <>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
@@ -180,7 +186,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
           <p className="muted small">Cuenta lo que bajó del contenedor. Escanea cada rollo o paquete (suma 1) o escribe metros y kilos. Al confirmar, todo entra al inventario en un solo paso.</p>
           <form action={receive}>
             <input type="hidden" name="id" value={s.id} />
-            <ScanToRow hint="Escanea aquí los productos que van bajando" rows={s.lines.map((l) => ({ codes: [l.barcode ?? "", l.sku], input: `r_${l.id}`, label: l.name, whole: !allowsDecimals(l.unit) }))} />
+            <ScanToRow hint="Escanea aquí los productos que van bajando" rows={s.lines.map((l) => ({ codes: [l.barcode ?? "", l.sku], input: `r_${l.id}`, label: l.name, whole: !allowsDecimals(l.unit), packs: packs.filter((k) => k.productId === l.productId).map((k) => ({ code: k.barcode, qty: k.qty, label: packLabel(k, l.unit) })) }))} />
             <div className="table-wrap"><table>
               <thead><tr><th>Producto</th><th className="num">Esperado</th><th className="num" style={{ width: 160 }}>Recibido</th></tr></thead>
               <tbody>{s.lines.map((l) => (

@@ -89,6 +89,16 @@ so codes never collide with factory (GS1, `770…` in Colombia) barcodes; any co
 **Etiquetas → Crear códigos internos** assigns codes to existing products in bulk. Logic in `src/lib/internal-barcode.ts`.
 For retail chains that require GTINs, join GS1 Colombia (Logyca) and type those codes on the products instead.
 
+## Packs and labels
+- **Packs** (`product_packs`): a box, bale or roll of a product with its own barcode and quantity. Scanning a pack code
+  adds the whole pack in Nuevo pedido, Conteo físico, Recibir contenedor and Escáner (`resolveCode` in `src/lib/codes.ts`).
+  Managed in the product page under «Códigos y empaques»; deactivated packs keep their code reserved.
+- **Code checks** (`src/lib/code-check.ts`, `assertCodeFree`): typed 8/12/13-digit codes must have a valid GTIN check digit,
+  and a code can't be reused by another product, pack or SKU.
+- **Etiquetas** is a print list: search, category, scan (USB or camera), per-item quantity, "según stock".
+  The list lives in the URL (`/labels?items=p12x24,k3x2`, `src/lib/labels.ts`), so the product page and received
+  containers link straight to a ready list. Max 1000 labels per print.
+
 ## Imports and bank reconciliation
 - A container (`shipments`) gets three required documents (BL, packing list, commercial invoice). The clock starts
   when it arrives at port: `doc_days` (15 by default) to deliver them; alerts at 5 days left and when late.

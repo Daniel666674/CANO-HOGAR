@@ -1,4 +1,9 @@
 import { nextInternalBarcode } from "@/lib/internal-barcode";
+import { addPack, assertCodeFree, packLabel, packsOf, PACK_NAMES, setPackActive } from "@/lib/codes";
+import { allowsDecimals } from "@/lib/units";
+import { labelsFor, labelsHref } from "@/lib/labels";
+import { barcodeSvg } from "@/lib/barcode";
+import { InventoryError } from "@/lib/inventory";
 import { unitShort } from "@/lib/units";
 import { currentUser, requireUser, seesFinance } from "@/lib/session";
 import Link from "next/link";
@@ -24,6 +29,14 @@ async function updateProduct(formData: FormData) {
   if (!parsed.success) redirect(msg(back, "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
   let failed = false;
   const row = toRow(parsed.data, seesFinance(me));
+  if (row.barcode) {
+    // Only a changed code is checked: labels already printed with an older code keep working.
+    const [cur] = await db.select({ barcode: products.barcode }).from(products).where(eq(products.id, id));
+    if (cur?.barcode !== row.barcode) {
+      try { await assertCodeFree(row.barcode, { productId: id }); }
+      catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
+    }
+  }
   try {
     // Blank barcode box: keep the current code (labels may already be printed); a product without one gets an internal code.
     if (!row.barcode) {
@@ -34,6 +47,25 @@ async function updateProduct(formData: FormData) {
   } catch { failed = true; }
   if (failed) redirect(msg(back, "error", "Ese SKU o código de barras ya lo usa otro producto"));
   redirect(msg(back, "ok", "Cambios guardados"));
+}
+
+async function addPackAction(formData: FormData) {
+  "use server";
+  await requireUser();
+  const id = Number(formData.get("id")), back = `/products/${id}`;
+  const qty = Number(String(formData.get("qty") ?? "").replace(",", "."));
+  let row;
+  try { row = await addPack({ productId: id, name: String(formData.get("name") ?? ""), qty, barcode: String(formData.get("barcode") ?? "") }); }
+  catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
+  redirect(msg(back, "ok", `Empaque creado con el código ${row.barcode}. Imprime su etiqueta y pégala en la caja.`));
+}
+
+async function togglePackAction(formData: FormData) {
+  "use server";
+  await requireUser();
+  const id = Number(formData.get("id")), packId = Number(formData.get("pack")), on = formData.get("on") === "1";
+  await setPackActive(packId, on);
+  redirect(msg(`/products/${id}`, "ok", on ? "Empaque activado" : "Empaque desactivado: su código ya no suma al escanear"));
 }
 
 async function toggleActive(formData: FormData) {
@@ -52,7 +84,12 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const p = await getProduct(id);
   if (!p) notFound();
   const fin = seesFinance(await currentUser());
-  const [locs, allLocs, suppliers, hist] = await Promise.all([stockByLocation(id), listLocations(), listSuppliers(), movementsPage({ productId: id, pageSize: 30 })]);
+  const [locs, allLocs, suppliers, hist, packs] = await Promise.all([stockByLocation(id), listLocations(), listSuppliers(), movementsPage({ productId: id, pageSize: 30 }), packsOf(id)]);
+  const whole = !allowsDecimals(p.unit);
+  const unitCode = p.barcode ?? p.sku;
+  const activeP = packs.filter((k) => k.active);
+  // "One label per unit in stock", plus one label per full pack in stock for each active pack.
+  const printAll = labelsHref([{ kind: "p", id, n: Math.max(1, labelsFor(p.qty, whole)) }, ...activeP.map((k) => ({ kind: "k" as const, id: k.id, n: Math.max(1, Math.floor(p.qty / k.qty)) }))]);
   const status = stockStatus(p);
   const margin = p.priceCents > 0 ? (p.priceCents - p.costCents) / p.priceCents : null;
   const back = `/products/${id}`;
@@ -84,6 +121,52 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           <h2>Movimiento rápido</h2>
           {p.active ? <MovementForm locations={allLocs} back={back} productId={id} defaultKind="purchase" finance={fin} /> : <p className="muted">Activa el producto para registrar movimientos.</p>}
         </div>
+      </div>
+
+      <div className="card" id="empaques" style={{ marginBottom: 16 }}>
+        <div className="card-head" style={{ padding: 0, border: 0, marginBottom: 10 }}>
+          <h2>Códigos y empaques</h2>
+          <Link className="btn sm" href={printAll}>Imprimir etiquetas</Link>
+        </div>
+        <div className="codes">
+          <div className="code-card">
+            <div className="code-bars" dangerouslySetInnerHTML={{ __html: barcodeSvg(unitCode) }} />
+            <div><b>1 {unitShort(p.unit)}</b><div className="muted small">{p.barcode ? "Código de la unidad" : "Sin código de barras: se usa el SKU"}</div>
+              <Link className="small" href={labelsHref([{ kind: "p", id, n: Math.max(1, labelsFor(p.qty, whole)) }])}>Etiquetas ({Math.max(1, labelsFor(p.qty, whole))})</Link></div>
+          </div>
+          {packs.map((k) => (
+            <div className={"code-card" + (k.active ? "" : " off")} key={k.id}>
+              <div className="code-bars" dangerouslySetInnerHTML={{ __html: barcodeSvg(k.barcode) }} />
+              <div>
+                <b>{packLabel(k, p.unit)}</b>
+                <div className="muted small">{k.active ? `Al escanearlo suma ${fmtQty(k.qty)} ${unitShort(p.unit)}` : "Desactivado"}</div>
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                  {k.active && <Link className="small" href={labelsHref([{ kind: "k", id: k.id, n: Math.max(1, Math.floor(p.qty / k.qty)) }])}>Etiquetas</Link>}
+                  <form action={togglePackAction}>
+                    <input type="hidden" name="id" value={id} /><input type="hidden" name="pack" value={k.id} /><input type="hidden" name="on" value={k.active ? "0" : "1"} />
+                    <button className="link small">{k.active ? "Desactivar" : "Activar"}</button>
+                  </form>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+        {p.active && (
+          <details className="edit">
+            <summary>Agregar empaque (caja, bulto, rollo…)</summary>
+            <p className="muted small" style={{ margin: "6px 0 10px" }}>
+              Cada empaque tiene su propio código. Escanearlo en pedidos, conteos o al recibir un contenedor suma el empaque completo, no 1.
+            </p>
+            <form action={addPackAction} className="filters">
+              <input type="hidden" name="id" value={id} />
+              <label>Empaque<input name="name" list="pack-names" required placeholder="Caja" maxLength={40} /></label>
+              <datalist id="pack-names">{PACK_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
+              <label>Trae ({unitShort(p.unit)})<input name="qty" type="number" required min={whole ? 2 : 0.001} step={whole ? 1 : "any"} inputMode="decimal" placeholder={whole ? "24" : "100"} /></label>
+              <label>Código de fábrica (opcional)<input name="barcode" inputMode="numeric" placeholder="Vacío = el sistema crea uno" autoComplete="off" /></label>
+              <button>Agregar</button>
+            </form>
+          </details>
+        )}
       </div>
 
       <div className="card flush">

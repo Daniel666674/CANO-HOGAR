@@ -1,3 +1,4 @@
+import { activePacks, packLabel } from "@/lib/codes";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser, seesFinance } from "@/lib/session";
@@ -45,7 +46,7 @@ export default async function NewOrder({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const me = await requireUser();
   const fin = seesFinance(me);
-  const [custs, locs, stock, avail, sums, defLoc] = await Promise.all([listCustomers(), listLocations(), listStock(), availability(), customerSummaries(), defaultLocationId()]);
+  const [custs, locs, stock, avail, sums, defLoc, packs] = await Promise.all([listCustomers(), listLocations(), listStock(), availability(), customerSummaries(), defaultLocationId(), activePacks()]);
   const products: PosProduct[] = stock.filter((p) => p.active).map((p) => ({
     id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, unit: p.unit, category: p.category,
     priceCents: fin ? p.priceCents : 0, avail: avail.get(p.id) ?? {},
@@ -61,7 +62,8 @@ export default async function NewOrder({ searchParams }: { searchParams: SP }) {
         <div className="card"><p>Primero crea un cliente.</p><Link className="btn" href="/customers#nuevo">Crear cliente</Link></div>
       ) : (
         <form action={saveOrder}>
-          <PosOrder products={products} finance={fin} defaultLocation={defLoc}
+          <PosOrder products={products} finance={fin}
+            packs={packs.map((k) => ({ code: k.barcode, productId: k.productId, qty: k.qty, label: packLabel(k, stock.find((p) => p.id === k.productId)?.unit ?? "und") }))} defaultLocation={defLoc}
             customers={custs.map((c) => ({ id: c.id, name: c.name, city: c.city, overdue: !!sums.get(c.id)?.overdue }))}
             locations={locs.map((l) => ({ id: l.id, name: l.name }))}
             initialCustomer={numParam(sp.customer)} initialCode={one(sp.add)} restore={!!one(sp.error)} />

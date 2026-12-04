@@ -9,7 +9,7 @@ export const MAX_GAP_MS = 60; // scanners type a character every ~5-30 ms; peopl
 export const MIN_LEN = 3;
 
 type Found = {
-  found: true; code: string;
+  found: true; code: string; pack?: { label: string; qty: number } | null;
   product: { id: number; sku: string; name: string; unit: string; barcode: string | null; active: boolean; priceCents?: number };
   stock: { location: string; qty: number; available: number }[];
 };
@@ -81,6 +81,7 @@ export function Scanner({ finance }: { finance: boolean }) {
       {"loading" in res ? <p className="muted">Buscando…</p> : res.found ? (
         <>
           <h3>{res.product.name}</h3>
+          {res.pack && <div className="pill in" style={{ marginBottom: 4 }}>Empaque: {res.pack.label}</div>}
           <div className="muted small">{res.product.sku}{finance && res.product.priceCents != null ? ` · ${new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(res.product.priceCents / 100)} por ${unit(res.product.unit)}` : ""}{!res.product.active ? " · inactivo" : ""}</div>
           <ul className="scanpop-stock">{res.stock.map((s) => (
             <li key={s.location}><span>{s.location}</span><b>{fmt(s.qty)} {unit(res.product.unit)}</b>{s.available !== s.qty && <small>disponible {fmt(s.available)}</small>}</li>

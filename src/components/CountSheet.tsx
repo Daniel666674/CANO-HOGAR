@@ -7,7 +7,10 @@ import { ScanToRow } from "@/components/ScanToRow";
 import { CameraScan } from "@/components/CameraScan";
 import { saveLines, sendCount } from "@/app/count/actions";
 
-export interface CountItem { id: number; name: string; sku: string; barcode: string | null; category: string; unit: string; whole: boolean; counted: number | null }
+export interface CountItem {
+  id: number; name: string; sku: string; barcode: string | null; category: string; unit: string; whole: boolean; counted: number | null;
+  packs?: { code: string; qty: number; label: string }[];
+}
 
 type Save = "idle" | "saving" | "saved" | "error";
 
@@ -102,7 +105,7 @@ export function CountSheet({ countId, items }: { countId: number; items: CountIt
         </span>
       </div>
       <div className="count-scan">
-        <ScanToRow hint="Escanea cada producto: suma 1" rows={items.map((i) => ({ codes: [i.barcode ?? "", i.sku], input: `c_${i.id}`, label: i.name, whole: i.whole }))} />
+        <ScanToRow hint="Escanea cada producto: suma 1" rows={items.map((i) => ({ codes: [i.barcode ?? "", i.sku], input: `c_${i.id}`, label: i.name, whole: i.whole, packs: i.packs }))} />
         <CameraScan hint="Sigue escaneando: cada código suma 1 al conteo." />
       </div>
       <div className="count-filters">

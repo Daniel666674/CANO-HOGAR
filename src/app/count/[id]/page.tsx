@@ -9,6 +9,7 @@ import { dateTime, fmtQty, money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { CountSheet } from "@/components/CountSheet";
+import { activePacks, packLabel } from "@/lib/codes";
 
 export const dynamic = "force-dynamic";
 
@@ -80,11 +81,12 @@ export default async function CountPage({ params, searchParams }: { params: Prom
   );
 
   if (c.status === "open") {
-    const [stock, lines] = await Promise.all([listStock(c.locationId), countedLines(c.id)]);
+    const [stock, lines, packs] = await Promise.all([listStock(c.locationId), countedLines(c.id), activePacks()]);
     const counted = new Map(lines.map((l) => [l.productId, l.counted]));
     const items = stock.filter((p) => p.active || counted.has(p.id)).map((p) => ({
       id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category: p.category ?? "Sin categoría", unit: unitShort(p.unit),
       whole: !allowsDecimals(p.unit), counted: counted.get(p.id) ?? null,
+      packs: packs.filter((k) => k.productId === p.id).map((k) => ({ code: k.barcode, qty: k.qty, label: packLabel(k, p.unit) })),
     }));
     return (
       <>

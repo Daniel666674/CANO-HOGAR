@@ -1,10 +1,10 @@
-// Internal barcodes for products that have no factory barcode.
+// Internal barcodes for products (and their packs) that have no factory barcode.
 // Format: EAN-13 = "29" + 10-digit sequence + check digit (e.g. 2900000000015).
 // Prefix 2 is the GS1 range reserved for in-store use, so these never collide with real
 // factory (GS1) barcodes. Every USB scanner reads EAN-13.
 import { eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { products } from "@/db/schema";
+import { productPacks, products } from "@/db/schema";
 
 export const INTERNAL_PREFIX = "29";
 
@@ -36,7 +36,8 @@ export async function nextInternalBarcode(tx: Db = db): Promise<string> {
     const [{ n }] = await tx.execute<{ n: number }>(sql`select nextval('internal_barcode_seq')::int as n`);
     const code = internalBarcode(n);
     const [taken] = await tx.select({ id: products.id }).from(products).where(eq(products.barcode, code)).limit(1);
-    if (!taken) return code;
+    const [pack] = await tx.select({ id: productPacks.id }).from(productPacks).where(eq(productPacks.barcode, code)).limit(1);
+    if (!taken && !pack) return code;
   }
   throw new Error("No se pudo generar un código interno");
 }

@@ -4,6 +4,8 @@ import { db } from "@/db";
 import { products } from "@/db/schema";
 import { listSuppliers } from "@/lib/inventory";
 import { nextInternalBarcode } from "@/lib/internal-barcode";
+import { assertCodeFree } from "@/lib/codes";
+import { InventoryError } from "@/lib/inventory";
 import { productSchema, toRow } from "@/lib/product-form";
 import { msg, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
@@ -15,8 +17,12 @@ async function createProduct(formData: FormData) {
   const parsed = productSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) redirect(msg("/products/new", "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
   let id: number;
+  const row = toRow(parsed.data, seesFinance(me));
+  if (row.barcode) {
+    try { await assertCodeFree(row.barcode); }
+    catch (e) { if (e instanceof InventoryError) redirect(msg("/products/new", "error", e.message)); throw e; }
+  }
   try {
-    const row = toRow(parsed.data, seesFinance(me));
     // No factory barcode: give it an internal one so it can be scanned and labelled right away.
     [{ id }] = await db.insert(products).values({ ...row, barcode: row.barcode ?? await nextInternalBarcode() }).returning({ id: products.id });
   } catch {
