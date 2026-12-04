@@ -5,6 +5,7 @@ import { money } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
+import { ago, lastReminders } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +13,7 @@ export default async function Receivables({ searchParams }: { searchParams: SP }
   await requireAdmin();
   const sp = await searchParams;
   const bucket = one(sp.b);
-  const [rows, sums, custs] = await Promise.all([openReceivables(), customerSummaries(), listCustomers(true)]);
+  const [rows, sums, custs, reminded] = await Promise.all([openReceivables(), customerSummaries(), listCustomers(true), lastReminders()]);
   const buckets = aging(rows);
   const total = rows.reduce((s, r) => s + r.balance, 0);
   const overdue = rows.filter((r) => r.days_overdue > 0).reduce((s, r) => s + r.balance, 0);
@@ -50,12 +51,16 @@ export default async function Receivables({ searchParams }: { searchParams: SP }
           <div className="card-head"><h2>Por cliente</h2></div>
           {byCustomer.length === 0 ? <Empty title="Nadie debe nada">Cuando despaches pedidos a crédito aparecerán aquí.</Empty> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Cliente</th><th className="num">Debe</th><th className="num">Vencido</th></tr></thead>
+              <thead><tr><th>Cliente</th><th className="num">Debe</th><th className="num">Vencido</th><th>Recordar</th></tr></thead>
               <tbody>{byCustomer.map(({ c, s }) => (
                 <tr key={c.id}>
                   <td><Link className="row" href={`/customers/${c.id}`}>{c.name}</Link><div className="muted small">{c.creditDays === 0 ? "Contado" : `${c.creditDays} días`}{c.phone ? ` · ${c.phone}` : ""}</div></td>
                   <td className="num">{money(s.open)}</td>
                   <td className="num">{s.overdue ? <span className="pill out">{money(s.overdue)} · {s.max_days} d</span> : "—"}</td>
+                  <td>
+                    <a className="btn sm wa" href={`/customers/${c.id}/remind`} target="_blank" rel="noopener noreferrer" title="Enviar recordatorio de pago por WhatsApp">WhatsApp</a>
+                    {reminded.get(c.id) && <div className="muted small">Recordado {ago(reminded.get(c.id)!)}</div>}
+                  </td>
                 </tr>
               ))}</tbody>
             </table></div>

@@ -6,6 +6,7 @@ import { docAlerts } from "@/lib/imports";
 import { listStock, stockStatus } from "@/lib/inventory";
 import { openReceivables, orderLabel, remisionLabel } from "@/lib/sales";
 import { reconcileSummary } from "@/lib/reconcile";
+import { countsWaiting } from "@/lib/counts";
 import { money, fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 
@@ -22,13 +23,14 @@ export interface Alert {
 const RANK = { bad: 0, warn: 1, info: 2 };
 
 export async function alerts(finance: boolean): Promise<Alert[]> {
-  const [docs, recv, stock, rec, late] = await Promise.all([
+  const [docs, recv, stock, rec, late, waiting] = await Promise.all([
     docAlerts(), finance ? openReceivables() : Promise.resolve([]), listStock(),
     finance ? reconcileSummary() : Promise.resolve(null),
     db.execute<{ id: number; customer: string; days: number }>(sql`
       select o.id, c.name as customer, ((now() at time zone 'America/Bogota')::date - (o.created_at at time zone 'UTC' at time zone 'America/Bogota')::date)::int as days
       from ${orders} o join customers c on c.id = o.customer_id
       where o.status = 'confirmed' and o.created_at < now() - interval '2 days' order by o.id`),
+    finance ? countsWaiting() : Promise.resolve(0),
   ]);
   const out: Alert[] = [];
   for (const s of docs) {
@@ -51,6 +53,12 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
     out.push({
       level: p.qty <= 0 ? "warn" : "info", area: "Inventario", title: p.qty <= 0 ? `${p.name} agotado` : `${p.name} bajo el mínimo`,
       detail: `Quedan ${fmtQty(p.qty)} ${unitShort(p.unit)} · mínimo ${fmtQty(p.reorderPoint)}`, href: `/products/${p.id}`,
+    });
+  }
+  if (waiting > 0) {
+    out.push({
+      level: "warn", area: "Inventario", finance: true, title: waiting === 1 ? "Un conteo físico espera tu aprobación" : `${waiting} conteos físicos esperan tu aprobación`,
+      detail: "Revisa las diferencias y aprueba los ajustes", href: "/count",
     });
   }
   if (rec && rec.pending > 0) {

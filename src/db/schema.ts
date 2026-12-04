@@ -265,6 +265,48 @@ export const bankLines = pgTable("bank_lines", {
   check("bank_line_positive", sql`${t.amountCents} > 0`),
 ]);
 
+/* ───────────── Physical counts with approval ───────────── */
+
+// open: counting · submitted: waiting for an administrator · approved: adjustments made · cancelled: discarded
+export const countStatus = pgEnum("count_status", ["open", "submitted", "approved", "cancelled"]);
+
+export const counts = pgTable("counts", {
+  id: serial("id").primaryKey(),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  status: countStatus("status").notNull().default("open"),
+  note: text("note"),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  submittedBy: integer("submitted_by").references(() => users.id),
+  submittedAt: timestamp("submitted_at"),
+  reviewedBy: integer("reviewed_by").references(() => users.id),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewNote: text("review_note"), // why it was sent back or discarded
+  adjusted: integer("adjusted"), // products adjusted on approval
+}, (t) => [index("counts_status_idx").on(t.status)]);
+
+// One row per product counted. countedAt is when the quantity was written: stock that moved after that
+// moment (sales, receipts) is kept when the count is approved.
+export const countLines = pgTable("count_lines", {
+  id: serial("id").primaryKey(),
+  countId: integer("count_id").notNull().references(() => counts.id),
+  productId: integer("product_id").notNull().references(() => products.id),
+  counted: qty("counted").notNull(),
+  countedAt: timestamp("counted_at").notNull().defaultNow(),
+  countedBy: integer("counted_by").references(() => users.id),
+  applied: qty("applied"), // the adjustment made on approval (signed), null when nothing changed
+}, (t) => [uniqueIndex("count_lines_unique").on(t.countId, t.productId), check("count_line_nonneg", sql`${t.counted} >= 0`)]);
+
+/** Payment reminders sent to customers by WhatsApp (to show "reminded 3 days ago"). */
+export const reminders = pgTable("reminders", {
+  id: serial("id").primaryKey(),
+  customerId: integer("customer_id").notNull().references(() => customers.id),
+  userId: integer("user_id").references(() => users.id),
+  amountCents: cents("amount_cents").notNull(),
+  sentAt: timestamp("sent_at").notNull().defaultNow(),
+}, (t) => [index("reminders_customer_idx").on(t.customerId, t.sentAt)]);
+
+export type Count = typeof counts.$inferSelect;
 export type Shipment = typeof shipments.$inferSelect;
 export type Customer = typeof customers.$inferSelect;
 export type Order = typeof orders.$inferSelect;

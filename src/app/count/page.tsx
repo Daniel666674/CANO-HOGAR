@@ -1,72 +1,79 @@
-import { requireUser } from "@/lib/session";
-import { allowsDecimals, unitShort } from "@/lib/units";
-import { fmtQty } from "@/lib/format";
+import Link from "next/link";
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
-import { InventoryError, applyCount, listLocations, listStock } from "@/lib/inventory";
-import { msg, numParam, one, type SP } from "@/lib/params";
+import { requireUser } from "@/lib/session";
+import { InventoryError, listLocations } from "@/lib/inventory";
+import { COUNT_STATUS_LABEL, countLabel, listCounts, startCount } from "@/lib/counts";
+import { dateTime } from "@/lib/format";
+import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
-import { ScanToRow } from "@/components/ScanToRow";
 
 export const dynamic = "force-dynamic";
 
-async function submitCount(formData: FormData) {
+async function start(formData: FormData) {
   "use server";
   const me = await requireUser();
-  const locationId = Number(formData.get("locationId"));
-  const counts = [...formData.entries()]
-    .filter(([k, v]) => k.startsWith("c_") && String(v).trim() !== "")
-    .map(([k, v]) => ({ productId: Number(k.slice(2)), counted: Number(String(v).replace(",", ".")) }));
-  const back = `/count?loc=${locationId}`;
-  if (counts.some((c) => !Number.isFinite(c.counted) || c.counted < 0)) redirect(msg(back, "error", "Las cantidades contadas deben ser números, 0 o más."));
-  const byId = new Map((await listStock(locationId)).map((p) => [p.id, p]));
-  const whole = counts.find((c) => !Number.isInteger(c.counted) && !allowsDecimals(byId.get(c.productId)?.unit ?? "und"));
-  if (whole) redirect(msg(back, "error", `«${byId.get(whole.productId)?.name}» se cuenta en números enteros.`));
-  let r: Awaited<ReturnType<typeof applyCount>>;
-  try { r = await applyCount(locationId, counts, me.id); }
-  catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
-  revalidatePath("/", "layout");
-  redirect(msg(back, "ok", r.adjusted === 0 ? "Conteo guardado: no hubo diferencias." : `Conteo aplicado: ${r.adjusted} productos ajustados (diferencia total ${fmtQty(r.units)}).`));
+  let id = 0;
+  try { id = await startCount({ locationId: Number(formData.get("locationId")), userId: me.id, note: String(formData.get("note") ?? "").trim().slice(0, 200) }); }
+  catch (e) { if (e instanceof InventoryError) redirect(msg("/count", "error", e.message)); throw e; }
+  redirect(`/count/${id}`);
 }
 
-export default async function CountPage({ searchParams }: { searchParams: SP }) {
-  await requireUser();
+const TONE = { open: "low", submitted: "out", approved: "in", cancelled: "" } as const;
+
+export default async function Counts({ searchParams }: { searchParams: SP }) {
+  const me = await requireUser();
   const sp = await searchParams;
-  const locations = await listLocations();
-  const locationId = numParam(sp.loc) ?? locations[0]?.id;
-  const rows = (await listStock(locationId)).filter((p) => p.active);
-  const cat = one(sp.cat);
-  const cats = [...new Set(rows.map((p) => p.category ?? "Sin categoría"))].sort();
-  const shown = cat ? rows.filter((p) => (p.category ?? "Sin categoría") === cat) : rows;
+  const [locations, rows] = await Promise.all([listLocations(), listCounts()]);
+  const active = rows.filter((r) => r.status === "open" || r.status === "submitted");
+  const past = rows.filter((r) => r.status !== "open" && r.status !== "submitted");
 
   return (
     <>
-      <PageHead title="Conteo físico" sub="Cuenta lo que hay en la estantería. Solo se ajustan los productos cuya cantidad escribas y difiera del sistema." />
+      <PageHead title="Conteo físico" sub="Cuenta lo que hay en la bodega con el lector o la cámara del celular. Un administrador revisa las diferencias y las aprueba." />
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
-      <form className="filters" action="/count">
-        {locations.length > 1 && <label>Bodega<select name="loc" defaultValue={locationId}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
-        <label>Categoría<select name="cat" defaultValue={cat ?? ""}><option value="">Todas</option>{cats.map((c) => <option key={c}>{c}</option>)}</select></label>
-        <button className="ghost">Filtrar</button>
-      </form>
+
+      {active.length > 0 && (
+        <div className="count-cards">
+          {active.map((r) => (
+            <Link key={r.id} href={`/count/${r.id}`} className={"card count-card " + r.status}>
+              <div><span className={"pill " + TONE[r.status]}>{COUNT_STATUS_LABEL[r.status]}</span> <b>{countLabel(r.id)}</b> · {r.location}</div>
+              {r.note && <div>{r.note}</div>}
+              <div className="muted small">{r.lines} productos contados · empezó {dateTime(r.created_at)}{r.created_by ? ` · ${r.created_by}` : ""}</div>
+              <span className="btn sm">{r.status === "open" ? "Seguir contando" : me.role === "admin" ? "Revisar y aprobar" : "Ver"}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+
+      <div className="card">
+        <h2>Empezar un conteo</h2>
+        <form action={start} className="fields">
+          <label>Bodega<select name="locationId" defaultValue={locations[0]?.id}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+          <label>Nota<input name="note" maxLength={200} placeholder="Ej. Conteo mensual · toallas y colchas" /></label>
+          <button>Empezar conteo</button>
+        </form>
+        <p className="muted small" style={{ marginTop: 10 }}>
+          Mientras cuentas no ves cuánto dice el sistema (conteo a ciegas: así nadie cuenta «lo que espera ver»).
+          Todo se guarda solo; puedes seguir otro día o desde otro celular. Las ventas que se hagan mientras cuentas no se pierden.
+        </p>
+      </div>
+
       <div className="card flush">
-        {shown.length === 0 ? <Empty title="No hay productos para contar" /> : (
-          <form action={submitCount}>
-            <input type="hidden" name="locationId" value={locationId} />
-            <div style={{ padding: "12px 16px 0" }}>
-              <ScanToRow hint="Escanea cada rollo o paquete: suma 1 a su conteo" rows={shown.map((p) => ({ codes: [p.barcode ?? "", p.sku], input: `c_${p.id}`, label: p.name, whole: !allowsDecimals(p.unit) }))} />
-            </div>
-            <div className="table-wrap"><table>
-              <thead><tr><th>Producto</th><th>Categoría</th><th className="num">En sistema</th><th className="num" style={{ width: 150 }}>Contado</th></tr></thead>
-              <tbody>{shown.map((p) => (
-                <tr key={p.id}>
-                  <td><b>{p.name}</b><div className="muted small">{p.sku}</div></td><td>{p.category ?? "—"}</td>
-                  <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td>
-                  <td className="num"><input name={`c_${p.id}`} type="number" min="0" step={allowsDecimals(p.unit) ? "any" : "1"} inputMode="decimal" placeholder="—" style={{ maxWidth: 110, textAlign: "right" }} aria-label={`Contado de ${p.name}`} /></td>
-                </tr>
-              ))}</tbody>
-            </table></div>
-            <div className="pager"><span className="muted small">Deja en blanco lo que no contaste.</span><button>Aplicar conteo</button></div>
-          </form>
+        <div className="card-head"><h2>Historial</h2></div>
+        {past.length === 0 ? <Empty title="Aún no hay conteos cerrados" /> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Conteo</th><th>Bodega</th><th>Estado</th><th className="num">Contados</th><th className="num">Ajustados</th><th className="hide-sm">Cerrado</th></tr></thead>
+            <tbody>{past.map((r) => (
+              <tr key={r.id}>
+                <td><Link className="row" href={`/count/${r.id}`}>{countLabel(r.id)}</Link>{r.note && <div className="muted small">{r.note}</div>}</td>
+                <td>{r.location}</td>
+                <td><span className={"pill " + TONE[r.status]}>{COUNT_STATUS_LABEL[r.status]}</span></td>
+                <td className="num">{r.lines}</td>
+                <td className="num">{r.adjusted ?? "—"}</td>
+                <td className="hide-sm">{r.reviewed_at ? dateTime(r.reviewed_at) : "—"}{r.reviewed_by ? ` · ${r.reviewed_by}` : ""}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
         )}
       </div>
     </>

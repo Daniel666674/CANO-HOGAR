@@ -70,9 +70,22 @@ export async function readPending(token?: string): Promise<Pending | null> {
 }
 
 /** Sections with costs, margins, money reports or user management: administrators only. */
-const ADMIN_ONLY = ["/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder"];
+const ADMIN_ONLY = ["/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report"];
 export const isAdminPath = (path: string) => ADMIN_ONLY.some((p) => path === p || path.startsWith(p + "/"));
 export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", bodega: "Bodega" };
 
 /** Where a user who must set a new password is sent (nothing else is reachable until they do). */
 export const CHANGE_PASSWORD_PATH = "/account/password";
+
+/** Link to a document a customer can open without signing in (remisión, order or account statement). */
+export interface DocLink { k: "d"; t: "rem" | "ped" | "est"; id: number; p: 0 | 1; exp: number }
+export const DOC_DAYS = 90;
+
+export function makeDocToken(d: Omit<DocLink, "exp" | "k">) {
+  return makeToken({ k: "d", ...d, exp: Date.now() + DOC_DAYS * 864e5 });
+}
+
+export async function readDocToken(token?: string): Promise<DocLink | null> {
+  const t = await readToken(token);
+  return t && t.k === "d" && (t.t === "rem" || t.t === "ped" || t.t === "est") && typeof t.id === "number" && (t.p === 0 || t.p === 1) ? (t as unknown as DocLink) : null;
+}

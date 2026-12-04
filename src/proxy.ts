@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { CHANGE_PASSWORD_PATH, COOKIE, isAdminPath, readSession } from "@/lib/auth";
 
 // Files the browser must fetch without a session: brand, PWA manifest, icons, service worker, offline page.
-// /api/cron checks its own secret (CRON_SECRET).
-const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png", "/api/cron"];
+// /api/cron checks its own secret (CRON_SECRET). /d/<token> serves a document shared with a customer: the signed token is the key.
+const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png", "/api/cron", "/d"];
 
 // First gate (fast, no database): is there a valid signed session? Pages and actions then re-check the user
 // against the database (active, same role, same session version) through requireUser / requireAdmin.

@@ -9,6 +9,8 @@ import { unitShort } from "@/lib/units";
 import { msg, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { OrderStatusPill, shortDate } from "@/components/sales-ui";
+import { ShareDoc, type ShareVariant } from "@/components/ShareDoc";
+import { docUrl, greeting, waPhone } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +69,21 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const fin = seesFinance(await currentUser());
   const avail = o.status === "confirmed" ? await availability(o.id) : null;
   const short = avail ? o.lines.filter((l) => l.qty > (avail.get(l.productId)?.[o.locationId] ?? 0)) : [];
+  const kind = o.status === "dispatched" ? "rem" as const : o.status === "confirmed" ? "ped" as const : null;
+  const docName = kind === "rem" ? remisionLabel(o.remisionNumber) : orderLabel(o.id);
+  const share: ShareVariant[] = [];
+  if (kind) {
+    for (const p of fin ? [1, 0] as const : [0] as const) {
+      const url = await docUrl({ t: kind, id: o.id, p });
+      const n = `${o.lines.length} ${o.lines.length === 1 ? "producto" : "productos"}`;
+      share.push({
+        label: p ? "Con precios" : "Sin precios", url,
+        message: kind === "rem"
+          ? `${greeting(o.customer)} Le compartimos la remisión ${docName} de su pedido (${n}). Puede verla o descargarla aquí: ${url}`
+          : `${greeting(o.customer)} Le confirmamos su pedido ${docName} (${n}${p ? `, total ${money(o.totalCents)}` : ""}). Puede verlo aquí: ${url}`,
+      });
+    }
+  }
   const overdueDays = o.status === "dispatched" && o.dueDate && o.balanceCents > 0
     ? Math.max(0, Math.round((Date.now() - new Date(o.dueDate + "T05:00:00Z").getTime()) / 864e5)) : 0;
 
@@ -106,6 +123,14 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         </table></div>
         {o.notes && <p style={{ padding: "0 16px 14px" }}><b>Notas:</b> {o.notes}</p>}
       </div>
+
+      {kind && (
+        <div className="card">
+          <h2>Enviar {kind === "rem" ? "la remisión" : "el pedido"} al cliente</h2>
+          <p className="muted small">Se envía como PDF por WhatsApp. El enlace funciona 90 días y solo abre este documento.</p>
+          <ShareDoc variants={share} phone={waPhone(o.customer.phone)} fileName={`${docName}.pdf`} />
+        </div>
+      )}
 
       {o.status === "confirmed" && (
         <div className="grid2">

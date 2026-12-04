@@ -11,6 +11,8 @@ import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { CustomerFields } from "@/components/CustomerFields";
 import { OrderStatusPill, shortDate } from "@/components/sales-ui";
+import { ShareDoc } from "@/components/ShareDoc";
+import { ago, reminderFor, remindersOf } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +49,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
     fin ? listPayments({ customerId: id, limit: 30 }) : Promise.resolve([]), customerSummaries(),
   ]);
   const s = sums.get(id);
+  const [rem, sent] = fin ? await Promise.all([reminderFor(id), remindersOf(id)]) : [null, []];
   const overLimit = fin && c.creditLimitCents != null && (s?.open ?? 0) > c.creditLimitCents;
 
   return (
@@ -97,6 +100,15 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </div>
         )}
       </div>
+
+      {fin && rem && (
+        <div className="card">
+          <h2>Estado de cuenta y recordatorio de pago</h2>
+          <p className="muted small">{rem.total > 0 ? `WhatsApp abre el chat con el saldo de ${money(rem.total)}${rem.overdue ? ` (${money(rem.overdue)} vencido)` : ""}, el detalle por remisión y el enlace al estado de cuenta en PDF.` : "Está al día: puedes enviarle su estado de cuenta igual."}</p>
+          <ShareDoc variants={[{ label: "Estado de cuenta", url: rem.url, message: rem.message }]} phone={rem.phone} fileName={`Estado de cuenta ${c.name}.pdf`} waHref={`/customers/${id}/remind`} />
+          {sent.length > 0 && <p className="muted small" style={{ marginTop: 8 }}>Recordatorios enviados: {sent.map((r) => `${ago(r.sentAt)} (${money(r.amountCents)})`).join(" · ")}</p>}
+        </div>
+      )}
 
       <div className="card flush">
         <div className="card-head"><h2>Pedidos</h2><Link className="small" href={`/orders?q=${encodeURIComponent(c.name)}`}>Ver en Pedidos</Link></div>

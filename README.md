@@ -53,11 +53,11 @@ Ready for later growth:
 
 ## Modules (sidebar)
 - **Principal:** Resumen (KPIs, 14-day chart, alerts), Alertas (everything pending in one list), Escáner (barcode/SKU lookup, movements, assign unknown codes)
-- **Ventas:** Pedidos (create, dispatch, printable remisión), Clientes (credit days and limit, statement), Cartera (aging), Pagos (money accounts), Conciliación (bank statement CSV upload and matching)
+- **Ventas:** Pedidos (create, dispatch, printable remisión, send PDF by WhatsApp), Clientes (credit days and limit, statement PDF), Cartera (aging, WhatsApp payment reminders), Pagos (money accounts), Conciliación (bank statement CSV upload and matching)
 - **Inventario:** Productos (search, filters, edit, kardex, CSV import/export), Categorías, Existencias por bodega, Etiquetas (printable EAN-13 / Code 128)
-- **Operaciones:** Movimientos, Compras, Devoluciones, Traslados, Ajustes y mermas, Conteo físico
+- **Operaciones:** Movimientos, Compras, Devoluciones, Traslados, Ajustes y mermas, Conteo físico (blind count with approval)
 - **Abastecimiento:** Importaciones (containers, document checklist with the 15-day deadline, landed cost, receiving), Por reponer (suggested order per supplier), Proveedores
-- **Análisis:** Reportes (sales, margin, losses, valuation, slow movers), Análisis ABC, Precios y márgenes (bulk price change)
+- **Análisis:** Reportes (monthly trend, margin per product, sales per customer per month, CSV export, losses, valuation, slow movers), Análisis ABC, Precios y márgenes (bulk price change)
 - **Administración:** Bodegas, Usuarios, Respaldo y datos, Probar lector, Ayuda
 
 ## Barcode scanner (USB, e.g. Jaltech POS)
@@ -67,6 +67,20 @@ that burst (≥3 characters, under 60 ms between keys, ending in Enter or Tab) a
   receiving, physical count) call `preventDefault()`; otherwise a product card pops up (`/api/lookup`).
 - Scans typed into a quantity box on those pages are taken back out of the box and treated as scans.
 - Unknown codes can be assigned to a product from Escáner. `/scanner` is a test page (speed, Enter suffix, tips).
+
+## Physical count with approval
+`src/lib/counts.ts`. A count is `open` (warehouse counts on phone or computer; every change autosaves) → `submitted` →
+`approved` (adjustment movements, reference `Conteo CON-0001`) or `cancelled`. Counting is blind: the counting sheet never
+shows system quantities. One active count per warehouse. Each counted line stores `counted_at`; on approval the product
+ends at `counted + real movements since counted_at`, so sales made while counting are kept, and corrections from another
+count are not treated as real movements (two counts of the same shelf never adjust twice).
+
+## Documents by WhatsApp
+`/d/<token>` serves a PDF (remisión, order confirmation or account statement, `src/lib/documents.ts`, pdf-lib) without
+sign-in. The token is HMAC-signed with `SESSION_SECRET`, names one document and whether it has prices, and expires in
+90 days. Buttons open `wa.me/<57 + mobile>` with the message and link; on phones "Enviar PDF" attaches the file through
+the share menu. Payment reminders go through `/customers/<id>/remind` (admin only), which records them in `reminders`.
+Links use `APP_URL` when set, otherwise the request host.
 
 ## Internal barcodes
 Products without a factory barcode get an internal EAN-13 automatically (on create, on edit if blank, on CSV import):
