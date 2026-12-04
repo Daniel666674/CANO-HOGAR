@@ -1,5 +1,6 @@
-import { COST_GROUPS, type CostGroup, type ItemStatus } from "@/lib/import-costing";
-import { money } from "@/lib/format";
+import { COST_GROUPS, fxFmt, type CostGroup, type ItemStatus } from "@/lib/import-costing";
+import { TRM_SOURCE_LABEL } from "@/lib/trm";
+import { money, todayISO } from "@/lib/format";
 import { shortDate } from "@/components/sales-ui";
 
 export function PayStatePill({ st }: { st: ItemStatus }) {
@@ -54,5 +55,13 @@ export function ShipTimeline({ steps }: { steps: { label: string; date: string |
         </li>
       ))}
     </ol>
+  );
+}
+
+/** Today's official TRM with its date and source. */
+export function TrmStat({ trm }: { trm: { day: string; rate: number } | null }) {
+  return (
+    <div className="stat" title={TRM_SOURCE_LABEL}><span>TRM oficial de hoy</span><b>{trm ? fxFmt(trm.rate) : "—"}</b>
+      <small>{trm ? (trm.day === todayISO() ? "Se actualiza sola cada mañana" : `Última: ${shortDate(trm.day)}`) : "Aún no se ha podido consultar"}</small></div>
   );
 }

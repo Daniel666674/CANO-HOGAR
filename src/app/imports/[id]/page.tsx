@@ -11,6 +11,7 @@ import { listAccounts } from "@/lib/sales";
 import { parseAmount } from "@/lib/csv";
 import { dateTime, fmtQty, money, todayISO } from "@/lib/format";
 import { allowsDecimals, unitShort } from "@/lib/units";
+import { ensureTodayTrm, trmOn } from "@/lib/trm";
 import { msg, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
@@ -69,12 +70,13 @@ async function edit(f: FormData) {
   const me = await requireUser();
   const fin = seesFinance(me);
   const days = Number(f.get("docDays"));
-  const fx = num(str(f, "fx"));
+  const auto = str(f, "fxMode") === "auto";
+  const fx = auto ? (await trmOn())?.rate ?? num(str(f, "fx")) : num(str(f, "fx"));
   await act(back(f), "Datos guardados.", () => updateShipment(Number(f.get("id")), {
     supplierId: Number(f.get("supplierId")) || null, origin: str(f, "origin"), port: str(f, "port") ?? "Buenaventura", blNumber: str(f, "blNumber"),
     eta: str(f, "eta"), etd: str(f, "etd"), orderedOn: str(f, "orderedOn"), releasedOn: str(f, "releasedOn"), incoterm: str(f, "incoterm") ?? "FOB",
     locationId: Number(f.get("locationId")) || undefined, notes: str(f, "notes"),
-    ...(fin ? { fxRate: fx, docDays: Number.isInteger(days) && days > 0 && days <= 90 ? days : 15 } : {}),
+    ...(fin ? { fxRate: fx, fxAuto: auto, docDays: Number.isInteger(days) && days > 0 && days <= 90 ? days : 15 } : {}),
   }));
 }
 
@@ -149,10 +151,11 @@ const pct = (n: number | null) => (n == null ? "—" : `${Math.round(n * 1000) /
 
 export default async function ShipmentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
   await requireUser();
-  const [{ id: raw }, sp] = await Promise.all([params, searchParams]);
+  const fin = seesFinance(await currentUser());
+  // Before reading the container: an automatic TRM may move with today's official one.
+  const [{ id: raw }, sp, trm] = await Promise.all([params, searchParams, fin ? ensureTodayTrm() : Promise.resolve(null)]);
   const s = await getShipment(Number(raw));
   if (!s) notFound();
-  const fin = seesFinance(await currentUser());
   const open = s.status === "transit" || s.status === "port";
   const TABS = (fin ? [["resumen", "Resumen"], ["costos", "Costos y pagos"]] : []).concat([["productos", "Productos y recepción"], ["documentos", "Documentos"]]);
   const tab = TABS.find(([k]) => k === one(sp.tab))?.[0] ?? TABS[0][0];
@@ -213,7 +216,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
       {/* ───────────── Resumen ───────────── */}
       {tab === "resumen" && c && fc && (
         <>
-          {c.missingFx && <div className="flash error">Hay valores en dólares sin TRM. Escribe la TRM estimada del contenedor en «Editar datos» para ver el costo en pesos.</div>}
+          {c.missingFx && <div className="flash error">Hay valores en dólares sin TRM. En «Editar datos» elige TRM automática o escribe una fija para ver el costo en pesos.</div>}
           {mismatch && <div className="flash error">La factura del proveedor suma {usd(c.invoiceUsd)} y la lista de productos {usd(c.linesUsd)}. Revisa precios o cantidades.</div>}
           {fc.items.length === 0 && (
             <div className="card callout">
@@ -239,7 +242,8 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
             <div className="card">
               <h2>Dólar (TRM)</h2>
               <dl className="kv">
-                <dt>TRM estimada del contenedor</dt><dd>{s.fxRate ? fxFmt(s.fxRate) : <span className="pill out">Sin TRM</span>}</dd>
+                <dt>TRM estimada del contenedor</dt><dd>{s.fxRate ? fxFmt(s.fxRate) : <span className="pill out">Sin TRM</span>} <span className="muted small">{s.fxAuto ? "automática: la oficial de cada día" : "fija"}</span></dd>
+                {trm && !s.fxAuto && <><dt>TRM oficial de hoy</dt><dd>{fxFmt(trm.rate)}</dd></>}
                 <dt>TRM promedio pagada</dt><dd>{c.fxPaidAvg ? fxFmt(c.fxPaidAvg) : "—"}</dd>
                 <dt>Dólares comprometidos</dt><dd>{usd(c.usdTotal)}</dd>
                 <dt>Dólares por pagar</dt><dd>{usd(c.usdPending)}</dd>
@@ -354,7 +358,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
                               <form action={payAdd} className="fields">{hidden("costos")}<input type="hidden" name="cost" value={i.id} />
                                 <label>Fecha<input type="date" name="paidOn" defaultValue={todayISO()} max={todayISO()} required /></label>
                                 <label>Valor ({i.currency === "USD" ? "US$" : "$"})<input name="amount" inputMode="decimal" required defaultValue={String(st.balance / 100).replace(".", ",")} /></label>
-                                {i.currency === "USD" && <label>TRM pagada<input name="fx" inputMode="decimal" required placeholder="Ej. 4.050,50" defaultValue={st.fxUsed ? String(st.fxUsed).replace(".", ",") : ""} /></label>}
+                                {i.currency === "USD" && <label>TRM pagada<input name="fx" inputMode="decimal" required placeholder="Ej. 4.050,50" defaultValue={(trm?.rate ?? st.fxUsed) ? String(trm?.rate ?? st.fxUsed).replace(".", ",") : ""} title="Sugerida: la TRM oficial de hoy. Escribe la que te dio el banco." /></label>}
                                 <label>Cuenta<select name="accountId" defaultValue=""><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
                                 <label>Referencia<input name="reference" placeholder="Swift, comprobante…" /></label>
                                 <button>Guardar abono</button>
@@ -554,7 +558,8 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
             <label>Llegada estimada (ETA)<input type="date" name="eta" defaultValue={s.eta ?? ""} /></label>
             <label>Levante<input type="date" name="releasedOn" defaultValue={s.releasedOn ?? ""} max={todayISO()} /></label>
             {s.status !== "received" && <label>Bodega de destino<select name="locationId" defaultValue={s.locationId}>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
-            {fin && <label>TRM estimada (COP por US$)<input name="fx" inputMode="decimal" defaultValue={s.fxRate ? String(s.fxRate).replace(".", ",") : ""} placeholder="Ej. 4.050" /></label>}
+            {fin && <label>TRM estimada<select name="fxMode" defaultValue={s.fxAuto ? "auto" : "fixed"}><option value="auto">Automática: la oficial de cada día{trm ? ` (hoy ${fxFmt(trm.rate)})` : ""}</option><option value="fixed">Fija: la que escriba</option></select></label>}
+            {fin && <label>TRM fija (COP por US$)<input name="fx" inputMode="decimal" defaultValue={s.fxRate ? String(s.fxRate).replace(".", ",") : ""} placeholder="Ej. 4.050" /></label>}
             {fin && <label>Días para documentos<input name="docDays" type="number" min="1" max="90" defaultValue={s.docDays} /></label>}
             <label>Notas<input name="notes" defaultValue={s.notes ?? ""} /></label>
             <button>Guardar</button>

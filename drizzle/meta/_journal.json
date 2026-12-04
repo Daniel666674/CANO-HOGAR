@@ -78,6 +78,13 @@
       "when": 1796413852463,
       "tag": "0010_drop_shipment_lump_costs",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796416576258,
+      "tag": "0011_trm_daily",
+      "breakpoints": true
     }
   ]
 }

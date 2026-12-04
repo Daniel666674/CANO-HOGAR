@@ -2,7 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { currentUser, requireUser, seesFinance } from "@/lib/session";
 import { costsOf } from "@/lib/import-finance";
-import { itemStatus, usd, type CostItem } from "@/lib/import-costing";
+import { fxFmt, itemStatus, usd, type CostItem } from "@/lib/import-costing";
+import { ensureTodayTrm, trmOn } from "@/lib/trm";
 import { parseAmount } from "@/lib/csv";
 import { money } from "@/lib/format";
 import { InventoryError, defaultLocationId, listLocations, listSuppliers } from "@/lib/inventory";
@@ -12,6 +13,7 @@ import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
 import { DocClockBar, DocClockPill, ShipmentPill } from "@/components/imports-ui";
+import { TrmStat } from "@/components/import-finance-ui";
 
 export const dynamic = "force-dynamic";
 
@@ -19,13 +21,17 @@ async function create(formData: FormData) {
   "use server";
   const me = await requireUser();
   const s = (k: string) => String(formData.get(k) ?? "").trim() || null;
+  // "auto": the estimated TRM follows the official one every day (bodega always creates it like that).
+  const auto = !seesFinance(me) || s("fxMode") !== "fixed";
+  const trm = auto ? await trmOn() : null;
   let id = 0;
   try {
     id = await createShipment({
       container: s("container") ?? "", supplierId: Number(s("supplierId")) || null, origin: s("origin"), port: s("port"),
       blNumber: s("blNumber"), eta: s("eta"), arrivedOn: s("arrivedOn"), locationId: Number(s("locationId")), notes: s("notes"), userId: me.id,
       orderedOn: s("orderedOn"), etd: s("etd"), incoterm: s("incoterm"),
-      fxRate: seesFinance(me) && s("fx") ? (Number.isFinite(parseAmount(s("fx")!)) ? parseAmount(s("fx")!) : -1) : null,
+      fxAuto: auto,
+      fxRate: auto ? trm?.rate ?? null : s("fx") ? (Number.isFinite(parseAmount(s("fx")!)) ? parseAmount(s("fx")!) : -1) : null,
     });
   } catch (e) { if (e instanceof InventoryError) redirect(msg("/imports", "error", e.message)); throw e; }
   redirect(msg(`/imports/${id}${seesFinance(me) ? "?tab=costos" : "?tab=productos"}`, "ok", seesFinance(me) ? "Contenedor creado. Registra la factura del proveedor con su anticipo y saldo, luego agrega los productos." : "Contenedor creado. Agrega los productos que trae."));
@@ -39,8 +45,8 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const tab = TABS.find(([k]) => k === one(sp.s))?.[0] ?? "open";
   const q = one(sp.q);
-  const [rows, sups, locs, defLoc] = await Promise.all([
-    listShipments({ status: tab === "all" ? undefined : (tab as ShipmentStatus | "open"), q }), listSuppliers(), listLocations(), defaultLocationId(),
+  const [rows, sups, locs, defLoc, trm] = await Promise.all([
+    listShipments({ status: tab === "all" ? undefined : (tab as ShipmentStatus | "open"), q }), listSuppliers(), listLocations(), defaultLocationId(), ensureTodayTrm(),
   ]);
   const urgent = rows.filter((r) => r.clock.state === "late" || r.clock.state === "soon").length;
   // Money per container (administrators): total, paid and the next payment due.
@@ -75,6 +81,7 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
           <div className="stat"><span>Contenedores abiertos</span><b>{openRows.length}</b><small>{openRows.filter((r) => r.status === "transit").length} en tránsito · {openRows.filter((r) => r.status === "port").length} en puerto</small></div>
           <div className="stat"><span>Valor de lo que viene</span><b>{money(onWater)}</b><small>Costo total estimado de los abiertos</small></div>
           <Link className={"stat link" + (owed > 0 ? " warn" : "")} href="/payables"><span>Por pagar</span><b>{money(owed)}</b><small>Ver cuentas por pagar →</small></Link>
+          <TrmStat trm={trm} />
         </div>
       )}
       <div className="chips">
@@ -132,7 +139,8 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
           <label>Llegada estimada (ETA)<input name="eta" type="date" /></label>
           <label>Ya llegó a puerto el<input name="arrivedOn" type="date" max={todayISO()} /></label>
           <label>Bodega de destino<select name="locationId" defaultValue={defLoc}>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
-          {fin && <label>TRM estimada<input name="fx" inputMode="decimal" placeholder="Ej. 4.050" /></label>}
+          {fin && <label>TRM estimada<select name="fxMode" defaultValue="auto"><option value="auto">Automática: la oficial de cada día{trm ? ` (hoy ${fxFmt(trm.rate)})` : ""}</option><option value="fixed">Fija: la que escriba</option></select></label>}
+          {fin && <label>TRM fija (si la eliges)<input name="fx" inputMode="decimal" placeholder="Ej. 4.050" /></label>}
           <label>Notas<input name="notes" placeholder="Agente de aduanas, naviera…" /></label>
           <button>Crear contenedor</button>
         </form>

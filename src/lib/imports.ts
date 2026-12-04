@@ -37,7 +37,7 @@ const opt = (v?: string | null) => (v && v.trim() ? v.trim() : null);
 export async function createShipment(input: {
   container: string; supplierId?: number | null; origin?: string | null; port?: string | null; blNumber?: string | null;
   eta?: string | null; arrivedOn?: string | null; locationId: number; notes?: string | null; userId: number;
-  orderedOn?: string | null; etd?: string | null; incoterm?: string | null; fxRate?: number | null;
+  orderedOn?: string | null; etd?: string | null; incoterm?: string | null; fxRate?: number | null; fxAuto?: boolean;
 }) {
   checkDates(input);
   if (input.fxRate != null && !validFx(input.fxRate)) throw new InventoryError("La TRM estimada no parece válida (ej. 4.050).");
@@ -53,7 +53,7 @@ export async function createShipment(input: {
       container, supplierId: input.supplierId || null, origin: opt(input.origin), port: opt(input.port) ?? "Buenaventura",
       blNumber: opt(input.blNumber), eta: opt(input.eta), arrivedOn: opt(input.arrivedOn), status: input.arrivedOn ? "port" : "transit",
       locationId: input.locationId, notes: opt(input.notes), createdBy: input.userId,
-      orderedOn: opt(input.orderedOn), etd: opt(input.etd), incoterm: opt(input.incoterm)?.toUpperCase() ?? "FOB", fxRate: input.fxRate ?? null,
+      orderedOn: opt(input.orderedOn), etd: opt(input.etd), incoterm: opt(input.incoterm)?.toUpperCase() ?? "FOB", fxRate: input.fxRate ?? null, fxAuto: input.fxAuto ?? false,
     }).returning({ id: shipments.id });
     await tx.insert(shipmentDocs).values(DEFAULT_DOCS.map(([kind, label]) => ({ shipmentId: s.id, kind, label })));
     return s.id;
@@ -83,7 +83,7 @@ async function openShipment(id: number) {
 export async function updateShipment(id: number, f: {
   supplierId?: number | null; origin?: string | null; port?: string; blNumber?: string | null; eta?: string | null;
   locationId?: number; notes?: string | null; docDays?: number;
-  orderedOn?: string | null; etd?: string | null; releasedOn?: string | null; incoterm?: string; fxRate?: number | null;
+  orderedOn?: string | null; etd?: string | null; releasedOn?: string | null; incoterm?: string; fxRate?: number | null; fxAuto?: boolean;
 }) {
   const s = await openShipment(id);
   checkDates({ ...f, arrivedOn: s.arrivedOn });

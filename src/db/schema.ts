@@ -243,6 +243,7 @@ export const shipments = pgTable("shipments", {
   etd: date("etd", { mode: "string" }),                // sailing date
   releasedOn: date("released_on", { mode: "string" }), // customs release (levante)
   fxRate: numeric("fx_rate", { precision: 10, scale: 2, mode: "number" }), // estimated TRM (COP per USD) for what is not paid yet
+  fxAuto: boolean("fx_auto").notNull().default(false), // fxRate follows the official TRM every day
   costClosedAt: timestamp("cost_closed_at"),           // last time the final cost was applied to inventory
   createdBy: integer("created_by").references(() => users.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -382,6 +383,13 @@ export type Order = typeof orders.$inferSelect;
 export type MoneyAccount = typeof moneyAccounts.$inferSelect;
 
 export type User = typeof users.$inferSelect;
+/** Official TRM (Superintendencia Financiera, via datos.gov.co), one row per day it applies to. */
+export const fxRates = pgTable("fx_rates", {
+  day: date("day", { mode: "string" }).primaryKey(),
+  rate: numeric("rate", { precision: 10, scale: 2, mode: "number" }).notNull(),
+  fetchedAt: timestamp("fetched_at").notNull().defaultNow(),
+}, (t) => [check("fx_rates_rate_ok", sql`${t.rate} > 0`)]);
+
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;
 export type Supplier = typeof suppliers.$inferSelect;

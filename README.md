@@ -122,6 +122,11 @@ For retail chains that require GTINs, join GS1 Colombia (Logyca) and type those 
   per beneficiary, abonos inline, recent abonos and CSV export. Overdue items and items due within 5 days are alerts.
 - Proveedores have a type, country, NIT, contact, currency, payment terms, deposit % and bank details (the last three
   only for administrators), and a page with balances, containers, abonos and products.
+- Official TRM: `/api/cron/trm` (Vercel Cron, 6:10 a.m. Bogotá) reads the Superintendencia Financiera dataset on
+  datos.gov.co (`32sa-8pi3`), stores one row per day in `fx_rates` (Friday's TRM covers the weekend) and moves the
+  estimated TRM of containers set to "Automática" (`shipments.fx_auto`). If the job has not run, opening
+  Importaciones, a container or Cuentas por pagar fetches it (at most every 30 minutes). Works without CRON_SECRET
+  (public data); when CRON_SECRET is set it is required. Abono forms suggest today's official TRM.
 - Logic in `src/lib/import-costing.ts` (pure) and `src/lib/import-finance.ts`; tests in `scripts/test-import-finance.ts`.
 - Conciliación reads a bank CSV (`,` `;` or tab; Latin-1 or UTF-8; columns found by name), keeps only credits,
   skips duplicates, and suggests customer payments with the same amount within 5 days.

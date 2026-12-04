@@ -10,7 +10,8 @@ import { money, todayISO } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
-import { DueBadge, PayStatePill } from "@/components/import-finance-ui";
+import { DueBadge, PayStatePill, TrmStat } from "@/components/import-finance-ui";
+import { ensureTodayTrm } from "@/lib/trm";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,7 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
   await requireAdmin();
   const sp = await searchParams;
   const supplierId = Number(one(sp.p)) || undefined;
+  const trm = await ensureTodayTrm(); // first, so automatic containers already carry today's TRM
   const [{ rows }, sups, accounts, recent] = await Promise.all([payables({ supplierId }), listSuppliers(true), listAccounts(), recentPayments(15, supplierId)]);
   const back = `/payables${supplierId ? `?p=${supplierId}` : ""}`;
   const cop = (r: (typeof rows)[number]) => r.status.copPending ?? 0;
@@ -76,6 +78,7 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
         <div className={"stat" + (overdue.length ? " bad" : "")}><span>Vencido</span><b>{money(sum(overdue))}</b><small>{overdue.length ? `${overdue.length} sin pagar a tiempo` : "Nada vencido"}</small></div>
         <div className={"stat" + (week.length ? " warn" : "")}><span>Próximos 7 días</span><b>{money(sum(week))}</b><small>{week.length} por pagar</small></div>
         <div className="stat"><span>8 a 30 días</span><b>{money(sum(month))}</b><small>{month.length} por pagar</small></div>
+        <TrmStat trm={trm} />
       </div>
 
       <div className="grid2" style={{ marginBottom: 16 }}>
@@ -138,7 +141,7 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
                     <input type="hidden" name="cost" value={r.id} /><input type="hidden" name="back" value={back} />
                     <label>Fecha<input type="date" name="paidOn" defaultValue={todayISO()} max={todayISO()} required /></label>
                     <label>Valor ({r.currency === "USD" ? "US$" : "$"})<input name="amount" inputMode="decimal" required defaultValue={String(r.status.balance / 100).replace(".", ",")} /></label>
-                    {r.currency === "USD" && <label>TRM pagada<input name="fx" inputMode="decimal" required defaultValue={r.status.fxUsed ? String(r.status.fxUsed).replace(".", ",") : ""} /></label>}
+                    {r.currency === "USD" && <label>TRM pagada<input name="fx" inputMode="decimal" required defaultValue={(trm?.rate ?? r.status.fxUsed) ? String(trm?.rate ?? r.status.fxUsed).replace(".", ",") : ""} title="Sugerida: la TRM oficial de hoy. Escribe la que te dio el banco." /></label>}
                     <label>Cuenta<select name="accountId" defaultValue=""><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
                     <label>Referencia<input name="reference" placeholder="Swift, comprobante…" /></label>
                     <button>Guardar abono</button>

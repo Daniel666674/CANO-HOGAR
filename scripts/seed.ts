@@ -84,7 +84,7 @@ async function main() {
   if (admin && s1 && s2) {
     const iso = (d: number) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10);
     const ps = new Map((await db.select().from(products)).map((p) => [p.sku, p.id]));
-    const c1 = await createShipment({ container: "MSKU 220781-4", supplierId: s1.id, origin: "China", blNumber: "SHA-BUN-55120", arrivedOn: iso(-12), locationId: locId, userId: admin.id, notes: "Agente: Aduanas del Pacífico" });
+    const c1 = await createShipment({ container: "MSKU 220781-4", supplierId: s1.id, origin: "China", blNumber: "SHA-BUN-55120", arrivedOn: iso(-12), locationId: locId, userId: admin.id, notes: "Agente: Aduanas del Pacífico", fxAuto: true });
     for (const d of await db.select().from(shipmentDocs).where(eq(shipmentDocs.shipmentId, c1))) if (d.kind !== "invoice") await setDoc(d.id, { receivedOn: iso(-8), number: d.kind === "bl" ? "SHA-BUN-55120" : null });
     await addLine(c1, ps.get("TEL-POL-001")!, 1800, 620000);
     await addLine(c1, ps.get("COB-FLA-005")!, 300, 2150000);
