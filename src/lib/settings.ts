@@ -1,0 +1,155 @@
+// Every rule and piece of company information an administrator can change from Configuración.
+// One list (DEFS) says what each setting is, its default and its limits; values live in app_settings
+// as text and every change is written to setting_changes (who, when, from what to what).
+import { cache } from "react";
+import { desc, eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { appSettings, settingChanges, users } from "@/db/schema";
+
+export const GROUPS = {
+  empresa: { title: "Empresa", sub: "Datos que aparecen en remisiones, pedidos, estados de cuenta y mensajes a clientes." },
+  ventas: { title: "Ventas y cartera", sub: "Valores por defecto para clientes nuevos y cuándo la cartera se vuelve urgente." },
+  inventario: { title: "Inventario y compras", sub: "Aprobaciones, reconteos y cuánto stock mantener." },
+  seguridad: { title: "Seguridad", sub: "Cómo entra la gente y cuánto dura una sesión." },
+} as const;
+export type GroupKey = keyof typeof GROUPS;
+
+type Kind = "text" | "longtext" | "int" | "money" | "pct" | "bool";
+interface Def { group: GroupKey; kind: Kind; label: string; help?: string; def: string | number | boolean; min?: number; max?: number; required?: boolean; placeholder?: string; maxLen?: number }
+
+export const DEFS = {
+  company_name: { group: "empresa", kind: "text", label: "Nombre comercial", def: "Cano Hogar", required: true, maxLen: 60 },
+  company_legal: { group: "empresa", kind: "text", label: "Razón social", def: "", placeholder: "Cano Hogar S.A.S.", maxLen: 100 },
+  company_nit: { group: "empresa", kind: "text", label: "NIT", def: "", placeholder: "900123456-7", maxLen: 30 },
+  company_phone: { group: "empresa", kind: "text", label: "Teléfono / WhatsApp", def: "", placeholder: "300 123 4567", maxLen: 40 },
+  company_email: { group: "empresa", kind: "text", label: "Correo", def: "", placeholder: "ventas@canohogar.com", maxLen: 100 },
+  company_address: { group: "empresa", kind: "text", label: "Dirección", def: "", placeholder: "Cra 50 # 10-20, bodega 3", maxLen: 120 },
+  company_city: { group: "empresa", kind: "text", label: "Ciudad", def: "Medellín", maxLen: 60 },
+  payment_info: { group: "empresa", kind: "longtext", label: "Datos para pagos", help: "Cuenta bancaria, Nequi, etc. Sale en los pedidos con precios y en los estados de cuenta.", def: "", placeholder: "Bancolombia ahorros 123-456789-00 a nombre de Cano Hogar S.A.S.", maxLen: 400 },
+  doc_footer: { group: "empresa", kind: "longtext", label: "Nota al pie de la remisión", def: "Documento interno de despacho. No es factura de venta.", maxLen: 200 },
+
+  default_credit_days: { group: "ventas", kind: "int", label: "Días de crédito para clientes nuevos", help: "0 = contado. Cada cliente se puede cambiar en su ficha.", def: 30, min: 0, max: 365 },
+  overdue_bad_days: { group: "ventas", kind: "int", label: "La cartera vencida es urgente (roja) desde", help: "Días de vencida. Antes de eso se muestra en amarillo.", def: 30, min: 1, max: 365 },
+
+  adjust_approval_pesos: { group: "inventario", kind: "money", label: "Ajustes de bodega que necesitan aprobación desde", help: "Valor a costo. 0 = nunca piden aprobación.", def: 500_000, min: 0, max: 1_000_000_000 },
+  recount_pct: { group: "inventario", kind: "pct", label: "Pedir reconteo si la diferencia supera", def: 10, min: 0, max: 100 },
+  safety_days: { group: "inventario", kind: "int", label: "Stock de seguridad (días de venta)", help: "Colchón para retrasos y picos de venta.", def: 15, min: 0, max: 365 },
+  cover_days: { group: "inventario", kind: "int", label: "Cada pedido a proveedor debe cubrir (días de venta)", def: 60, min: 1, max: 365 },
+  dead_days: { group: "inventario", kind: "int", label: "Producto sin movimiento (días sin vender)", help: "Desde cuántos días sin ventas un producto cuenta como inventario quieto.", def: 90, min: 15, max: 730 },
+
+  passkeys_enabled: { group: "seguridad", kind: "bool", label: "Permitir entrar con huella o Face ID", help: "Cada persona lo activa en Mi cuenta, en su propio celular o computador.", def: true },
+  require_2fa_admin: { group: "seguridad", kind: "bool", label: "Exigir verificación fuerte a los administradores", help: "Los administradores deben tener huella/Face ID o código de verificación para usar la herramienta.", def: false },
+  session_days: { group: "seguridad", kind: "int", label: "La sesión se cierra sola después de (días)", help: "Aplica desde el próximo ingreso.", def: 7, min: 1, max: 30 },
+} as const satisfies Record<string, Def>;
+
+export type SettingKey = keyof typeof DEFS;
+type ValueOf<K extends SettingKey> = (typeof DEFS)[K]["def"] extends boolean ? boolean : (typeof DEFS)[K]["def"] extends number ? number : string;
+export type Settings = { [K in SettingKey]: ValueOf<K> };
+
+export const keysOf = (g: GroupKey) => (Object.keys(DEFS) as SettingKey[]).filter((k) => DEFS[k].group === g);
+const def = (k: SettingKey): Def => DEFS[k];
+
+/** Turns the stored text back into a value; anything broken falls back to the default. */
+export function decode(k: SettingKey, raw: string | undefined): string | number | boolean {
+  const d = def(k);
+  if (raw == null) return d.def;
+  if (d.kind === "bool") return raw === "1" || raw === "true";
+  if (d.kind === "text" || d.kind === "longtext") return raw;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return d.def;
+  if (d.min != null && n < d.min) return d.def;
+  if (d.max != null && n > d.max) return d.def;
+  return n;
+}
+
+export const encode = (v: string | number | boolean) => typeof v === "boolean" ? (v ? "1" : "0") : String(v);
+
+export class SettingError extends Error {}
+
+/** Reads what a person typed in the form. Throws a message they can understand. */
+export function parse(k: SettingKey, input: FormDataEntryValue | null): string | number | boolean {
+  const d = def(k);
+  if (d.kind === "bool") return input === "on" || input === "1" || input === "true";
+  const txt = String(input ?? "").trim();
+  if (d.kind === "text" || d.kind === "longtext") {
+    const v = d.kind === "text" ? txt.replace(/\s+/g, " ") : txt.replace(/\r\n/g, "\n");
+    if (d.required && !v) throw new SettingError(`«${d.label}» no puede quedar vacío.`);
+    if (d.maxLen && v.length > d.maxLen) throw new SettingError(`«${d.label}» admite máximo ${d.maxLen} caracteres.`);
+    return v;
+  }
+  if (!txt) throw new SettingError(`Escribe un número en «${d.label}».`);
+  const clean = d.kind === "money" ? txt.replace(/[$.\s]/g, "").replace(/,\d{1,2}$/, "") : txt.replace(/\s/g, "").replace(",", ".");
+  const n = Number(clean);
+  if (!Number.isFinite(n)) throw new SettingError(`«${d.label}» debe ser un número.`);
+  if ((d.kind === "int" || d.kind === "money") && !Number.isInteger(n)) throw new SettingError(`«${d.label}» debe ser un número entero.`);
+  if (d.min != null && n < d.min) throw new SettingError(`«${d.label}» debe ser al menos ${d.min}.`);
+  if (d.max != null && n > d.max) throw new SettingError(`«${d.label}» debe ser máximo ${new Intl.NumberFormat("es-CO").format(d.max)}.`);
+  return n;
+}
+
+/** All settings, read once per request. */
+export const getAllSettings = cache(async (): Promise<Settings> => {
+  const rows = await db.select({ key: appSettings.key, value: appSettings.value }).from(appSettings);
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  const out = {} as Record<SettingKey, string | number | boolean>;
+  for (const k of Object.keys(DEFS) as SettingKey[]) out[k] = decode(k, map.get(k));
+  return out as Settings;
+});
+
+/**
+ * Saves the given values. Only what actually changed is written, each change goes to the history.
+ * Returns how many settings changed.
+ */
+export async function saveSettings(values: Partial<Record<SettingKey, string | number | boolean>>, userId: number) {
+  const keys = Object.keys(values) as SettingKey[];
+  if (keys.some((k) => !(k in DEFS))) throw new SettingError("Ajuste desconocido.");
+  if (!keys.length) return 0;
+  return db.transaction(async (tx) => {
+    const rows = await tx.select().from(appSettings).where(inArray(appSettings.key, keys));
+    const stored = new Map(rows.map((r) => [r.key, r.value]));
+    let changed = 0;
+    for (const k of keys) {
+      const next = encode(values[k]!);
+      const before = stored.get(k);
+      const effective = encode(decode(k, before));
+      if (before != null ? before === next : effective === next) continue;
+      await tx.insert(appSettings).values({ key: k, value: next, updatedBy: userId })
+        .onConflictDoUpdate({ target: appSettings.key, set: { value: next, updatedBy: userId, updatedAt: new Date() } });
+      await tx.insert(settingChanges).values({ key: k, oldValue: before ?? effective, newValue: next, userId });
+      changed++;
+    }
+    return changed;
+  });
+}
+
+/** Saves one section of the Configuración page from its form. */
+export async function saveGroup(g: GroupKey, form: FormData, userId: number) {
+  const values: Partial<Record<SettingKey, string | number | boolean>> = {};
+  for (const k of keysOf(g)) values[k] = parse(k, form.get(k));
+  return saveSettings(values, userId);
+}
+
+/** How a value reads in the history ("Sí", "$ 500.000", "15"). */
+export function show(k: string, raw: string | null) {
+  if (!(k in DEFS)) return raw ?? "—";
+  const d = def(k as SettingKey);
+  if (raw == null || raw === "") return "(vacío)";
+  if (d.kind === "bool") return raw === "1" || raw === "true" ? "Sí" : "No";
+  if (d.kind === "money") return "$ " + new Intl.NumberFormat("es-CO").format(Number(raw));
+  if (d.kind === "pct") return raw.replace(".", ",") + " %";
+  return raw.length > 60 ? raw.slice(0, 58) + "…" : raw;
+}
+export const labelOf = (k: string) => (k in DEFS ? def(k as SettingKey).label : k);
+
+export async function recentChanges(limit = 30) {
+  return db.select({ id: settingChanges.id, key: settingChanges.key, oldValue: settingChanges.oldValue, newValue: settingChanges.newValue, at: settingChanges.at, name: users.name })
+    .from(settingChanges).leftJoin(users, eq(users.id, settingChanges.userId)).orderBy(desc(settingChanges.id)).limit(limit);
+}
+
+/** Company block for documents. */
+export async function company() {
+  const s = await getAllSettings();
+  const idLine = [s.company_legal, s.company_nit && `NIT ${s.company_nit}`].filter(Boolean).join(" · ");
+  const contactLine = [s.company_address, s.company_city, s.company_phone, s.company_email].filter(Boolean).join(" · ");
+  return { name: s.company_name, idLine, contactLine, paymentInfo: s.payment_info, docFooter: s.doc_footer };
+}

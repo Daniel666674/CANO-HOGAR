@@ -35,6 +35,7 @@ export async function proxy(req: NextRequest) {
   // Never trust this header from the browser: only the proxy sets it, for /login.
   const headers = new Headers(req.headers);
   headers.delete("x-login-page");
+  headers.set("x-path", path); // lets the layout know which page is open
   return NextResponse.next({ request: { headers } });
 }
 

@@ -4,16 +4,19 @@ import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { loginEvents, users, type Role } from "@/db/schema";
 import { COOKIE, PENDING_COOKIE, SESSION_DAYS, makeSessionToken } from "@/lib/auth";
+import { getAllSettings } from "@/lib/settings";
 
 export const WINDOW_MIN = 15;
 export const MAX_PER_USER = 5; // wrong passwords or codes for one username in the window
 export const MAX_PER_IP = 30; // failures from one network in the window (many usernames)
-const FAIL = ["bad_password", "bad_code"];
+const FAIL = ["bad_password", "bad_code", "bad_passkey"];
 
 export const EVENT_LABEL: Record<string, string> = {
   ok: "Ingresó", bad_password: "Contraseña incorrecta", bad_code: "Código de verificación incorrecto", blocked: "Bloqueado por intentos",
   inactive: "Usuario inactivo", logout: "Salió", password_changed: "Cambió su contraseña", password_reset: "Un administrador le asignó contraseña",
   totp_on: "Activó verificación en dos pasos", totp_off: "Desactivó verificación en dos pasos", totp_reset: "Un administrador quitó su verificación en dos pasos",
+  ok_passkey: "Ingresó con huella / Face ID", bad_passkey: "Huella / Face ID no reconocida", passkey_added: "Activó huella / Face ID en un dispositivo",
+  passkey_removed: "Quitó huella / Face ID de un dispositivo", passkey_reset: "Un administrador quitó sus huellas / Face ID",
   sessions_revoked: "Cerró sesión en todos los dispositivos", unlocked: "Un administrador lo desbloqueó", role_changed: "Cambio de rol", deactivated: "Acceso desactivado",
 };
 
@@ -35,11 +38,11 @@ export async function loginBlocked(username: string, ip: string | null) {
   const [u] = await db.execute<{ n: number; first: string | null }>(sql`
     select count(*)::int as n, min(at)::text as first from ${loginEvents}
     where username = ${username} and event in ('bad_password', 'bad_code') and at > ${since}
-      and at > coalesce((select max(at) from ${loginEvents} where username = ${username} and event in ('ok', 'unlocked')), 'epoch')`);
+      and at > coalesce((select max(at) from ${loginEvents} where username = ${username} and event in ('ok', 'ok_passkey', 'unlocked')), 'epoch')`);
   if (u.n >= MAX_PER_USER && u.first) return minutesLeft(u.first);
   if (ip) {
     const [r] = await db.execute<{ n: number; first: string | null }>(sql`
-      select count(*)::int as n, min(at)::text as first from ${loginEvents} where ip = ${ip} and event in ('bad_password', 'bad_code') and at > ${since}`);
+      select count(*)::int as n, min(at)::text as first from ${loginEvents} where ip = ${ip} and event in ('bad_password', 'bad_code', 'bad_passkey') and at > ${since}`);
     if (r.n >= MAX_PER_IP && r.first) return minutesLeft(r.first);
   }
   return 0;
@@ -51,7 +54,7 @@ export async function lockedUsernames() {
   const rows = await db.execute<{ username: string }>(sql`
     select e.username from ${loginEvents} e
     where e.event in ('bad_password', 'bad_code') and e.at > now() - make_interval(mins => ${WINDOW_MIN})
-      and e.at > coalesce((select max(x.at) from ${loginEvents} x where x.username = e.username and x.event in ('ok', 'unlocked')), 'epoch')
+      and e.at > coalesce((select max(x.at) from ${loginEvents} x where x.username = e.username and x.event in ('ok', 'ok_passkey', 'unlocked')), 'epoch')
     group by e.username having count(*) >= ${MAX_PER_USER}`);
   return new Set(rows.map((r) => r.username));
 }
@@ -67,7 +70,8 @@ export const pendingCookieOptions = (minutes: number) => ({ ...cookieOptions(min
 /** Signs the user in on this device. */
 export async function startSession(u: { id: number; name: string; username: string; role: Role; sessionVersion: number; mustChangePassword: boolean }) {
   await clearCookie(PENDING_COOKIE);
-  (await cookies()).set(COOKIE, await makeSessionToken({ uid: u.id, name: u.name, role: u.role, sv: u.sessionVersion, mc: u.mustChangePassword }), cookieOptions(60 * 60 * 24 * SESSION_DAYS));
+  const days = (await getAllSettings()).session_days;
+  (await cookies()).set(COOKIE, await makeSessionToken({ uid: u.id, name: u.name, role: u.role, sv: u.sessionVersion, mc: u.mustChangePassword, at: Date.now() }, days), cookieOptions(60 * 60 * 24 * days));
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, u.id));
 }
 

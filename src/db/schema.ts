@@ -34,6 +34,24 @@ export const users = pgTable("users", {
   locationId: integer("location_id").references((): AnyPgColumn => locations.id), // works only in this warehouse (null = all)
 });
 
+/**
+ * Fingerprint / Face ID sign-in (WebAuthn passkeys). The phone or computer keeps the private key and only
+ * unlocks it with the person's fingerprint, face or screen lock; we store the public key.
+ */
+export const passkeys = pgTable("passkeys", {
+  id: text("id").primaryKey(), // credential id (base64url), unique per device
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  publicKey: text("public_key").notNull(), // COSE public key, base64url
+  counter: bigint("counter", { mode: "number" }).notNull().default(0),
+  transports: text("transports"), // comma separated (internal, hybrid, usb…)
+  deviceType: text("device_type"), // singleDevice | multiDevice (synced, e.g. iCloud Keychain)
+  backedUp: boolean("backed_up").notNull().default(false),
+  name: text("name").notNull(), // "iPhone · Safari", editable
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at"),
+}, (t) => [index("passkeys_user").on(t.userId)]);
+export type Passkey = typeof passkeys.$inferSelect;
+
 /** Sign-in history and security changes, for the access log and lockouts. */
 export const loginEvents = pgTable("login_events", {
   id: serial("id").primaryKey(),
@@ -453,6 +471,16 @@ export const appSettings = pgTable("app_settings", {
   updatedBy: integer("updated_by").references(() => users.id),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+
+/** Every change to a setting: who changed what, from what to what. */
+export const settingChanges = pgTable("setting_changes", {
+  id: serial("id").primaryKey(),
+  key: text("key").notNull(),
+  oldValue: text("old_value"),
+  newValue: text("new_value"),
+  userId: integer("user_id").references(() => users.id),
+  at: timestamp("at").notNull().defaultNow(),
+}, (t) => [index("setting_changes_at").on(t.at)]);
 
 // An adjustment from the warehouse worth more than the approval limit waits here until an administrator decides.
 export const adjustmentStatus = pgEnum("adjustment_status", ["pending", "approved", "rejected"]);

@@ -18,6 +18,7 @@ import {
 import { greeting, waLink, waPhone } from "@/lib/whatsapp";
 import { CashWeeks, Delta, GoalBar, TaskList, WeekBars } from "@/components/home-ui";
 import { InventoryError } from "@/lib/inventory";
+import { getAllSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -189,7 +190,7 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
         <Link href="/count" className={"stat link" + (health.accuracy == null ? (cycleLate ? " warn" : "") : health.accuracy >= 97 ? " good" : health.accuracy >= 90 ? " warn" : " bad")}><span>Exactitud</span><b>{health.accuracy == null ? "—" : `${Math.round(health.accuracy)}%`}</b><small>{health.accuracy == null ? "sin conteos en 90 días" : `${health.accuracyCounts} conteos en 90 días`}{cycleLate ? ` · ${cycleLate} por contar` : ""}</small></Link>
         <Link href="/adjustments" className={"stat link" + (lossNow.lossUnits > 0 ? " warn" : " good")}><span>Merma del mes</span><b>{fin ? money(lossNow.lossValue) : fmtQty(lossNow.lossUnits)}</b>
           <Delta pct={change(fin ? lossNow.lossValue : lossNow.lossUnits, fin ? lossPrev.lossValue : lossPrev.lossUnits)} inverse /></Link>
-        {fin && <Link href="/abc" className={"stat link" + (health.deadCount ? " warn" : " good")} title="Productos con stock, sin ninguna venta en 90 días"><span>Stock muerto</span><b>{money(health.deadValue)}</b><small>{health.deadCount} productos sin venta en 90 días</small></Link>}
+        {fin && <Link href="/abc" className={"stat link" + (health.deadCount ? " warn" : " good")} title={`Productos con stock, sin ninguna venta en ${health.deadDays} días`}><span>Stock muerto</span><b>{money(health.deadValue)}</b><small>{health.deadCount} productos sin venta en 90 días</small></Link>}
       </div>
     </>
   );
@@ -243,7 +244,8 @@ function GoalForm({ company, team }: { company: number | null; team: { id: numbe
   );
 }
 
-function CallCard({ rows, mine }: { rows: CallRow[]; mine?: boolean }) {
+async function CallCard({ rows, mine }: { rows: CallRow[]; mine?: boolean }) {
+  const from = (await getAllSettings()).company_name;
   return (
     <div className="card flush">
       <div className="card-head"><h2>{mine ? "Tus clientes con pagos vencidos" : "Clientes por llamar"}</h2>{!mine && <Link className="small" href="/receivables">Cartera</Link>}</div>
@@ -253,7 +255,7 @@ function CallCard({ rows, mine }: { rows: CallRow[]; mine?: boolean }) {
             <div><Link href={`/customers/${c.id}`}>{c.name}</Link><span>{c.docs} {c.docs === 1 ? "remisión vencida" : "remisiones vencidas"} · la más vieja hace {c.days} días</span></div>
             <b className="bad-text">{money(c.total)}</b>
             <a className="btn ghost sm" target="_blank" rel="noreferrer" aria-label={`WhatsApp a ${c.name}`}
-              href={waLink(waPhone(c.phone), `${greeting(c)} Le recordamos que tiene un saldo vencido de ${money(c.total)}. ¿Nos confirma la fecha de pago? Muchas gracias.`)}>WhatsApp</a>
+              href={waLink(waPhone(c.phone), `${greeting(c, from)} Le recordamos que tiene un saldo vencido de ${money(c.total)}. ¿Nos confirma la fecha de pago? Muchas gracias.`)}>WhatsApp</a>
           </li>
         ))}</ul>
       )}
@@ -261,7 +263,8 @@ function CallCard({ rows, mine }: { rows: CallRow[]; mine?: boolean }) {
   );
 }
 
-function QuietCard({ rows, mine }: { rows: QuietRow[]; mine?: boolean }) {
+async function QuietCard({ rows, mine }: { rows: QuietRow[]; mine?: boolean }) {
+  const from = (await getAllSettings()).company_name;
   return (
     <div className="card flush">
       <div className="card-head"><h2>{mine ? "Tus clientes dormidos" : "Clientes dormidos"}</h2><span className="muted small">Compraban seguido y no han vuelto</span></div>
@@ -270,7 +273,7 @@ function QuietCard({ rows, mine }: { rows: QuietRow[]; mine?: boolean }) {
           <li key={c.id}>
             <div><Link href={`/customers/${c.id}`}>{c.name}</Link><span>Compra cada ~{c.gap} días · la última hace {c.since} días ({shortDay(c.last)}) · ticket {money(c.avg)}</span></div>
             <a className="btn ghost sm" target="_blank" rel="noreferrer" aria-label={`WhatsApp a ${c.name}`}
-              href={waLink(waPhone(c.phone), `${greeting(c)} Hace un tiempo no sabemos de ustedes: ¿necesitan reponer algo? Tenemos disponibilidad y con gusto le enviamos el pedido.`)}>WhatsApp</a>
+              href={waLink(waPhone(c.phone), `${greeting(c, from)} Hace un tiempo no sabemos de ustedes: ¿necesitan reponer algo? Tenemos disponibilidad y con gusto le enviamos el pedido.`)}>WhatsApp</a>
           </li>
         ))}</ul>
       )}

@@ -2,7 +2,7 @@
 // and the numbers a warehouse manager watches (rotation, days of stock, count accuracy, shrinkage, dead stock).
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { adjustmentRequests, appSettings, counts, locations, products, stockMovements, users } from "@/db/schema";
+import { adjustmentRequests, counts, locations, products, stockMovements, users } from "@/db/schema";
 import { InventoryError, insertRawMovementTx, recordMovementTx, type Tx } from "@/lib/inventory";
 import { round3 } from "@/lib/units";
 
@@ -13,36 +13,21 @@ import { checkReason } from "@/lib/reasons";
 
 /* ───────────── Settings ───────────── */
 
-export const SETTINGS = {
-  /** Adjustments by the warehouse worth at least this (pesos, at cost) wait for an administrator. 0 = never. */
-  adjust_approval_pesos: { label: "Ajustes de bodega que necesitan aprobación desde (pesos, a costo)", def: 500_000 },
-  /** A counted product whose difference is above this % of the system quantity should be recounted before approving. */
-  recount_pct: { label: "Pedir reconteo si la diferencia supera (%)", def: 10 },
-  /** Extra days of sales kept as a cushion against delays and sales spikes. */
-  safety_days: { label: "Stock de seguridad (días de venta)", def: 15 },
-  /** How many days of sales an order should cover once it arrives. */
-  cover_days: { label: "Cada pedido debe cubrir (días de venta)", def: 60 },
-} as const;
-export type SettingKey = keyof typeof SETTINGS;
+// Settings now live in "@/lib/settings" (Configuración); these keep the old names working.
+import { DEFS, getAllSettings, parse, saveSettings, SettingError } from "@/lib/settings";
+const INV_KEYS = ["adjust_approval_pesos", "recount_pct", "safety_days", "cover_days", "dead_days"] as const;
+export type SettingKey = (typeof INV_KEYS)[number];
+export const SETTINGS = Object.fromEntries(INV_KEYS.map((k) => [k, { label: DEFS[k].label, def: DEFS[k].def }])) as Record<SettingKey, { label: string; def: number }>;
 
 export async function getSettings(): Promise<Record<SettingKey, number>> {
-  const rows = await db.select().from(appSettings);
-  const map = new Map(rows.map((r) => [r.key, Number(r.value)]));
-  const out = {} as Record<SettingKey, number>;
-  for (const k of Object.keys(SETTINGS) as SettingKey[]) {
-    const v = map.get(k);
-    out[k] = v != null && Number.isFinite(v) && v >= 0 ? v : SETTINGS[k].def;
-  }
-  return out;
+  const s = await getAllSettings();
+  return Object.fromEntries(INV_KEYS.map((k) => [k, s[k]])) as Record<SettingKey, number>;
 }
 
 export async function setSetting(key: SettingKey, value: number, userId: number) {
-  if (!(key in SETTINGS)) throw new InventoryError("Ajuste desconocido.");
-  if (!Number.isFinite(value) || value < 0) throw new InventoryError("Escribe un número válido (0 o más).");
-  if ((key === "safety_days" || key === "cover_days") && (!Number.isInteger(value) || value > 365)) throw new InventoryError("Los días van de 0 a 365 (número entero).");
-  if (key === "recount_pct" && value > 100) throw new InventoryError("El porcentaje va de 0 a 100.");
-  await db.insert(appSettings).values({ key, value: String(value), updatedBy: userId })
-    .onConflictDoUpdate({ target: appSettings.key, set: { value: String(value), updatedBy: userId, updatedAt: new Date() } });
+  if (!INV_KEYS.includes(key)) throw new InventoryError("Ajuste desconocido.");
+  try { await saveSettings({ [key]: parse(key, String(value)) }, userId); }
+  catch (e) { throw e instanceof SettingError ? new InventoryError(e.message) : e; }
 }
 
 /* ───────────── Adjustments with approval ───────────── */
@@ -213,6 +198,7 @@ export async function shrinkage(from: string, to: string) {
 /* ───────────── Warehouse health ───────────── */
 
 export async function warehouseHealth() {
+  const deadDays = (await getAllSettings()).dead_days;
   const [r] = await db.execute<{
     stock_value: number; stock_units: number; cogs90: number; dead_value: number; dead_n: number;
     loss_value: number; loss_units: number; acc: number | null; acc_counts: number;
@@ -222,14 +208,14 @@ export async function warehouseHealth() {
       from ${products} p left join ${stockMovements} m on m.product_id = p.id
       where p.active group by p.id
     ), sold as (
-      select distinct product_id from ${stockMovements} where type = 'sale' and created_at >= now() - interval '90 days'
+      select distinct product_id from ${stockMovements} where type = 'sale' and created_at >= now() - make_interval(days => ${deadDays})
     )
     select
       coalesce((select sum(qty * cost_cents) from stock where qty > 0), 0)::float8 as stock_value,
       coalesce((select sum(qty) from stock where qty > 0), 0)::float8 as stock_units,
       coalesce((select sum(-qty_change * coalesce(unit_cost_cents, 0)) from ${stockMovements} where type = 'sale' and created_at >= now() - interval '90 days'), 0)::float8 as cogs90,
-      coalesce((select sum(qty * cost_cents) from stock where qty > 0 and created_at < now() - interval '90 days' and id not in (select product_id from sold)), 0)::float8 as dead_value,
-      (select count(*) from stock where qty > 0 and created_at < now() - interval '90 days' and id not in (select product_id from sold))::int as dead_n,
+      coalesce((select sum(qty * cost_cents) from stock where qty > 0 and created_at < now() - make_interval(days => ${deadDays}) and id not in (select product_id from sold)), 0)::float8 as dead_value,
+      (select count(*) from stock where qty > 0 and created_at < now() - make_interval(days => ${deadDays}) and id not in (select product_id from sold))::int as dead_n,
       coalesce((select sum(-m.qty_change * coalesce(m.unit_cost_cents, 0)) from ${stockMovements} m
         where m.type = 'adjustment' and m.qty_change < 0 and m.reverses_id is null
           and not exists (select 1 from ${stockMovements} r where r.reverses_id = m.id)
@@ -250,7 +236,7 @@ export async function warehouseHealth() {
     daysOfStock: dailyCogs > 0 ? Math.round(r.stock_value / dailyCogs) : null,
     accuracy: r.acc, accuracyCounts: r.acc_counts,
     lossValue: r.loss_value, lossUnits: r.loss_units,
-    deadValue: r.dead_value, deadCount: r.dead_n,
+    deadValue: r.dead_value, deadCount: r.dead_n, deadDays,
   };
 }
 

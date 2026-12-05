@@ -1,4 +1,6 @@
 import { Pwa } from "@/components/Pwa";
+import { PasskeyLogin } from "@/components/Passkey";
+import { getAllSettings } from "@/lib/settings";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
@@ -79,6 +81,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   if (me) redirect(me.mustChangePassword ? CHANGE_PASSWORD_PATH : "/");
   const pending = step === "code" ? await readPending((await cookies()).get(PENDING_COOKIE)?.value) : null;
   const msg = error && ERRORS[error]?.(m);
+  const passkeys = (await getAllSettings()).passkeys_enabled;
 
   return (
     <div className="login">
@@ -106,6 +109,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
                 <label>Contraseña<input name="password" type="password" required autoFocus={!!u} autoComplete="current-password" maxLength={MAX_PASSWORD} /></label>
                 <button>Entrar</button>
               </form>
+              {passkeys && <><div className="or"><span>o</span></div><PasskeyLogin /></>}
             </>
           )}
           <Pwa />

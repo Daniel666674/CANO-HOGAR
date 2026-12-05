@@ -3,7 +3,8 @@ import { revalidatePath } from "next/cache";
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { locations, users } from "@/db/schema";
+import { locations, passkeys, users } from "@/db/schema";
+import { passkeyCounts } from "@/lib/passkeys";
 import { requireAdmin } from "@/lib/session";
 import { hashPassword, MIN_PASSWORD, passwordProblem } from "@/lib/password";
 import { ROLE_LABEL } from "@/lib/auth";
@@ -98,6 +99,11 @@ async function updateUser(formData: FormData) {
     await bumpSessions(id);
     await audit("totp_reset");
   }
+  if (op === "passkeys") {
+    await db.delete(passkeys).where(eq(passkeys.userId, id));
+    await bumpSessions(id);
+    await audit("passkey_reset");
+  }
   if (op === "signout") { await bumpSessions(id); await audit("sessions_revoked"); }
   revalidatePath(back);
   redirect(msg(back, "ok", `${u.name}: cambios guardados.`));
@@ -106,16 +112,16 @@ async function updateUser(formData: FormData) {
 export default async function Users({ searchParams }: { searchParams: SP }) {
   const me = await requireAdmin();
   const sp = await searchParams;
-  const [list, locked, events, fails, locs] = await Promise.all([
+  const [list, locked, events, fails, locs, pkCount] = await Promise.all([
     db.select().from(users).orderBy(asc(users.name)), lockedUsernames(), recentEvents({ limit: 40 }), failuresSince(24),
-    db.select().from(locations).where(eq(locations.active, true)).orderBy(asc(locations.name)),
+    db.select().from(locations).where(eq(locations.active, true)).orderBy(asc(locations.name)), passkeyCounts(),
   ]);
   const locSelect = (def: number | null, label: string) => locs.length > 1 && (
     <select name="locationId" defaultValue={def ?? ""} aria-label={label}><option value="">Todas las bodegas</option>{locs.map((l) => <option key={l.id} value={l.id}>Solo {l.name}</option>)}</select>
   );
   list.sort((a, b) => Number(b.active) - Number(a.active));
   const admins = list.filter((u) => u.active && u.role === "admin");
-  const no2fa = admins.filter((u) => !u.totpEnabled);
+  const no2fa = admins.filter((u) => !u.totpEnabled && !pkCount.get(u.id));
 
   return (
     <>
@@ -124,7 +130,7 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
 
       <div className="stats">
         <div className="stat"><span>Personas con acceso</span><b>{list.filter((u) => u.active).length}</b><small>{admins.length} administradores</small></div>
-        <div className={"stat" + (no2fa.length ? " warn" : " good")}><span>Administradores sin verificación en dos pasos</span><b>{no2fa.length}</b><small>{no2fa.length ? no2fa.map((u) => u.name.split(" ")[0]).join(", ") : "Todos protegidos"}</small></div>
+        <div className={"stat" + (no2fa.length ? " warn" : " good")}><span>Administradores sin verificación fuerte</span><b>{no2fa.length}</b><small>{no2fa.length ? no2fa.map((u) => u.name.split(" ")[0]).join(", ") : "Todos con huella o código"}</small></div>
         <div className={"stat" + (fails > 10 ? " bad" : fails ? " warn" : " good")}><span>Intentos fallidos (24 h)</span><b>{fails}</b><small>{locked.size ? `${locked.size} bloqueado${locked.size > 1 ? "s" : ""} ahora` : "Nadie bloqueado"}</small></div>
       </div>
 
@@ -160,6 +166,7 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
                       <button className="sm">Asignar contraseña temporal</button>
                     </form>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      {!!pkCount.get(u.id) && <form action={updateUser}><input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="passkeys" /><button className="ghost sm">Quitar huellas / Face ID</button></form>}
                       {u.totpEnabled && <form action={updateUser}><input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="totp" /><button className="ghost sm">Quitar verificación en dos pasos</button></form>}
                       {u.id !== me.id && <form action={updateUser}><input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="signout" /><button className="ghost sm">Cerrar sus sesiones</button></form>}
                       {u.id !== me.id && (
@@ -182,7 +189,8 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
               </td>
               <td><div className="sec-pills">
                 {!u.active ? <span className="pill out">Inactivo</span> : locked.has(u.username) ? <span className="pill out">Bloqueado</span> : <span className="pill ok">Activo</span>}
-                {u.totpEnabled ? <span className="pill in">2 pasos</span> : <span className="pill">Solo contraseña</span>}
+                {pkCount.get(u.id) ? <span className="pill in">Huella / Face ID ({pkCount.get(u.id)})</span> : null}
+                {u.totpEnabled ? <span className="pill in">2 pasos</span> : !pkCount.get(u.id) ? <span className="pill">Solo contraseña</span> : null}
                 {u.mustChangePassword && <span className="pill low">Contraseña temporal</span>}
               </div></td>
               <td className="hide-sm small">{u.lastLoginAt ? dateTime(u.lastLoginAt) : <span className="muted">Nunca</span>}</td>

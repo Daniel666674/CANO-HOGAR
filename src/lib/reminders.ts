@@ -5,6 +5,7 @@ import { customers, reminders } from "@/db/schema";
 import { openReceivables, remisionLabel } from "@/lib/sales";
 import { money, shortDay } from "@/lib/format";
 import { docUrl, greeting, waLink, waPhone } from "@/lib/whatsapp";
+import { getAllSettings } from "@/lib/settings";
 
 export async function reminderFor(customerId: number) {
   const [c] = await db.select().from(customers).where(eq(customers.id, customerId));
@@ -14,10 +15,11 @@ export async function reminderFor(customerId: number) {
   const url = await docUrl({ t: "est", id: customerId, p: 1 });
   const list = open.slice(0, 10).map((r) => `• ${remisionLabel(r.remision_number)} · vence ${shortDay(r.due_date)} · ${money(r.balance)}${r.days_overdue > 0 ? ` (vencida hace ${r.days_overdue} días)` : ""}`);
   if (open.length > 10) list.push(`• … y ${open.length - 10} más`);
+  const from = (await getAllSettings()).company_name;
   const message = total <= 0
-    ? `${greeting(c)} Le compartimos su estado de cuenta: está al día. ¡Gracias! ${url}`
+    ? `${greeting(c, from)} Le compartimos su estado de cuenta: está al día. ¡Gracias! ${url}`
     : [
-      `${greeting(c)} Le recordamos que tiene un saldo pendiente de ${money(total)}${overdue > 0 ? `, de los cuales ${money(overdue)} están vencidos` : ""}:`,
+      `${greeting(c, from)} Le recordamos que tiene un saldo pendiente de ${money(total)}${overdue > 0 ? `, de los cuales ${money(overdue)} están vencidos` : ""}:`,
       "", ...list, "",
       `Puede ver su estado de cuenta aquí: ${url}`,
       "Si ya realizó el pago, por favor envíenos el comprobante. ¡Muchas gracias!",

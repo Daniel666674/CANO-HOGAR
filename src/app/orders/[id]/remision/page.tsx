@@ -7,6 +7,7 @@ import { unitShort } from "@/lib/units";
 import { one, type SP } from "@/lib/params";
 import { PrintButton } from "@/components/PrintButton";
 import { shortDate } from "@/components/sales-ui";
+import { company } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export default async function Remision({ params, searchParams }: { params: Promi
   if (!o || !o.remisionNumber) notFound();
   const prices = seesPrices(await currentUser()) && one(sp.precios) === "1";
   const c = o.customer;
+  const co = await company();
 
   return (
     <div className="doc">
@@ -28,7 +30,11 @@ export default async function Remision({ params, searchParams }: { params: Promi
         <PrintButton label="Imprimir remisión" />
       </div>
       <header className="doc-head">
-        <img src="/brand/logo-gold.png" alt="Cano Hogar" className="doc-logo" />
+        <div className="doc-co">
+          <img src="/brand/logo-gold.png" alt={co.name} className="doc-logo" />
+          {co.idLine && <div>{co.idLine}</div>}
+          {co.contactLine && <div>{co.contactLine}</div>}
+        </div>
         <div className="doc-title">
           <h1>Remisión {remisionLabel(o.remisionNumber)}</h1>
           <div>{o.dispatchedAt ? dateTime(o.dispatchedAt) : ""}</div>
@@ -51,11 +57,12 @@ export default async function Remision({ params, searchParams }: { params: Promi
       </table>
       {prices && o.dueDate && <p>Condición de pago: {c.creditDays === 0 ? "contado" : `${c.creditDays} días`} · vence {shortDate(o.dueDate)}</p>}
       {o.notes && <p><b>Notas:</b> {o.notes}</p>}
+      {prices && co.paymentInfo && <p><b>Datos para pago:</b> {co.paymentInfo}</p>}
       <section className="doc-sign">
         <div><span />Entregado por</div>
         <div><span />Recibido por (nombre, cédula y fecha)</div>
       </section>
-      <p className="doc-foot">Documento interno de despacho. No es factura de venta.</p>
+      <p className="doc-foot">{co.docFooter}</p>
     </div>
   );
 }

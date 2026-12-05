@@ -11,7 +11,8 @@ export const PENDING_COOKIE = PROD ? "__Host-cano_2fa" : "cano_2fa";
 export const SESSION_DAYS = 7;
 export const PENDING_MINUTES = 5;
 
-export interface Session { k: "s"; uid: number; name: string; role: Role; sv: number; mc: boolean; exp: number }
+/** at = when the person proved who they are on this device (password or fingerprint), for sensitive changes. */
+export interface Session { k: "s"; uid: number; name: string; role: Role; sv: number; mc: boolean; exp: number; at?: number }
 /** Password was right, waiting for the two-step code. */
 export interface Pending { k: "p"; uid: number; sv: number; exp: number }
 
@@ -50,8 +51,8 @@ async function readToken(token?: string): Promise<Record<string, unknown> | null
   } catch { return null; }
 }
 
-export function makeSessionToken(s: Omit<Session, "exp" | "k">) {
-  return makeToken({ k: "s", ...s, exp: Date.now() + SESSION_DAYS * 864e5 });
+export function makeSessionToken(s: Omit<Session, "exp" | "k">, days = SESSION_DAYS) {
+  return makeToken({ k: "s", ...s, exp: Date.now() + days * 864e5 });
 }
 
 /** Returns the session if the token is authentic and not expired. */
@@ -69,13 +70,24 @@ export async function readPending(token?: string): Promise<Pending | null> {
   return t && t.k === "p" && typeof t.uid === "number" && typeof t.sv === "number" ? (t as unknown as Pending) : null;
 }
 
+/** A fingerprint / Face ID ceremony in progress: the random challenge the device must sign (5 minutes). */
+export interface Challenge { k: "c"; ch: string; uid: number; purpose: "reg" | "auth"; exp: number }
+export const CHALLENGE_COOKIE = PROD ? "__Host-cano_wa" : "cano_wa";
+export function makeChallengeToken(c: Omit<Challenge, "exp" | "k">) {
+  return makeToken({ k: "c", ...c, exp: Date.now() + 5 * 60e3 });
+}
+export async function readChallengeToken(token?: string): Promise<Challenge | null> {
+  const t = await readToken(token);
+  return t && t.k === "c" && typeof t.ch === "string" && typeof t.uid === "number" && (t.purpose === "reg" || t.purpose === "auth") ? (t as unknown as Challenge) : null;
+}
+
 /** Sections with costs, margins, money reports or user management: administrators only. */
 const ADMIN_ONLY = ["/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report", "/payables", "/api/export/payables"];
 export const isAdminPath = (path: string) => ADMIN_ONLY.some((p) => path === p || path.startsWith(p + "/"));
 export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", bodega: "Bodega", vendedor: "Vendedor" };
 
 /** What a salesperson can open: selling, customers, the catalog with availability. Nothing that moves stock. */
-const SELLER = ["/orders", "/customers", "/products", "/stock", "/categories", "/scan", "/help", "/account", "/api/lookup", "/api/photos"];
+const SELLER = ["/orders", "/customers", "/products", "/stock", "/categories", "/scan", "/help", "/account", "/settings", "/api/lookup", "/api/photos"];
 const SELLER_NO = ["/products/new", "/products/import"];
 
 /** Can this role open this path? (The first gate; pages and actions check again.) */

@@ -7,6 +7,7 @@ import { customers } from "@/db/schema";
 import { customerSummaries, getOrder, listPayments, openReceivables, orderLabel, remisionLabel, PAYMENT_METHOD_LABEL, type OrderDetail } from "@/lib/sales";
 import { daysAgoISO, todayISO } from "@/lib/format";
 import { unitShort } from "@/lib/units";
+import { company } from "@/lib/settings";
 
 const GOLD = rgb(0.72, 0.53, 0.17), INK = rgb(0.14, 0.1, 0.07), MUTED = rgb(0.46, 0.41, 0.35), LINE = rgb(0.85, 0.81, 0.75), BAND = rgb(0.96, 0.94, 0.9), RED = rgb(0.7, 0.15, 0.12);
 const W = 612, H = 792, M = 42;
@@ -32,11 +33,13 @@ interface Col { title: string; w: number; align?: "left" | "right" }
 
 class Doc {
   pdf!: PDFDocument; page!: PDFPage; y = 0; reg!: PDFFont; bold!: PDFFont; serif!: PDFFont;
+  co!: Awaited<ReturnType<typeof company>>;
   private ok = new Map<string, boolean>();
   static async create(title: string) {
     const d = new Doc();
     d.pdf = await PDFDocument.create();
-    d.pdf.setTitle(title); d.pdf.setAuthor("Cano Hogar"); d.pdf.setCreator("Cano Hogar · Inventario");
+    d.co = await company();
+    d.pdf.setTitle(title); d.pdf.setAuthor(d.co.name); d.pdf.setCreator(`${d.co.name} · Inventario`);
     [d.reg, d.bold, d.serif] = await Promise.all([d.pdf.embedFont(StandardFonts.Helvetica), d.pdf.embedFont(StandardFonts.HelveticaBold), d.pdf.embedFont(StandardFonts.TimesRomanBold)]);
     d.newPage();
     return d;
@@ -72,11 +75,13 @@ class Doc {
   }
   header(title: string, lines: string[], right?: { label: string; value: string; color?: ReturnType<typeof rgb> }) {
     const p = this.page;
-    this.text("Cano Hogar", M, this.y - 22, { size: 26, font: this.serif, color: GOLD });
+    this.text(this.co.name, M, this.y - 22, { size: 26, font: this.serif, color: GOLD, maxW: 300 });
     this.text("LENCERÍA DE HOGAR", M + 1, this.y - 36, { size: 7.5, font: this.bold, color: MUTED });
+    const co = [this.co.idLine, this.co.contactLine].filter(Boolean);
+    co.forEach((l, i) => this.text(l, M + 1, this.y - 49 - i * 10, { size: 7.5, color: MUTED, maxW: 300 }));
     this.text(title, W - M, this.y - 16, { size: 15, font: this.bold, align: "right" });
     lines.forEach((l, i) => this.text(l, W - M, this.y - 31 - i * 12, { size: 9, color: MUTED, align: "right" }));
-    this.y -= Math.max(50, 34 + lines.length * 12);
+    this.y -= Math.max(50 + co.length * 10, 34 + lines.length * 12);
     p.drawRectangle({ x: M, y: this.y, width: W - 2 * M, height: 1.6, color: GOLD });
     this.y -= 18;
     if (right) {
@@ -172,6 +177,7 @@ async function buildOrder(o: OrderDetail, kind: "rem" | "ped", prices: boolean) 
     d.para(kind === "rem" && o.dueDate ? `Condición de pago: ${cond} · vence ${day(o.dueDate)}.` : `Condición de pago: ${cond}.`, M, W - 2 * M);
   }
   if (o.notes) { d.y -= 4; d.para(`Notas: ${o.notes}`, M, W - 2 * M); }
+  if (prices && d.co.paymentInfo) { d.y -= 4; d.para(`Datos para pago: ${d.co.paymentInfo}`, M, W - 2 * M); }
   if (kind === "rem") {
     d.ensure(80); d.y -= 50;
     for (const [i, label] of ["Entregado por", "Recibido por (nombre, cédula y fecha)"].entries()) {
@@ -180,7 +186,7 @@ async function buildOrder(o: OrderDetail, kind: "rem" | "ped", prices: boolean) 
       d.text(label, x, d.y - 12, { size: 8.5, color: MUTED });
     }
   }
-  d.footer(kind === "rem" ? "Documento interno de despacho. No es factura de venta." : "Confirmación de pedido. Los precios y la disponibilidad se confirman al despachar.");
+  d.footer(kind === "rem" ? d.co.docFooter : "Confirmación de pedido. Los precios y la disponibilidad se confirman al despachar.");
   return { bytes: await d.bytes(), name: `${kind === "rem" ? remisionLabel(o.remisionNumber) : orderLabel(o.id)}.pdf`, title };
 }
 
@@ -215,6 +221,7 @@ export async function statementPdf(customerId: number) {
   if (valid.length === 0) { d.para("Sin pagos en este periodo.", M, W - 2 * M, { color: MUTED }); }
   else d.table([{ title: "Fecha", w: 90 }, { title: "Valor", w: 100, align: "right" }, { title: "Medio", w: 100 }, { title: "Referencia", w: 220 }],
     valid.map((p) => [dshort(p.receivedOn), money(p.amountCents), PAYMENT_METHOD_LABEL[p.method], p.reference ?? ""]));
+  if (d.co.paymentInfo) { d.y -= 6; d.para(`Datos para pago: ${d.co.paymentInfo}`, M, W - 2 * M); }
   d.footer("Si ya realizó un pago que no aparece aquí, por favor envíenos el comprobante.");
   return { bytes: await d.bytes(), name: `Estado de cuenta ${c.name}.pdf`.replace(/[\\/:*?"<>|]/g, ""), title };
 }

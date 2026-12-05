@@ -46,7 +46,13 @@ and must set a new one at the first sign-in. Create the other users in **Usuario
 - Lockout: 5 failures for a user within 15 minutes (or 30 from one IP) blocks sign-in; an admin can unlock in **Usuarios**.
 - Optional two-step verification (TOTP, Google/Microsoft Authenticator) per user in **Mi cuenta**; the secret is
   encrypted with a key derived from `SESSION_SECRET`, and codes cannot be reused.
-- Sessions: signed `__Host-` cookies, 7 days. Changing password, role or "Cerrar sesión en los demás dispositivos"
+- **Fingerprint / Face ID (passkeys, WebAuthn):** each person turns it on in **Mi cuenta** (or from the offer shown
+  right after a password sign-in on a device with a fingerprint reader / Face ID / Windows Hello). The device keeps the
+  private key; we store only the public key in `passkeys` (`@simplewebauthn/server`). User verification is required,
+  so a passkey counts as two factors and skips the 6-digit code. Adding one needs a sign-in in the last 15 minutes or
+  the password. Admins can remove a person's passkeys in **Usuarios** (lost phone); deactivating a user blocks them too.
+  Code: `src/lib/passkeys.ts`, `src/lib/passkey-actions.ts`, `src/components/Passkey.tsx`.
+- Sessions: signed `__Host-` cookies, 7 days by default (Configuración → Seguridad). Changing password, role or "Cerrar sesión en los demás dispositivos"
   revokes every other session (`session_version`). Deactivated users are cut off on their next request.
 - Every sign-in, failure, lockout and admin action is logged in `login_events` (shown in **Usuarios** and **Mi cuenta**).
 - Security headers (CSP, HSTS, frame-ancestors none, no-store for pages) in `next.config.ts`.
@@ -54,6 +60,17 @@ and must set a new one at the first sign-in. Create the other users in **Usuario
 
 Ready for later growth:
 - **More warehouses:** every movement already has a `location_id`; transfers turn on when a second warehouse (e.g. Bodega Cali) is added.
+
+## Configuración (`/settings`)
+- One list of settings in `src/lib/settings.ts` (`DEFS`): label, type, default and limits. Values live in `app_settings`;
+  every change goes to `setting_changes` (who, when, before → after), shown in **Historial de cambios**.
+- **Empresa:** name, razón social, NIT, phone, email, address, city, payment info and remisión footer → used in the
+  remisión, PDFs (pedido, remisión, estado de cuenta) and WhatsApp messages.
+- **Ventas y cartera:** default credit days for new customers; days overdue before cartera turns red.
+- **Inventario y compras:** adjustment approval limit, recount %, safety days, coverage days, days without sales for dead stock.
+- **Seguridad:** fingerprint / Face ID on or off, require strong verification for admins (blocks the app until they add
+  a passkey or the 6-digit code), session length.
+- **Apariencia:** light / dark / automatic per device (cookie), for every role. **Sistema:** shortcuts and figures.
 
 ## Modules (sidebar)
 - **Principal:** Resumen (KPIs, 14-day chart, alerts), Alertas (everything pending in one list), Escáner (barcode/SKU lookup, movements, assign unknown codes)

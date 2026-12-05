@@ -9,6 +9,7 @@ import { dateTime, int, money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { CustomerFields } from "@/components/CustomerFields";
+import { getAllSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,7 @@ async function createCustomer(formData: FormData) {
   if (!p.success) redirect(msg("/customers", "error", p.error.issues[0].message));
   let id = 0;
   try {
-    [{ id }] = await db.insert(customers).values({ creditDays: 30, ...customerRow(p.data, seesFinance(me)) }).returning({ id: customers.id });
+    [{ id }] = await db.insert(customers).values({ creditDays: (await getAllSettings()).default_credit_days, ...customerRow(p.data, seesFinance(me)) }).returning({ id: customers.id });
   } catch { redirect(msg("/customers", "error", "Ya existe un cliente con ese NIT.")); }
   redirect(msg(`/customers/${id}`, "ok", "Cliente creado."));
 }
@@ -93,7 +94,7 @@ export default async function Customers({ searchParams }: { searchParams: SP }) 
       <div className="card" id="nuevo">
         <h2>Nuevo cliente</h2>
         <form action={createCustomer} className="fields">
-          <CustomerFields finance={fin} />
+          <CustomerFields finance={fin} defaultCreditDays={(await getAllSettings()).default_credit_days} />
           <button>Crear cliente</button>
         </form>
       </div>

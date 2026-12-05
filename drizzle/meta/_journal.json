@@ -113,6 +113,13 @@
       "when": 1796493214381,
       "tag": "0015_bodega_y_equipo",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796506448053,
+      "tag": "0016_huella_y_configuracion",
+      "breakpoints": true
     }
   ]
 }

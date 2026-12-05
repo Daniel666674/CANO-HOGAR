@@ -10,6 +10,7 @@ import { waLink, waPhone } from "@/lib/whatsapp";
 import { one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { cancelPo, closePo, receivePo, removePoLine, setPoLine } from "../actions";
+import { getAllSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const late = active && po.expectedOn && po.expectedOn < todayISO();
   const total = po.lines.reduce((s, l) => s + l.qtyOrdered * l.unitCostCents, 0);
   const prods = admin && po.status === "open" ? (await listStock()).filter((p) => p.active) : [];
-  const text = `Hola, le escribimos de Cano Hogar. Orden de compra ${poLabel(po.id)}${po.expectedOn ? ` (entrega ${shortDay(po.expectedOn)})` : ""}:\n`
+  const text = `Hola, le escribimos de ${(await getAllSettings()).company_name}. Orden de compra ${poLabel(po.id)}${po.expectedOn ? ` (entrega ${shortDay(po.expectedOn)})` : ""}:\n`
     + po.lines.map((l) => `- ${fmtQty(l.qtyOrdered)} ${unitShort(l.unit)} · ${l.name} (${l.sku})`).join("\n") + "\nGracias.";
   const phone = waPhone(po.supplierPhone);
 

@@ -30,4 +30,4 @@ export async function docUrl(d: Omit<DocLink, "exp" | "k">) {
   return `${await baseUrl()}/d/${await makeDocToken(d)}`;
 }
 
-export const greeting = (c: { name: string; contact: string | null }) => `Hola${c.contact ? ` ${c.contact.split(" ")[0]}` : ""}, le saludamos de Cano Hogar.`;
+export const greeting = (c: { name: string; contact: string | null }, from = "Cano Hogar") => `Hola${c.contact ? ` ${c.contact.split(" ")[0]}` : ""}, le saludamos de ${from}.`;

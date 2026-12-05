@@ -14,6 +14,7 @@ import { poDue, poLabel } from "@/lib/purchase-orders";
 import { todayISO, shortDay } from "@/lib/format";
 import { money, fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
+import { getAllSettings } from "@/lib/settings";
 import { listReturns, returnLabel, unclosedDays } from "@/lib/warehouse";
 
 export interface Alert {
@@ -34,6 +35,7 @@ export type AlertKey = "returns" | "close" | "docs" | "payables" | "cartera" | "
 const RANK = { bad: 0, warn: 1, info: 2 };
 
 export async function alerts(finance: boolean): Promise<Alert[]> {
+  const badDays = (await getAllSettings()).overdue_bad_days;
   const today = todayISO();
   const [docs, recv, stock, rec, late, waiting, pay, adj, cycle, health, below, arriving, pos] = await Promise.all([
     docAlerts(), finance ? openReceivables() : Promise.resolve([]), replenishment(),
@@ -89,7 +91,7 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
   }
   for (const r of recv.filter((x) => x.days_overdue > 0)) {
     out.push({
-      key: "cartera", level: r.days_overdue > 30 ? "bad" : "warn", area: "Cartera", finance: true,
+      key: "cartera", level: r.days_overdue > badDays ? "bad" : "warn", area: "Cartera", finance: true,
       title: `${r.customer} debe ${money(r.balance)}`, detail: `${remisionLabel(r.remision_number)} · vencida hace ${r.days_overdue} días`, href: `/customers/${r.customer_id}`,
     });
   }
@@ -113,7 +115,7 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
   }
   if (health && health.deadCount > 0) {
     out.push({
-      key: "dead", level: "info", area: "Inventario", finance: true, title: `${health.deadCount} ${health.deadCount === 1 ? "producto" : "productos"} sin venta en 90 días`,
+      key: "dead", level: "info", area: "Inventario", finance: true, title: `${health.deadCount} ${health.deadCount === 1 ? "producto" : "productos"} sin venta en ${health.deadDays} días`,
       detail: `${money(health.deadValue)} a costo quieto en bodega: considera promoción o liquidación`, href: "/abc",
     });
   }

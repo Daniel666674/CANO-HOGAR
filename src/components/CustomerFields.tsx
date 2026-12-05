@@ -1,7 +1,7 @@
 import type { Customer } from "@/db/schema";
 
 /** Fields for creating and editing a customer. Credit terms only for administrators. */
-export function CustomerFields({ c, finance }: { c?: Customer; finance: boolean }) {
+export function CustomerFields({ c, finance, defaultCreditDays = 30 }: { c?: Customer; finance: boolean; defaultCreditDays?: number }) {
   return (
     <>
       <label>Razón social<input name="name" required defaultValue={c?.name} placeholder="Confecciones Andina SAS" /></label>
@@ -13,7 +13,7 @@ export function CustomerFields({ c, finance }: { c?: Customer; finance: boolean 
       <label>Dirección de entrega<input name="address" defaultValue={c?.address ?? ""} /></label>
       {finance ? (
         <>
-          <label>Días de crédito<input name="creditDays" type="number" min="0" max="365" step="1" required defaultValue={c?.creditDays ?? 30} /></label>
+          <label>Días de crédito<input name="creditDays" type="number" min="0" max="365" step="1" required defaultValue={c?.creditDays ?? defaultCreditDays} /></label>
           <label>Cupo de crédito (COP)<input name="creditLimit" inputMode="numeric" defaultValue={c?.creditLimitCents ? c.creditLimitCents / 100 : ""} placeholder="Opcional" /></label>
         </>
       ) : null}

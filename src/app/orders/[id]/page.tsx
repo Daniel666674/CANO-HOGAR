@@ -18,6 +18,7 @@ import { DispatchCheck } from "@/components/DispatchCheck";
 import { db } from "@/db";
 import { orders } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { getAllSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -89,6 +90,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const kind = o.status === "dispatched" ? "rem" as const : o.status === "confirmed" ? "ped" as const : null;
   const docName = kind === "rem" ? remisionLabel(o.remisionNumber) : orderLabel(o.id);
   const share: ShareVariant[] = [];
+  const from = (await getAllSettings()).company_name;
   if (kind) {
     for (const p of prices ? [1, 0] as const : [0] as const) {
       const url = await docUrl({ t: kind, id: o.id, p });
@@ -96,8 +98,8 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       share.push({
         label: p ? "Con precios" : "Sin precios", url,
         message: kind === "rem"
-          ? `${greeting(o.customer)} Le compartimos la remisión ${docName} de su pedido (${n}). Puede verla o descargarla aquí: ${url}`
-          : `${greeting(o.customer)} Le confirmamos su pedido ${docName} (${n}${p ? `, total ${money(o.totalCents)}` : ""}). Puede verlo aquí: ${url}`,
+          ? `${greeting(o.customer, from)} Le compartimos la remisión ${docName} de su pedido (${n}). Puede verla o descargarla aquí: ${url}`
+          : `${greeting(o.customer, from)} Le confirmamos su pedido ${docName} (${n}${p ? `, total ${money(o.totalCents)}` : ""}). Puede verlo aquí: ${url}`,
       });
     }
   }
