@@ -122,10 +122,10 @@ export default async function Payments({ searchParams }: { searchParams: SP }) {
             <button>Ver</button>
           </form>
           {byAcc.length === 0 ? <p className="muted">No hay pagos en este periodo.</p> : (
-            <table><tbody>
+            <div className="table-wrap"><table><tbody>
               {byAcc.map((a) => <tr key={a.account}><td>{a.account}</td><td className="num muted small">{a.n} pagos</td><td className="num"><b>{money(a.total)}</b></td></tr>)}
               <tr><td><b>Total</b></td><td /><td className="num"><b>{money(received)}</b></td></tr>
-            </tbody></table>
+            </tbody></table></div>
           )}
           <h2 style={{ marginTop: 22 }}>Cuentas y cajas</h2>
           {allAccounts.length === 0 && <p className="muted small">Agrega tus cuentas bancarias y la caja de efectivo para saber por dónde entra cada pago.</p>}

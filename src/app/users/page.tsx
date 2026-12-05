@@ -141,25 +141,10 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
       <div className="card flush">
         <div className="card-head"><h2>Personas con acceso</h2></div>
         <div className="table-wrap"><table>
-          <thead><tr><th>Nombre</th><th>Rol</th><th>Seguridad</th><th className="hide-sm">Último ingreso</th><th /></tr></thead>
+          <thead><tr><th>Nombre</th><th>Rol</th><th>Seguridad</th><th className="hide-sm">Último ingreso</th></tr></thead>
           <tbody>{list.map((u) => (
             <tr key={u.id} style={u.active ? undefined : { opacity: .6 }}>
-              <td><b>{u.name}</b>{u.id === me.id && <span className="muted small"> (tú)</span>}<div className="muted small"><code>{u.username}</code></div></td>
-              <td>
-                <form action={updateUser} className="inline">
-                  <input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="role" />
-                  <select name="role" defaultValue={u.role} aria-label={`Rol de ${u.name}`}>{role.options.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
-                  {u.role !== "admin" && locSelect(u.locationId, `Bodega de ${u.name}`)}
-                  <button className="ghost sm">Cambiar</button>
-                </form>
-              </td>
-              <td className="sec-pills">
-                {!u.active ? <span className="pill out">Inactivo</span> : locked.has(u.username) ? <span className="pill out">Bloqueado</span> : <span className="pill ok">Activo</span>}
-                {u.totpEnabled ? <span className="pill in">2 pasos</span> : <span className="pill">Solo contraseña</span>}
-                {u.mustChangePassword && <span className="pill low">Contraseña temporal</span>}
-              </td>
-              <td className="hide-sm small">{u.lastLoginAt ? dateTime(u.lastLoginAt) : <span className="muted">Nunca</span>}</td>
-              <td>
+              <td><b>{u.name}</b>{u.id === me.id && <span className="muted small"> (tú)</span>}<div className="muted small"><code>{u.username}</code></div>
                 <details><summary className="small">Opciones</summary>
                   <div className="useropts">
                     {locked.has(u.username) && <form action={updateUser}><input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="unlock" /><button className="sm">Desbloquear</button></form>}
@@ -187,6 +172,20 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
                   </div>
                 </details>
               </td>
+              <td>
+                <form action={updateUser} className="inline">
+                  <input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="role" />
+                  <select name="role" defaultValue={u.role} aria-label={`Rol de ${u.name}`}>{role.options.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
+                  {u.role !== "admin" && locSelect(u.locationId, `Bodega de ${u.name}`)}
+                  <button className="ghost sm">Cambiar</button>
+                </form>
+              </td>
+              <td><div className="sec-pills">
+                {!u.active ? <span className="pill out">Inactivo</span> : locked.has(u.username) ? <span className="pill out">Bloqueado</span> : <span className="pill ok">Activo</span>}
+                {u.totpEnabled ? <span className="pill in">2 pasos</span> : <span className="pill">Solo contraseña</span>}
+                {u.mustChangePassword && <span className="pill low">Contraseña temporal</span>}
+              </div></td>
+              <td className="hide-sm small">{u.lastLoginAt ? dateTime(u.lastLoginAt) : <span className="muted">Nunca</span>}</td>
             </tr>
           ))}</tbody>
         </table></div>
