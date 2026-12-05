@@ -497,3 +497,47 @@ tr.row-bad td { background:var(--out-soft); }
 @media print { .pick-sheet .card { box-shadow:none; border:0; } .pick-sheet { font-size:12px; } }
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 td span.out { color:var(--out); font-weight:600; } td span.in { color:var(--in); font-weight:600; }
+
+/* ── Home: to-do list, goal, weekly bars, cash ── */
+.tasks { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; }
+.tasks li { display:flex; align-items:center; gap:12px; padding:11px 16px; border-top:1px solid var(--line); }
+.tasks li:first-child { border-top:0; }
+.tasks li > i { flex:none; width:10px; height:10px; border-radius:50%; background:var(--muted); }
+.tasks li.bad > i { background:var(--out); } .tasks li.warn > i { background:var(--warn); } .tasks li.info > i { background:var(--brand); }
+.tasks li > div { flex:1; min-width:0; display:flex; flex-direction:column; }
+.tasks li > div span { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; }
+.tasks li .btn { flex:none; }
+.tasks-done { display:flex; flex-direction:column; padding:14px 16px; color:var(--in); }
+.tasks-done span { color:var(--muted); font-size:13px; }
+.delta { display:inline-block; font-weight:600; color:var(--muted); }
+.delta.up { color:var(--in); } .delta.down { color:var(--out); }
+.goal-bar { position:relative; height:12px; border-radius:99px; background:var(--soft); margin:10px 0 6px; }
+.goal-bar span { display:block; height:100%; border-radius:99px; background:var(--in); }
+.goal-bar.warn span { background:var(--warn); } .goal-bar.bad span { background:var(--out); }
+.goal-bar i { position:absolute; top:-4px; bottom:-4px; width:2px; background:var(--ink); border-radius:2px; transform:translateX(-1px); }
+.month { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:20px; align-items:start; }
+.month .big { font-size:32px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.01em; line-height:1.1; }
+.month .mini { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin-top:14px; }
+.month .mini div { display:flex; flex-direction:column; } .month .mini span { color:var(--muted); font-size:12.5px; } .month .mini b { font-variant-numeric:tabular-nums; }
+.cash { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px; }
+.cash-week { border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:6px; }
+.cash-head { display:flex; justify-content:space-between; gap:6px; align-items:baseline; flex-wrap:wrap; }
+.cash-row { display:grid; grid-template-columns:36px 1fr auto; align-items:center; gap:8px; font-size:12.5px; }
+.cash-row span { color:var(--muted); } .cash-row b { font-variant-numeric:tabular-nums; }
+.cash-row i { display:block; height:8px; border-radius:99px; background:var(--soft); overflow:hidden; }
+.cash-row em { display:block; height:100%; border-radius:99px; }
+.cash-row.in em { background:var(--in); } .cash-row.out em { background:var(--out); }
+.cash-net { display:flex; justify-content:space-between; align-items:baseline; gap:6px; flex-wrap:wrap; border-top:1px dashed var(--line); padding-top:6px; font-weight:700; }
+.cash-net .up { color:var(--in); } .cash-net .down { color:var(--out); }
+.home-section { margin:22px 0 10px; font:700 20px/1.2 var(--display); }
+.rank { list-style:none; margin:0; padding:0; }
+.rank li { display:flex; align-items:center; gap:10px; padding:9px 16px; border-top:1px solid var(--line); }
+.rank li:first-child { border-top:0; }
+.rank li > div { flex:1; min-width:0; display:flex; flex-direction:column; }
+.rank li > div span { color:var(--muted); font-size:12.5px; }
+.rank li > b { font-variant-numeric:tabular-nums; white-space:nowrap; }
+@media (max-width: 900px) { .month { grid-template-columns:1fr; } .cash { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+@media (max-width: 640px) {
+  .tasks li { padding:10px 12px; gap:10px; } .tasks li > div span { white-space:normal; }
+  .month .big { font-size:26px; } .rank li { padding:9px 12px; }
+}

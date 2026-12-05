@@ -24,7 +24,12 @@ export interface Alert {
   href: string;
   /** Only for users who see money. */
   finance?: boolean;
+  /** Groups alerts of the same kind into one task on the dashboard. */
+  key: AlertKey;
 }
+
+export type AlertKey = "returns" | "close" | "docs" | "payables" | "cartera" | "late-orders" | "reorder" | "below-cost" | "dead"
+  | "arriving" | "po" | "count-approve" | "adj-approve" | "cycle" | "bank";
 
 const RANK = { bad: 0, warn: 1, info: 2 };
 
@@ -60,16 +65,16 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
   for (const r of returns) {
     const days = Math.floor((Date.now() - new Date(r.createdAt).getTime()) / 864e5);
     out.push({
-      level: days >= 3 ? "warn" : "info", area: "Inventario", title: `${returnLabel(r.id)} en revisión${days ? ` hace ${days} días` : ""}`,
+      key: "returns", level: days >= 3 ? "warn" : "info", area: "Inventario", title: `${returnLabel(r.id)} en revisión${days ? ` hace ${days} días` : ""}`,
       detail: `${fmtQty(r.qty)} ${unitShort(r.unit)} de ${r.product}${r.customer ? ` · ${r.customer}` : ""}: no está en el inventario hasta revisarla`, href: "/returns",
     });
   }
   if (unclosed.length) {
-    out.push({ level: "info", area: "Inventario", title: `${unclosed.length === 1 ? "Un día" : `${unclosed.length} días`} sin cierre`, detail: unclosed.map(shortDay).join(", "), href: `/close?day=${unclosed[unclosed.length - 1]}` });
+    out.push({ key: "close", level: "info", area: "Inventario", title: `${unclosed.length === 1 ? "Un día" : `${unclosed.length} días`} sin cierre`, detail: unclosed.map(shortDay).join(", "), href: `/close?day=${unclosed[unclosed.length - 1]}` });
   }
   for (const s of docs) {
     out.push({
-      level: s.clock.state === "late" ? "bad" : "warn", area: "Importaciones",
+      key: "docs", level: s.clock.state === "late" ? "bad" : "warn", area: "Importaciones",
       title: `Contenedor ${s.container}: ${s.clock.label.toLowerCase()}`,
       detail: `Faltan ${s.missing} de ${s.docs} documentos${s.supplier ? ` · ${s.supplier}` : ""}`, href: `/imports/${s.id}`,
     });
@@ -77,24 +82,24 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
   for (const p of pay) {
     const d = p.status.daysLate ?? 0;
     out.push({
-      level: d > 0 ? "bad" : "warn", area: "Proveedores", finance: true,
+      key: "payables", level: d > 0 ? "bad" : "warn", area: "Proveedores", finance: true,
       title: `${d > 0 ? "Pago vencido" : d === 0 ? "Pago vence hoy" : `Pago en ${-d} ${d === -1 ? "día" : "días"}`}: ${p.supplier ?? p.label} ${inCurrency(p.status.balance, p.currency)}`,
       detail: `${p.label} · ${p.container}${d > 0 ? ` · vencido hace ${d} ${d === 1 ? "día" : "días"}` : ""}`, href: `/imports/${p.shipmentId}?tab=costos`,
     });
   }
   for (const r of recv.filter((x) => x.days_overdue > 0)) {
     out.push({
-      level: r.days_overdue > 30 ? "bad" : "warn", area: "Cartera", finance: true,
+      key: "cartera", level: r.days_overdue > 30 ? "bad" : "warn", area: "Cartera", finance: true,
       title: `${r.customer} debe ${money(r.balance)}`, detail: `${remisionLabel(r.remision_number)} · vencida hace ${r.days_overdue} días`, href: `/customers/${r.customer_id}`,
     });
   }
   for (const o of late) {
-    out.push({ level: "warn", area: "Despachos", title: `${orderLabel(o.id)} lleva ${o.days} días sin despachar`, detail: o.customer, href: `/orders/${o.id}` });
+    out.push({ key: "late-orders", level: "warn", area: "Despachos", title: `${orderLabel(o.id)} lleva ${o.days} días sin despachar`, detail: o.customer, href: `/orders/${o.id}` });
   }
   for (const p of stock.filter((x) => x.suggest > 0)) {
     const out0 = p.available <= 0;
     out.push({
-      level: p.state === "urgent" ? "warn" : "info", area: "Inventario",
+      key: "reorder", level: p.state === "urgent" ? "warn" : "info", area: "Inventario",
       title: out0 ? `${p.name} agotado` : p.state === "urgent" ? `${p.name} se agota en ${p.daysLeft} ${p.daysLeft === 1 ? "día" : "días"}` : `${p.name}: toca pedir`,
       detail: `Disponible ${fmtQty(p.available)} ${unitShort(p.unit)}${p.transit ? ` · en camino ${fmtQty(p.transit)}` : ""}${p.daily ? ` · vende ${fmtQty(p.daily)}/día` : ""} · el proveedor tarda ${p.leadDays} días · pedir ${fmtQty(p.suggest)}`,
       href: "/reorder",
@@ -102,20 +107,20 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
   }
   for (const m of below) {
     out.push({
-      level: "warn", area: "Despachos", finance: true, title: `Venta bajo costo: ${m.name}`,
+      key: "below-cost", level: "warn", area: "Despachos", finance: true, title: `Venta bajo costo: ${m.name}`,
       detail: `${m.reference ?? ""} · ${fmtQty(m.qty)} a ${money(m.price)} (costo ${money(m.cost)})`, href: `/movements/${m.id}`,
     });
   }
   if (health && health.deadCount > 0) {
     out.push({
-      level: "info", area: "Inventario", finance: true, title: `${health.deadCount} ${health.deadCount === 1 ? "producto" : "productos"} sin venta en 90 días`,
+      key: "dead", level: "info", area: "Inventario", finance: true, title: `${health.deadCount} ${health.deadCount === 1 ? "producto" : "productos"} sin venta en 90 días`,
       detail: `${money(health.deadValue)} a costo quieto en bodega: considera promoción o liquidación`, href: "/abc",
     });
   }
   for (const c of arriving) {
     const lateEta = c.eta < today;
     out.push({
-      level: lateEta ? "warn" : "info", area: "Importaciones",
+      key: "arriving", level: lateEta ? "warn" : "info", area: "Importaciones",
       title: lateEta ? `Contenedor ${c.container} debía llegar el ${shortDay(c.eta)}` : `Contenedor ${c.container} llega ${c.eta === today ? "hoy" : `el ${shortDay(c.eta)}`}`,
       detail: lateEta ? "Sigue «en tránsito»: confirma con la naviera o marca la llegada" : "Prepara espacio en bodega y los documentos", href: `/imports/${c.id}`,
     });
@@ -123,33 +128,33 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
   for (const o of pos) {
     const lateP = o.expectedOn! < today;
     out.push({
-      level: lateP ? "warn" : "info", area: "Proveedores",
+      key: "po", level: lateP ? "warn" : "info", area: "Proveedores",
       title: lateP ? `${poLabel(o.id)} de ${o.supplier} está atrasada` : `${poLabel(o.id)} de ${o.supplier} llega ${o.expectedOn === today ? "hoy" : `el ${shortDay(o.expectedOn!)}`}`,
       detail: lateP ? `Debía llegar el ${shortDay(o.expectedOn!)}` : o.status === "partial" ? "Ya llegó una parte" : "Prepara la recepción", href: `/purchase-orders/${o.id}`,
     });
   }
   if (waiting > 0) {
     out.push({
-      level: "warn", area: "Inventario", finance: true, title: waiting === 1 ? "Un conteo físico espera tu aprobación" : `${waiting} conteos físicos esperan tu aprobación`,
+      key: "count-approve", level: "warn", area: "Inventario", finance: true, title: waiting === 1 ? "Un conteo físico espera tu aprobación" : `${waiting} conteos físicos esperan tu aprobación`,
       detail: "Revisa las diferencias y aprueba los ajustes", href: "/count",
     });
   }
   if (adj > 0) {
     out.push({
-      level: "warn", area: "Inventario", finance: true, title: adj === 1 ? "Un ajuste de bodega espera tu aprobación" : `${adj} ajustes de bodega esperan tu aprobación`,
+      key: "adj-approve", level: "warn", area: "Inventario", finance: true, title: adj === 1 ? "Un ajuste de bodega espera tu aprobación" : `${adj} ajustes de bodega esperan tu aprobación`,
       detail: "Superan el valor que bodega puede ajustar sola", href: "/adjustments",
     });
   }
   const lateCats = cycle.filter((r) => r.state === "late");
   if (lateCats.length) {
     out.push({
-      level: "info", area: "Inventario", title: lateCats.length === 1 ? `Toca contar ${lateCats[0].category}` : `Toca contar ${lateCats.length} categorías`,
+      key: "cycle", level: "info", area: "Inventario", title: lateCats.length === 1 ? `Toca contar ${lateCats[0].category}` : `Toca contar ${lateCats.length} categorías`,
       detail: lateCats.slice(0, 4).map((r) => r.category).join(", ") + (lateCats.length > 4 ? "…" : ""), href: "/count",
     });
   }
   if (rec && rec.pending > 0) {
     out.push({
-      level: "info", area: "Bancos", finance: true, title: `${rec.pending} movimientos del banco sin conciliar`,
+      key: "bank", level: "info", area: "Bancos", finance: true, title: `${rec.pending} movimientos del banco sin conciliar`,
       detail: `${money(rec.pending_amount)} por identificar${rec.oldest ? ` · desde ${rec.oldest}` : ""}`, href: "/reconcile",
     });
   }

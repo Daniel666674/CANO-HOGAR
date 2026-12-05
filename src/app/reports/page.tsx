@@ -1,5 +1,6 @@
 import { requireAdmin } from "@/lib/session";
 import { salesBySeller } from "@/lib/sales";
+import { getGoals } from "@/lib/home";
 import { ROLE_LABEL } from "@/lib/auth";
 import Link from "next/link";
 import { listStock, salesSummary, slowMovers, valuation } from "@/lib/inventory";
@@ -122,6 +123,8 @@ export default async function Reports({ searchParams }: { searchParams: SP }) {
 
   const months = lastMonths(12);
   const [sum, margins, slow, stock, trend, sellers] = await Promise.all([salesSummary(from, to), productMargins(from, to), slowMovers(60), listStock(), monthlyTrend(months), salesBySeller(from, to)]);
+  const goals = await getGoals();
+  const thisMonth = from === todayISO().slice(0, 8) + "01" && to === todayISO();
   const revenue = margins.reduce((s, r) => s + r.revenue, 0), margin = margins.reduce((s, r) => s + r.margin, 0);
   const salesUnits = margins.reduce((s, r) => s + r.units, 0);
   const top = margins.slice(0, 10);
@@ -182,8 +185,8 @@ export default async function Reports({ searchParams }: { searchParams: SP }) {
         <div className="card flush" style={{ marginBottom: 16 }}>
           <div className="card-head"><h2>Ventas por vendedor</h2><span className="muted small">Despachado en el periodo, según quién creó el pedido</span></div>
           <div className="table-wrap"><table>
-            <thead><tr><th>Persona</th><th className="num">Despachos</th><th className="num">Clientes</th><th className="num">Vendido</th></tr></thead>
-            <tbody>{sellers.map((r) => <tr key={r.user_id ?? 0}><td>{r.name}{r.role && <div className="muted small">{ROLE_LABEL[r.role as keyof typeof ROLE_LABEL] ?? r.role}</div>}</td><td className="num">{r.orders}</td><td className="num">{r.customers}</td><td className="num">{money(r.total)}</td></tr>)}</tbody>
+            <thead><tr><th>Persona</th><th className="num">Despachos</th><th className="num">Clientes</th><th className="num">Vendido</th><th className="num hide-sm">Meta mensual</th></tr></thead>
+            <tbody>{sellers.map((r) => <tr key={r.user_id ?? 0}><td>{r.name}{r.role && <div className="muted small">{ROLE_LABEL[r.role as keyof typeof ROLE_LABEL] ?? r.role}</div>}</td><td className="num">{r.orders}</td><td className="num">{r.customers}</td><td className="num">{money(r.total)}</td><td className="num hide-sm">{(() => { const g = r.user_id ? goals.byUser.get(r.user_id) : undefined; return g ? <>{money(g)}{thisMonth && <div className="muted small">{Math.round((r.total / g) * 100)} % cumplido</div>}</> : <span className="muted">—</span>; })()}</td></tr>)}</tbody>
           </table></div>
         </div>
       )}

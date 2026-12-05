@@ -97,6 +97,17 @@ count are not treated as real movements (two counts of the same shelf never adju
 - **Purchase orders** (national suppliers, `OC-00001`): created from Por reponer in one click or by hand, sent by WhatsApp, count as in transit, received in parts (never more than ordered), closed with shortfall or cancelled. Receipts are purchase movements with source `po`. Imported suppliers get a container instead.
 - **Alerts**: running out / time to order, sales below cost (last 7 days), dead stock, containers arriving this week or late, purchase orders due or late.
 
+## Home (Resumen)
+
+Role-aware, built around "what do I do today" (`src/lib/home.ts`, `src/app/page.tsx`):
+- **Para hoy**: the alerts (`src/lib/alerts.ts`, each with a `key`) grouped into one task per kind, plus orders waiting (→ picking) and today's close; worst first, each with its action button.
+- **¿Cómo va el mes?** (admin): dispatched sales this month vs. the same days of last month, margin, collected, 12-week bars, and the **monthly goal** (company and per salesperson, stored in `app_settings` as `goal:company` / `goal:user:<id>`) with the amount needed per remaining day and the month-end projection.
+- **Caja de los próximos 30 días** (admin): receivables by due date vs. import payables by due date and open purchase orders on their delivery date (estimated), by week, with overdue amounts apart.
+- **Clientes por llamar** (overdue, by amount) and **clientes dormidos** (≥3 purchase days, silent for more than twice their usual gap and ≥14 days, nothing pending), both with WhatsApp buttons.
+- **Best sellers at risk**: urgent products ranked by sales lost while a new order arrives (on hand + in transit vs. lead time).
+- **Operación de hoy**: dispatch queue with "Alistar" for all, dispatched today vs. 30-day average, arrivals this week.
+- Salesperson: own month and goal, own quiet customers and overdue customers, availability of their best sellers, their orders.
+
 ## Warehouse operation
 
 - **Bins** (`product_bins`): one shelf code per product and warehouse (e.g. `A-03-2`), set on the product page or the scanner. Sorting is natural (`A-2` before `A-10`).
