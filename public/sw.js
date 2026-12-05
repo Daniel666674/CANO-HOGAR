@@ -1,10 +1,10 @@
 // Cano Hogar service worker.
 // Pages and data are never cached (stock and balances must always be live, and they are private):
 // navigations go to the network and fall back to an offline page. Only static files are cached.
-const VERSION = "v1";
+const VERSION = "v2";
 const STATIC = `cano-static-${VERSION}`;
 const OFFLINE = "/offline.html";
-const PRECACHE = [OFFLINE, "/icons/icon-192.png", "/brand/mono.jpg"];
+const PRECACHE = [OFFLINE, "/icons/icon-192.png", "/brand/mono.jpg", "/brand/logo-gold.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(STATIC).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));

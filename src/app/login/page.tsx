@@ -83,7 +83,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   return (
     <div className="login">
       <div className="login-card">
-        <img src="/brand/logo.jpg" alt="Cano Hogar, lencería de hogar" className="login-logo" />
+        <div className="login-logo"><img src="/brand/logo-gold.png" alt="Cano Hogar, lencería de hogar" /></div>
         <div className="login-form">
           {pending ? (
             <>

@@ -28,7 +28,7 @@ export default async function Remision({ params, searchParams }: { params: Promi
         <PrintButton label="Imprimir remisión" />
       </div>
       <header className="doc-head">
-        <img src="/brand/logo.jpg" alt="Cano Hogar" className="doc-logo" />
+        <img src="/brand/logo-gold.png" alt="Cano Hogar" className="doc-logo" />
         <div className="doc-title">
           <h1>Remisión {remisionLabel(o.remisionNumber)}</h1>
           <div>{o.dispatchedAt ? dateTime(o.dispatchedAt) : ""}</div>
