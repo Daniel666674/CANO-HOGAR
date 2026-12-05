@@ -69,6 +69,7 @@ export const suppliers = pgTable("suppliers", {
   paymentTerms: text("payment_terms"), // "30% anticipo, 70% contra copia del BL"
   depositPct: integer("deposit_pct"),  // usual deposit, used to plan the payments of a new container
   bankInfo: text("bank_info"),
+  leadTimeDays: integer("lead_time_days"), // days from ordering to having the goods in the warehouse (null = estimate)
 });
 
 export const products = pgTable("products", {
@@ -431,6 +432,38 @@ export const adjustmentRequests = pgTable("adjustment_requests", {
   reviewNote: text("review_note"),
   movementId: integer("movement_id").references(() => stockMovements.id),
 }, (t) => [index("adjustment_requests_status_idx").on(t.status), check("adjustment_request_qty_nonzero", sql`${t.qty} <> 0`)]);
+
+/* ───────────── National purchase orders ───────────── */
+
+// open: nothing received yet · partial: some received · closed: done (all received, or closed with a shortfall) · cancelled
+export const poStatus = pgEnum("po_status", ["open", "partial", "closed", "cancelled"]);
+export const purchaseOrders = pgTable("purchase_orders", {
+  id: serial("id").primaryKey(),
+  supplierId: integer("supplier_id").notNull().references(() => suppliers.id),
+  locationId: integer("location_id").notNull().references(() => locations.id), // where it is delivered
+  status: poStatus("status").notNull().default("open"),
+  expectedOn: date("expected_on", { mode: "string" }),
+  supplierRef: text("supplier_ref"), // their quote / invoice number
+  notes: text("notes"),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  firstReceivedAt: timestamp("first_received_at"),
+  closedAt: timestamp("closed_at"),
+  closeNote: text("close_note"),
+}, (t) => [index("purchase_orders_status_idx").on(t.status)]);
+
+export const purchaseOrderLines = pgTable("purchase_order_lines", {
+  id: serial("id").primaryKey(),
+  poId: integer("po_id").notNull().references(() => purchaseOrders.id),
+  productId: integer("product_id").notNull().references(() => products.id),
+  qtyOrdered: qty("qty_ordered").notNull(),
+  qtyReceived: qty("qty_received").notNull().default(0),
+  unitCostCents: integer("unit_cost_cents"), // agreed cost per unit (null = the product's current cost)
+}, (t) => [
+  index("po_lines_po_idx").on(t.poId), uniqueIndex("po_lines_unique").on(t.poId, t.productId),
+  check("po_line_qty_positive", sql`${t.qtyOrdered} > 0`), check("po_line_received_ok", sql`${t.qtyReceived} >= 0`),
+]);
+export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
 
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;

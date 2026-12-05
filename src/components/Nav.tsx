@@ -42,7 +42,7 @@ const GROUPS: { title?: string; links: NavItem[] }[] = [
   { title: "Ventas", links: [["/orders", "Pedidos", "doc"], ["/customers", "Clientes", "people"], ["/receivables", "Cartera", "wallet"], ["/payments", "Pagos", "coins"], ["/reconcile", "Conciliación", "bank"]] },
   { title: "Inventario", links: [["/products", "Productos", "box"], ["/categories", "Categorías", "layers"], ["/stock", "Existencias por bodega", "grid"], ["/labels", "Etiquetas", "barcode"]] },
   { title: "Operaciones", links: [["/movements", "Movimientos", "swap"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"]] },
-  { title: "Abastecimiento", links: [["/imports", "Importaciones", "ship"], ["/payables", "Cuentas por pagar", "invoice"], ["/reorder", "Por reponer", "alert"], ["/suppliers", "Proveedores", "truck"]] },
+  { title: "Abastecimiento", links: [["/imports", "Importaciones", "ship"], ["/payables", "Cuentas por pagar", "invoice"], ["/reorder", "Por reponer", "alert"], ["/purchase-orders", "Órdenes de compra", "cart"], ["/suppliers", "Proveedores", "truck"]] },
   { title: "Análisis", links: [["/reports", "Reportes", "chart"], ["/abc", "Análisis ABC", "trend"], ["/pricing", "Precios y márgenes", "percent"]] },
   { title: "Administración", links: [["/locations", "Bodegas", "pin"], ["/users", "Usuarios", "user"], ["/data", "Respaldo y datos", "db"], ["/scanner", "Probar lector", "barcode"], ["/help", "Ayuda", "help"]] },
 ];

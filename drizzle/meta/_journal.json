@@ -99,6 +99,13 @@
       "when": 1796468433451,
       "tag": "0013_control_exactitud",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796491621055,
+      "tag": "0014_abastecimiento",
+      "breakpoints": true
     }
   ]
 }

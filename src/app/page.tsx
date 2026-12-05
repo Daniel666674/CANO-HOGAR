@@ -1,14 +1,15 @@
 import { unitShort } from "@/lib/units";
 import Link from "next/link";
-import { dailySeries, listStock, movementsPage, salesSummary, stockStatus } from "@/lib/inventory";
+import { dailySeries, listStock, movementsPage, salesSummary } from "@/lib/inventory";
 import { dateTime, int, money, todayISO, fmtQty } from "@/lib/format";
-import { Empty, Flash, FlowChart, MoveTags, PageHead, Qty, StockPill, TypePill } from "@/components/ui";
+import { Empty, Flash, FlowChart, MoveTags, PageHead, Qty, TypePill } from "@/components/ui";
 import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { one, type SP } from "@/lib/params";
 import { listOrders, orderLabel, salesOverview } from "@/lib/sales";
 import { listShipments } from "@/lib/imports";
 import { pendingAdjustments, warehouseHealth } from "@/lib/control";
 import { cycleSchedule } from "@/lib/counts";
+import { replenishment } from "@/lib/replenish";
 
 export const dynamic = "force-dynamic";
 
@@ -22,13 +23,15 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
     listStock(), dailySeries(14), movementsPage({ pageSize: 8 }), salesSummary(monthStart, todayISO()), salesOverview(),
     listOrders({ status: "confirmed", limit: 6 }), listShipments({ status: "open" }), warehouseHealth(), pendingAdjustments(), cycleSchedule(),
   ]);
+  const toOrder = (await replenishment()).filter((p) => p.suggest > 0)
+    .sort((a, b) => (a.state === "urgent" ? 0 : 1) - (b.state === "urgent" ? 0 : 1) || (a.daysLeft ?? 9999) - (b.daysLeft ?? 9999));
   const cycleLate = cycle.filter((r) => r.state === "late").length;
   const docsDue = ships.filter((s) => s.clock.state === "late" || s.clock.state === "soon");
   const active = stock.filter((p) => p.active);
   const cost = active.reduce((s, p) => s + p.qty * p.costCents, 0);
   const retail = active.reduce((s, p) => s + p.qty * p.priceCents, 0);
-  const alerts = active.filter((p) => stockStatus(p) !== "ok").sort((a, b) => a.qty - b.qty);
-  const out = alerts.filter((p) => p.qty <= 0).length;
+  const alerts = toOrder;
+  const out = toOrder.filter((p) => p.state === "urgent").length;
   const margin = month.revenue - month.cogs;
   const inQty = series.reduce((s, d) => s + d.in, 0), outQty = series.reduce((s, d) => s + d.out, 0);
 
@@ -65,7 +68,7 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
         <div className="stat"><span>Productos activos</span><b>{int(active.length)}</b><small>{int(active.filter((p) => p.qty > 0).length)} con existencias</small></div>
         {fin ? <div className="stat"><span>Valor a costo</span><b>{money(cost)}</b><small>Venta potencial {money(retail)}</small></div>
           : <div className="stat"><span>Entradas · 14 días</span><b>{fmtQty(inQty)}</b><small>suma de metros, kilos y unidades</small></div>}
-        <div className={"stat" + (alerts.length ? " warn" : " good")}><span>Por reponer</span><b>{alerts.length}</b><small>{out} agotados</small></div>
+        <Link href="/reorder" className={"stat link" + (out ? " bad" : alerts.length ? " warn" : " good")}><span>Por reponer</span><b>{alerts.length}</b><small>{out ? `${out} urgentes: se agotan antes del próximo pedido` : "ninguno urgente"}</small></Link>
         {fin ? <div className="stat"><span>Ventas del mes</span><b>{money(month.revenue)}</b><small>Margen {money(margin)}{month.revenue > 0 ? ` (${Math.round((margin / month.revenue) * 100)}%)` : ""}</small></div>
           : <div className="stat"><span>Salidas · 14 días</span><b>{fmtQty(outQty)}</b><small>suma de metros, kilos y unidades</small></div>}
       </div>
@@ -94,13 +97,15 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
         </div>
 
         <div className="card flush">
-          <div className="card-head"><h2>Por reponer</h2><Link className="small" href="/products?f=low">Ver todos</Link></div>
-          {alerts.length === 0 ? <Empty title="Todo en orden">Ningún producto bajo su mínimo.</Empty> : (
+          <div className="card-head"><h2>Por reponer</h2><Link className="small" href="/reorder">Ver todos</Link></div>
+          {alerts.length === 0 ? <Empty title="Todo en orden">Con lo que hay y lo que viene alcanza hasta el próximo pedido.</Empty> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Producto</th><th className="num">Stock</th><th className="num">Mín.</th><th /></tr></thead>
+              <thead><tr><th>Producto</th><th className="num">Disponible</th><th>Se agota</th><th className="num">Pedir</th></tr></thead>
               <tbody>{alerts.slice(0, 7).map((p) => (
-                <tr key={p.id}><td><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.supplierName ? ` · ${p.supplierName}` : ""}</div></td>
-                  <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td><td className="num">{fmtQty(p.reorderPoint)}</td><td><StockPill status={stockStatus(p)} /></td></tr>
+                <tr key={p.id}><td className="prod"><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.supplierName ? ` · ${p.supplierName}` : ""}</div></td>
+                  <td className="num">{fmtQty(p.available)} {unitShort(p.unit)}</td>
+                  <td>{p.daysLeft == null ? <span className="muted">—</span> : <span className={"pill " + (p.state === "urgent" ? "out" : "low")}>{p.daysLeft === 0 ? "Agotado" : `${p.daysLeft} días`}</span>}</td>
+                  <td className="num"><b>{fmtQty(p.suggest)}</b></td></tr>
               ))}</tbody>
             </table></div>
           )}

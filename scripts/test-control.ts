@@ -118,7 +118,7 @@ async function main() {
   const ship = await createShipment({ container: "CTLU " + tag, locationId: loc.id, userId: admin.id });
   await db.insert(shipmentLines).values({ shipmentId: ship, productId: q.id, qtyExpected: 300 });
   const av = await availability();
-  assert.deepEqual(av({ id: q.id, qty: 50 }), { reserved: 7, available: 43, transit: 300 });
+  assert.deepEqual(av({ id: q.id, qty: 50 }), { reserved: 7, available: 43, transit: 300, transitShip: 300, transitPo: 0 });
   assert.ok(oid2 > 0);
   console.log("availability OK");
 

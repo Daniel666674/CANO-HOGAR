@@ -21,7 +21,8 @@ export async function decideAdjustment(formData: FormData) {
 
 export async function saveSettings(formData: FormData) {
   const me = await requireAdmin();
-  const back = String(formData.get("back") ?? "/adjustments") === "/count" ? "/count" : "/adjustments";
+  const b = String(formData.get("back") ?? "");
+  const back = ["/count", "/reorder"].includes(b) ? b : "/adjustments";
   await run(back, "Reglas guardadas.", async () => {
     for (const k of Object.keys(SETTINGS) as SettingKey[]) {
       const raw = formData.get(k);

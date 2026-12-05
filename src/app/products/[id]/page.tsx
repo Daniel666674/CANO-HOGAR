@@ -14,6 +14,8 @@ import { products } from "@/db/schema";
 import { getProduct, listLocations, listSuppliers, movementsPage, stockByLocation, stockStatus } from "@/lib/inventory";
 import { productSchema, toRow } from "@/lib/product-form";
 import { availability } from "@/lib/availability";
+import { replenishment } from "@/lib/replenish";
+import { shortDay } from "@/lib/format";
 import { dateTime, int, money, fmtQty } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead, Qty, StockPill, TypePill } from "@/components/ui";
@@ -87,6 +89,8 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const fin = seesFinance(await currentUser());
   const [locs, allLocs, suppliers, hist, packs, av] = await Promise.all([stockByLocation(id), listLocations(), listSuppliers(), movementsPage({ productId: id, pageSize: 30 }), packsOf(id), availability()]);
   const a = av(p);
+  const r = (await replenishment()).find((x) => x.id === id);
+  const me = await currentUser();
   const whole = !allowsDecimals(p.unit);
   const unitCode = p.barcode ?? p.sku;
   const activeP = packs.filter((k) => k.active);
@@ -109,7 +113,15 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         <div className={"stat" + (a.available < 0 ? " bad" : "")}><span>Disponible para vender</span><b>{fmtQty(a.available)} {unitShort(p.unit)}</b><small>{a.reserved ? `${fmtQty(a.reserved)} apartados en pedidos` : "Nada apartado"}{a.transit ? ` · +${fmtQty(a.transit)} en camino` : ""}</small></div>
         {fin && <div className="stat"><span>Valor a costo</span><b>{money(p.qty * p.costCents)}</b><small>Costo unitario {money(p.costCents)}</small></div>}
         {fin && <div className="stat"><span>Precio de venta</span><b>{money(p.priceCents)}</b><small>{margin == null ? "Sin precio" : `Margen ${Math.round(margin * 100)}% · ${money(p.priceCents - p.costCents)} por ${unitShort(p.unit)}`}</small></div>}
-        <div className="stat"><span>Proveedor</span><b style={{ fontSize: 18 }}>{p.supplierName ?? "—"}</b><small><Link href="/suppliers">Ver proveedores</Link></small></div>
+        {r && r.state !== "idle" && (
+          <div className={"stat" + (r.state === "urgent" ? " bad" : r.state === "order" ? " warn" : "")} title="Promedio de venta de los últimos 90 días y tiempo de entrega del proveedor">
+            <span>Reposición</span>
+            <b style={{ fontSize: 18 }}>{r.daysLeft == null ? "Sin ventas" : r.daysLeft === 0 ? "Agotado" : `Se agota ${shortDay(r.stockoutOn!)}`}</b>
+            <small>{r.daily ? `Vende ${fmtQty(r.daily)}/día · ` : ""}pedir al llegar a {fmtQty(r.reorderLevel)}{r.suggest ? <> · <b>pedir {fmtQty(r.suggest)}</b></> : ""}
+              {r.suggest > 0 && me?.role === "admin" && r.national && p.supplierId ? <> · <Link href={`/purchase-orders/new?product=${id}`}>Crear orden</Link></> : null}</small>
+          </div>
+        )}
+        <div className="stat"><span>Proveedor</span><b style={{ fontSize: 18 }}>{p.supplierName ?? "—"}</b><small>{p.supplierId ? <Link href={`/suppliers/${p.supplierId}`}>Ver proveedor</Link> : <Link href="/suppliers">Ver proveedores</Link>}</small></div>
       </div>
 
       <div className="grid2" style={{ marginBottom: 16 }}>

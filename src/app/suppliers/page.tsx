@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { supplierMetrics } from "@/lib/replenish";
 import { currentUser, requireUser, seesFinance } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
@@ -32,7 +33,7 @@ export default async function Suppliers({ searchParams }: { searchParams: SP }) 
   const fin = seesFinance(await currentUser());
   const sp = await searchParams;
   const kind = KINDS.find(([k]) => k === one(sp.k))?.[0];
-  const [list, stock, owed] = await Promise.all([listSuppliers(true), listStock(), fin ? payables() : Promise.resolve(null)]);
+  const [list, stock, owed, metrics] = await Promise.all([listSuppliers(true), listStock(), fin ? payables() : Promise.resolve(null), supplierMetrics()]);
   const shown = list.filter((s) => !kind || s.kind === kind);
   const debt = new Map<number, { cop: number; usd: number; late: number; n: number }>();
   for (const r of owed?.rows ?? []) {
@@ -56,7 +57,7 @@ export default async function Suppliers({ searchParams }: { searchParams: SP }) 
       {shown.length === 0 ? <div className="card"><Empty title="Aún no hay proveedores" /></div> : (
         <div className="card flush">
           <div className="table-wrap"><table>
-            <thead><tr><th>Proveedor</th><th className="hide-sm">Contacto</th><th className="hide-sm">Condiciones</th>{fin && <th className="num">Por pagar</th>}<th className="num">Productos</th></tr></thead>
+            <thead><tr><th>Proveedor</th><th className="hide-sm">Contacto</th><th className="hide-sm">Condiciones</th><th className="num hide-sm" title="Días de entrega · % de lo pedido que llegó">Entrega</th>{fin && <th className="num">Por pagar</th>}<th className="num">Productos</th></tr></thead>
             <tbody>{shown.map((s) => {
               const items = stock.filter((p) => p.supplierId === s.id && p.active);
               const low = items.filter((p) => stockStatus(p) !== "ok").length;
@@ -67,6 +68,7 @@ export default async function Suppliers({ searchParams }: { searchParams: SP }) 
                     <div className="muted small">{SUPPLIER_KINDS[s.kind as keyof typeof SUPPLIER_KINDS] ?? s.kind}{s.country ? ` · ${s.country}` : ""}{!s.active ? " · inactivo" : ""}</div></td>
                   <td className="hide-sm">{s.contactName ?? "—"}<div className="muted small">{[s.phone, s.email].filter(Boolean).join(" · ")}</div></td>
                   <td className="hide-sm wrap">{s.paymentTerms ?? <span className="muted">—</span>}<div className="muted small">Factura en {s.currency === "USD" ? "dólares" : "pesos"}</div></td>
+                  <td className="num hide-sm">{(() => { const m = metrics.get(s.id); const lead = s.leadTimeDays ?? m?.leadDays; return <>{lead != null ? `${lead} d` : <span className="muted">—</span>}{m?.fillRate != null && <div className="muted small">cumple {Math.round(m.fillRate)}%</div>}</>; })()}</td>
                   {fin && <td className="num">{d ? <><b>{money(d.cop)}</b>{d.usd > 0 && <div className="muted small">{usd(d.usd)}</div>}{d.late > 0 && <div><span className="pill out">Vencido {money(d.late)}</span></div>}</> : <span className="muted">—</span>}</td>}
                   <td className="num">{items.length || "—"}{low > 0 && <div><span className="pill low">{low} por pedir</span></div>}</td>
                 </tr>

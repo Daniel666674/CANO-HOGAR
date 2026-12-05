@@ -77,11 +77,21 @@ count are not treated as real movements (two counts of the same shelf never adju
 
 ## Inventory control
 
-- **Available / reserved / in transit**: Productos, Existencias, the product page and the scanner show stock, what confirmed orders reserve, what is left to sell, and what containers in transit or in port bring.
+- **Available / reserved / in transit**: Productos, Existencias, the product page and the scanner show stock, what confirmed orders reserve, what is left to sell, and what containers in transit or in port and open purchase orders bring.
 - **Adjustments need a reason** (daño, pérdida o robo, muestra, uso interno, diferencia de conteo, corrección, sobrante). A warehouse user's adjustment worth more than the approval limit (default $500.000 at cost, *Ajustes y mermas → Reglas de control*) waits for an administrator. Ajustes shows shrinkage by reason and by person.
 - **Undo a movement**: an administrator opens a movement (tap its date) and reverses it with a reason. The opposite movement is linked to the original (`reverses_id`), a transfer is undone in both warehouses, and the average cost is restored. Sales, container receipts and count adjustments are corrected where they came from.
 - **Cycle counting**: counts can cover one category. *Conteo físico* lists what is due (ABC class by 90-day sales: A every 30 days, B 60, C 90). Differences above the recount % must be confirmed as recounted before approval; each approved count stores its accuracy.
 - **Warehouse health** on the dashboard: turnover, days of stock, count accuracy, shrinkage this month, dead stock (no sale in 90 days).
+
+## Smart replenishment and purchase orders
+
+- **Por reponer** suggests what to order from real sales: daily sales over the last 90 days (shorter for new products), the supplier's lead time and what is already on the way (containers in transit or port plus open purchase orders).
+  - reorder level = daily sales × (lead time + safety days), never below the product's manual minimum
+  - order up to = reorder level + daily sales × cover days (defaults: 15 safety, 60 cover; *Por reponer → Cómo se calcula*)
+  - the suggestion is rounded up to whole packs; **urgent** means it runs out before a new order would arrive
+- **Lead time**: set per supplier (*Días de entrega*); otherwise the average of its real deliveries; otherwise 15 days national, 75 days imported. The supplier page shows lead time, fill rate and late deliveries.
+- **Purchase orders** (national suppliers, `OC-00001`): created from Por reponer in one click or by hand, sent by WhatsApp, count as in transit, received in parts (never more than ordered), closed with shortfall or cancelled. Receipts are purchase movements with source `po`. Imported suppliers get a container instead.
+- **Alerts**: running out / time to order, sales below cost (last 7 days), dead stock, containers arriving this week or late, purchase orders due or late.
 
 ## Documents by WhatsApp
 `/d/<token>` serves a PDF (remisión, order confirmation or account statement, `src/lib/documents.ts`, pdf-lib) without

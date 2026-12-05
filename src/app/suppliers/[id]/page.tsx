@@ -4,7 +4,8 @@ import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { importCosts, shipments, suppliers } from "@/db/schema";
 import { currentUser, requireUser, seesFinance } from "@/lib/session";
-import { listStock, stockStatus, suggestOrder } from "@/lib/inventory";
+import { defaultLeadDays, replenishment, supplierMetrics } from "@/lib/replenish";
+import { PO_STATUS_LABEL, listPurchaseOrders, poLabel } from "@/lib/purchase-orders";
 import { payables, recentPayments } from "@/lib/import-finance";
 import { SUPPLIER_KINDS, conceptLabel, fxFmt, inCurrency, usd } from "@/lib/import-costing";
 import { supplierRow, supplierSchema } from "@/lib/supplier-form";
@@ -56,11 +57,14 @@ export default async function SupplierPage({ params, searchParams }: { params: P
     .from(shipments).where(and(sql`${shipments.status} <> 'cancelled'`, or(eq(shipments.supplierId, id),
       sql`exists (select 1 from ${importCosts} c where c.shipment_id = ${shipments.id} and c.supplier_id = ${id} and c.voided_at is null)`)))
     .orderBy(desc(shipments.id));
-  const [stock, owed, paid, totals] = await Promise.all([
-    listStock(), fin ? payables({ supplierId: id }) : Promise.resolve(null), fin ? recentPayments(20, id) : Promise.resolve([]),
+  const [stock, owed, paid, totals, metrics, pos] = await Promise.all([
+    replenishment(), fin ? payables({ supplierId: id }) : Promise.resolve(null), fin ? recentPayments(20, id) : Promise.resolve([]),
     fin ? db.select({ currency: importCosts.currency, n: sql<number>`coalesce(sum(${importCosts.amountCents}), 0)::float8` }).from(importCosts)
       .where(and(eq(importCosts.supplierId, id), isNull(importCosts.voidedAt))).groupBy(importCosts.currency) : Promise.resolve([]),
+    supplierMetrics(), listPurchaseOrders({ supplierId: id, limit: 10 }),
   ]);
+  const m = metrics.get(id);
+  const lead = s.leadTimeDays ?? m?.leadDays ?? defaultLeadDays(s);
   const items = stock.filter((p) => p.supplierId === id && p.active);
   const rows = owed?.rows ?? [];
   const owedCop = rows.reduce((t, r) => t + (r.status.copPending ?? 0), 0);
@@ -90,6 +94,12 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         </div>
       )}
 
+      <div className="stats">
+        <div className="stat" title="Días desde que se pide hasta que llega a bodega"><span>Tiempo de entrega</span><b>{lead} días</b><small>{s.leadTimeDays != null ? `fijado${m?.leadDays != null ? ` · real ${m.leadDays} días` : ""}` : m?.leadDays != null ? "promedio real de sus entregas" : "estimado: fíjalo en «Editar proveedor»"}</small></div>
+        <div className={"stat" + (m?.fillRate == null ? "" : m.fillRate >= 95 ? " good" : m.fillRate >= 85 ? " warn" : " bad")} title="Cuánto de lo pedido llegó"><span>Cumplimiento</span><b>{m?.fillRate == null ? "—" : `${Math.round(m.fillRate)}%`}</b><small>{m ? `${m.orders} entregas en 12 meses` : "sin entregas en 12 meses"}</small></div>
+        <div className={"stat" + (m?.late ? " warn" : "")}><span>Entregas tarde</span><b>{m?.late ?? 0}</b><small>órdenes de compra después de la fecha</small></div>
+      </div>
+
       <div className="grid2" style={{ marginBottom: 16 }}>
         <div className="card">
           <h2>Datos</h2>
@@ -97,6 +107,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
             <dt>Contacto</dt><dd>{s.contactName ?? "—"}</dd>
             <dt>Teléfono</dt><dd>{s.phone ?? "—"}</dd>
             <dt>Correo</dt><dd>{s.email ? <a href={`mailto:${s.email}`}>{s.email}</a> : "—"}</dd>
+            <dt>Días de entrega</dt><dd>{s.leadTimeDays ?? "—"}</dd>
             <dt>Factura en</dt><dd>{s.currency === "USD" ? "Dólares (US$)" : "Pesos"}</dd>
             {fin && <><dt>Condiciones de pago</dt><dd>{s.paymentTerms ?? "—"}{s.depositPct != null ? ` (anticipo ${s.depositPct}%)` : ""}</dd></>}
             {fin && <><dt>Datos bancarios</dt><dd className="wrap">{s.bankInfo ?? "—"}</dd></>}
@@ -148,15 +159,29 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         </div>
       )}
 
+      {pos.length > 0 && (
+        <div className="card flush" style={{ marginBottom: 16 }}>
+          <div className="card-head"><h2>Órdenes de compra</h2><Link className="small" href={`/purchase-orders/new?supplier=${id}`}>Nueva orden</Link></div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Orden</th><th>Estado</th><th className="num">Recibido</th><th>Entrega</th></tr></thead>
+            <tbody>{pos.map((o) => (
+              <tr key={o.id}><td><Link className="row" href={`/purchase-orders/${o.id}`}>{poLabel(o.id)}</Link></td><td>{PO_STATUS_LABEL[o.status]}</td>
+                <td className="num">{Math.round(o.progress * 100)}%</td><td>{o.expectedOn ? shortDate(o.expectedOn) : "—"}</td></tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
+
       {items.length > 0 && (
         <div className="card flush" style={{ marginBottom: 16 }}>
-          <div className="card-head"><h2>Productos que surte</h2></div>
+          <div className="card-head"><h2>Productos que surte</h2><Link className="small" href="/reorder">Por reponer →</Link></div>
           <div className="table-wrap"><table>
-            <thead><tr><th>Producto</th><th className="num">Stock</th><th className="num">Mínimo</th><th className="num">Sugerido pedir</th></tr></thead>
+            <thead><tr><th>Producto</th><th className="num">Disponible</th><th className="num hide-sm">En camino</th><th className="num hide-sm">Venta/día</th><th className="num">Sugerido pedir</th></tr></thead>
             <tbody>{items.map((p) => (
-              <tr key={p.id}><td><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}</div></td>
-                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td><td className="num">{fmtQty(p.reorderPoint)}</td>
-                <td className="num">{stockStatus(p) !== "ok" ? <b>{fmtQty(suggestOrder(p))}</b> : "—"}</td></tr>
+              <tr key={p.id}><td className="prod"><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}</div></td>
+                <td className="num">{fmtQty(p.available)} {unitShort(p.unit)}</td><td className="num hide-sm">{p.transit ? `+${fmtQty(p.transit)}` : "—"}</td>
+                <td className="num hide-sm">{p.daily ? fmtQty(p.daily) : "—"}</td>
+                <td className="num">{p.suggest ? <b>{fmtQty(p.suggest)}</b> : "—"}</td></tr>
             ))}</tbody>
           </table></div>
         </div>

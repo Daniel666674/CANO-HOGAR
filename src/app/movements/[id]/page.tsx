@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 const SOURCE_LABEL: Record<string, string> = {
   manual: "Registrado a mano (formulario o escáner)", order: "Pedido / remisión", import: "Recepción de contenedor",
-  count: "Conteo físico aprobado", reversal: "Anulación de otro movimiento",
+  count: "Conteo físico aprobado", reversal: "Anulación de otro movimiento", po: "Recepción de orden de compra",
 };
 
 async function reverse(formData: FormData) {

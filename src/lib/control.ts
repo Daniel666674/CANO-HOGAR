@@ -18,6 +18,10 @@ export const SETTINGS = {
   adjust_approval_pesos: { label: "Ajustes de bodega que necesitan aprobación desde (pesos, a costo)", def: 500_000 },
   /** A counted product whose difference is above this % of the system quantity should be recounted before approving. */
   recount_pct: { label: "Pedir reconteo si la diferencia supera (%)", def: 10 },
+  /** Extra days of sales kept as a cushion against delays and sales spikes. */
+  safety_days: { label: "Stock de seguridad (días de venta)", def: 15 },
+  /** How many days of sales an order should cover once it arrives. */
+  cover_days: { label: "Cada pedido debe cubrir (días de venta)", def: 60 },
 } as const;
 export type SettingKey = keyof typeof SETTINGS;
 
@@ -35,6 +39,7 @@ export async function getSettings(): Promise<Record<SettingKey, number>> {
 export async function setSetting(key: SettingKey, value: number, userId: number) {
   if (!(key in SETTINGS)) throw new InventoryError("Ajuste desconocido.");
   if (!Number.isFinite(value) || value < 0) throw new InventoryError("Escribe un número válido (0 o más).");
+  if ((key === "safety_days" || key === "cover_days") && (!Number.isInteger(value) || value > 365)) throw new InventoryError("Los días van de 0 a 365 (número entero).");
   if (key === "recount_pct" && value > 100) throw new InventoryError("El porcentaje va de 0 a 100.");
   await db.insert(appSettings).values({ key, value: String(value), updatedBy: userId })
     .onConflictDoUpdate({ target: appSettings.key, set: { value: String(value), updatedBy: userId, updatedAt: new Date() } });
@@ -128,6 +133,7 @@ export function cannotReverse(m: { type: string; source: string; reversesId: num
   if (m.reversesId) return "Este movimiento ya es una anulación.";
   if (m.reversedBy) return "Este movimiento ya fue anulado.";
   if (m.type === "sale" || m.source === "order") return "Viene de un pedido: se corrige desde el pedido («Anular despacho»).";
+  if (m.source === "po") return "Viene de recibir una orden de compra: se corrige con un ajuste.";
   if (m.source === "import") return "Viene de recibir un contenedor: se corrige con un ajuste.";
   if (m.source === "count") return "Viene de un conteo aprobado: se corrige con otro conteo o un ajuste.";
   return null;

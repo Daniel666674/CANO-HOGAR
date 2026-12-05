@@ -5,11 +5,13 @@ import { orders } from "@/db/schema";
 import { docAlerts } from "@/lib/imports";
 import { payableAlerts } from "@/lib/import-finance";
 import { inCurrency } from "@/lib/import-costing";
-import { listStock, stockStatus } from "@/lib/inventory";
 import { openReceivables, orderLabel, remisionLabel } from "@/lib/sales";
 import { reconcileSummary } from "@/lib/reconcile";
 import { countsWaiting, cycleSchedule } from "@/lib/counts";
-import { pendingAdjustments } from "@/lib/control";
+import { pendingAdjustments, warehouseHealth } from "@/lib/control";
+import { replenishment } from "@/lib/replenish";
+import { poDue, poLabel } from "@/lib/purchase-orders";
+import { todayISO, shortDay } from "@/lib/format";
 import { money, fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 
@@ -26,8 +28,9 @@ export interface Alert {
 const RANK = { bad: 0, warn: 1, info: 2 };
 
 export async function alerts(finance: boolean): Promise<Alert[]> {
-  const [docs, recv, stock, rec, late, waiting, pay, adj, cycle] = await Promise.all([
-    docAlerts(), finance ? openReceivables() : Promise.resolve([]), listStock(),
+  const today = todayISO();
+  const [docs, recv, stock, rec, late, waiting, pay, adj, cycle, health, below, arriving, pos] = await Promise.all([
+    docAlerts(), finance ? openReceivables() : Promise.resolve([]), replenishment(),
     finance ? reconcileSummary() : Promise.resolve(null),
     db.execute<{ id: number; customer: string; days: number }>(sql`
       select o.id, c.name as customer, ((now() at time zone 'America/Bogota')::date - (o.created_at at time zone 'UTC' at time zone 'America/Bogota')::date)::int as days
@@ -37,6 +40,19 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
     finance ? payableAlerts() : Promise.resolve([]),
     finance ? pendingAdjustments() : Promise.resolve(0),
     cycleSchedule(),
+    finance ? warehouseHealth() : Promise.resolve(null),
+    // Sales below cost in the last 7 days.
+    finance ? db.execute<{ id: number; product_id: number; name: string; reference: string | null; price: number; cost: number; qty: number }>(sql`
+      select m.id, m.product_id, p.name, m.reference, m.unit_price_cents as price, m.unit_cost_cents as cost, -m.qty_change::float8 as qty
+      from stock_movements m join products p on p.id = m.product_id
+      where m.type = 'sale' and m.created_at >= now() - interval '7 days' and m.unit_price_cents < m.unit_cost_cents
+        and not exists (select 1 from stock_movements r where r.reverses_id = m.id)
+      order by m.id desc limit 20`) : Promise.resolve([]),
+    // Containers on the water arriving this week (or past their ETA).
+    db.execute<{ id: number; container: string; eta: string }>(sql`
+      select id, container, to_char(eta, 'YYYY-MM-DD') as eta from shipments
+      where status = 'transit' and eta is not null and eta <= ${today}::date + 7 order by eta`),
+    poDue(today),
   ]);
   const out: Alert[] = [];
   for (const s of docs) {
@@ -63,10 +79,41 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
   for (const o of late) {
     out.push({ level: "warn", area: "Despachos", title: `${orderLabel(o.id)} lleva ${o.days} días sin despachar`, detail: o.customer, href: `/orders/${o.id}` });
   }
-  for (const p of stock.filter((x) => x.active && stockStatus(x) !== "ok")) {
+  for (const p of stock.filter((x) => x.suggest > 0)) {
+    const out0 = p.available <= 0;
     out.push({
-      level: p.qty <= 0 ? "warn" : "info", area: "Inventario", title: p.qty <= 0 ? `${p.name} agotado` : `${p.name} bajo el mínimo`,
-      detail: `Quedan ${fmtQty(p.qty)} ${unitShort(p.unit)} · mínimo ${fmtQty(p.reorderPoint)}`, href: `/products/${p.id}`,
+      level: p.state === "urgent" ? "warn" : "info", area: "Inventario",
+      title: out0 ? `${p.name} agotado` : p.state === "urgent" ? `${p.name} se agota en ${p.daysLeft} ${p.daysLeft === 1 ? "día" : "días"}` : `${p.name}: toca pedir`,
+      detail: `Disponible ${fmtQty(p.available)} ${unitShort(p.unit)}${p.transit ? ` · en camino ${fmtQty(p.transit)}` : ""}${p.daily ? ` · vende ${fmtQty(p.daily)}/día` : ""} · el proveedor tarda ${p.leadDays} días · pedir ${fmtQty(p.suggest)}`,
+      href: "/reorder",
+    });
+  }
+  for (const m of below) {
+    out.push({
+      level: "warn", area: "Despachos", finance: true, title: `Venta bajo costo: ${m.name}`,
+      detail: `${m.reference ?? ""} · ${fmtQty(m.qty)} a ${money(m.price)} (costo ${money(m.cost)})`, href: `/movements/${m.id}`,
+    });
+  }
+  if (health && health.deadCount > 0) {
+    out.push({
+      level: "info", area: "Inventario", finance: true, title: `${health.deadCount} ${health.deadCount === 1 ? "producto" : "productos"} sin venta en 90 días`,
+      detail: `${money(health.deadValue)} a costo quieto en bodega: considera promoción o liquidación`, href: "/abc",
+    });
+  }
+  for (const c of arriving) {
+    const lateEta = c.eta < today;
+    out.push({
+      level: lateEta ? "warn" : "info", area: "Importaciones",
+      title: lateEta ? `Contenedor ${c.container} debía llegar el ${shortDay(c.eta)}` : `Contenedor ${c.container} llega ${c.eta === today ? "hoy" : `el ${shortDay(c.eta)}`}`,
+      detail: lateEta ? "Sigue «en tránsito»: confirma con la naviera o marca la llegada" : "Prepara espacio en bodega y los documentos", href: `/imports/${c.id}`,
+    });
+  }
+  for (const o of pos) {
+    const lateP = o.expectedOn! < today;
+    out.push({
+      level: lateP ? "warn" : "info", area: "Proveedores",
+      title: lateP ? `${poLabel(o.id)} de ${o.supplier} está atrasada` : `${poLabel(o.id)} de ${o.supplier} llega ${o.expectedOn === today ? "hoy" : `el ${shortDay(o.expectedOn!)}`}`,
+      detail: lateP ? `Debía llegar el ${shortDay(o.expectedOn!)}` : o.status === "partial" ? "Ya llegó una parte" : "Prepara la recepción", href: `/purchase-orders/${o.id}`,
     });
   }
   if (waiting > 0) {
