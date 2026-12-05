@@ -120,6 +120,13 @@
       "when": 1796506448053,
       "tag": "0016_huella_y_configuracion",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796510522302,
+      "tag": "0017_nit_repetido",
+      "breakpoints": true
     }
   ]
 }

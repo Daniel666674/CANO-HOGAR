@@ -12,6 +12,7 @@ import { Empty, Flash, PageHead } from "@/components/ui";
 import { CustomerFields } from "@/components/CustomerFields";
 import { OrderStatusPill, shortDate } from "@/components/sales-ui";
 import { ShareDoc } from "@/components/ShareDoc";
+import { taxIdProblem } from "@/lib/tax-id";
 import { ago, reminderFor, remindersOf } from "@/lib/reminders";
 
 export const dynamic = "force-dynamic";
@@ -23,9 +24,10 @@ async function updateCustomer(formData: FormData) {
   const back = `/customers/${id}`;
   const p = customerSchema.safeParse(Object.fromEntries(formData));
   if (!p.success) redirect(msg(back, "error", p.error.issues[0].message));
-  let failed = false;
-  try { await db.update(customers).set(customerRow(p.data, seesFinance(me))).where(eq(customers.id, id)); } catch { failed = true; }
-  redirect(msg(back, failed ? "error" : "ok", failed ? "Ya existe otro cliente con ese NIT." : "Cliente actualizado."));
+  const dup = await taxIdProblem("customer", p.data.nit, formData, id);
+  if (dup) redirect(msg(back, "error", dup));
+  await db.update(customers).set(customerRow(p.data, seesFinance(me))).where(eq(customers.id, id));
+  redirect(msg(back, "ok", "Cliente actualizado."));
 }
 
 async function toggleCustomer(formData: FormData) {

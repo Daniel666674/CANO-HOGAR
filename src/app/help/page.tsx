@@ -60,6 +60,7 @@ const FAQ: [string, string][] = [
   ["¿Mi huella queda guardada en el sistema?", "No. La huella o el rostro nunca salen del celular: el dispositivo solo confirma que eres tú y firma el ingreso con una llave que guarda él mismo. Si pierdes el celular, quítalo en Mi cuenta o pide a un administrador «Quitar huellas / Face ID» en Usuarios."],
   ["¿Dónde cambio los datos de la empresa, el NIT o la cuenta para pagos?", "En Configuración → Empresa (solo administradores). Lo que pongas sale en las remisiones, los PDF que se envían por WhatsApp y los estados de cuenta. A la derecha ves cómo queda."],
   ["¿Qué más se puede configurar?", "En Configuración: días de crédito para clientes nuevos, cuándo la cartera vencida se vuelve urgente, aprobación de ajustes, reconteos, días de stock de seguridad y de cobertura, cuándo un producto se considera quieto, la huella / Face ID, exigir verificación a los administradores y cuánto dura la sesión. Cada cambio queda en «Historial de cambios». Cualquier persona puede elegir modo claro u oscuro en Apariencia."],
+  ["¿Puedo tener dos clientes con el mismo NIT o RUT?", "Sí, por ejemplo dos sedes de la misma empresa. Al guardar, si el NIT / RUT ya existe (aunque esté escrito con puntos o sin guion), la herramienta te muestra quién lo tiene y te pregunta si quieres repetirlo: «Sí, repetir el NIT / RUT» o «No, lo corrijo». Funciona igual con los proveedores. Si guardas un cliente sin cambiar su NIT, no vuelve a preguntar."],
 ];
 
 export default function Help() {

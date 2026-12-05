@@ -12,6 +12,7 @@ import { money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { SupplierFields } from "@/components/SupplierFields";
+import { taxIdProblem } from "@/lib/tax-id";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,8 @@ async function createSupplier(formData: FormData) {
   await requireUser();
   const parsed = supplierSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) redirect(msg("/suppliers", "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
+  const dup = await taxIdProblem("supplier", parsed.data.taxId, formData);
+  if (dup) redirect(msg("/suppliers", "error", dup));
   let id = 0;
   try { [{ id }] = await db.insert(suppliers).values(supplierRow(parsed.data)).returning({ id: suppliers.id }); }
   catch { redirect(msg("/suppliers", "error", "Ya existe un proveedor con ese nombre")); }

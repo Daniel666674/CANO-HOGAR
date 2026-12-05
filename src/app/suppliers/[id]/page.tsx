@@ -17,6 +17,7 @@ import { shortDate } from "@/components/sales-ui";
 import { ShipmentPill } from "@/components/imports-ui";
 import { DueBadge } from "@/components/import-finance-ui";
 import { SupplierFields } from "@/components/SupplierFields";
+import { taxIdProblem } from "@/lib/tax-id";
 import { waLink, waPhone } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +31,8 @@ async function save(formData: FormData) {
   const row: Partial<ReturnType<typeof supplierRow>> = supplierRow(parsed.data);
   // Bodega does not see payment terms or bank details: keep what is stored.
   if (!seesFinance(me)) { delete row.paymentTerms; delete row.bankInfo; delete row.depositPct; }
+  const dup = await taxIdProblem("supplier", parsed.data.taxId, formData, id);
+  if (dup) redirect(msg(back, "error", dup));
   let failed = false;
   try { await db.update(suppliers).set(row).where(eq(suppliers.id, id)); } catch { failed = true; }
   if (failed) redirect(msg(back, "error", "Ya existe un proveedor con ese nombre"));

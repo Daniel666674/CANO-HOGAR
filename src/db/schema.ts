@@ -197,7 +197,7 @@ const cents = (name: string) => bigint(name, { mode: "number" });
 export const customers = pgTable("customers", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),            // razón social
-  nit: text("nit").unique(),
+  nit: text("nit"), // NIT o RUT; can repeat (branches of one company) after the user confirms
   contact: text("contact"),
   phone: text("phone"),
   email: text("email"),
@@ -208,7 +208,7 @@ export const customers = pgTable("customers", {
   notes: text("notes"),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, (t) => [index("customers_nit").on(t.nit)]);
 
 // confirmed: stock is reserved. dispatched: goods left, a receivable exists. cancelled: nothing pending.
 export const orderStatus = pgEnum("order_status", ["confirmed", "dispatched", "cancelled"]);

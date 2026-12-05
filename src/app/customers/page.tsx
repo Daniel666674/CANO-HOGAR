@@ -10,6 +10,7 @@ import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { CustomerFields } from "@/components/CustomerFields";
 import { getAllSettings } from "@/lib/settings";
+import { taxIdProblem } from "@/lib/tax-id";
 
 export const dynamic = "force-dynamic";
 
@@ -18,10 +19,12 @@ async function createCustomer(formData: FormData) {
   const me = await requireUser();
   const p = customerSchema.safeParse(Object.fromEntries(formData));
   if (!p.success) redirect(msg("/customers", "error", p.error.issues[0].message));
+  const dup = await taxIdProblem("customer", p.data.nit, formData);
+  if (dup) redirect(msg("/customers", "error", dup));
   let id = 0;
   try {
     [{ id }] = await db.insert(customers).values({ creditDays: (await getAllSettings()).default_credit_days, ...customerRow(p.data, seesFinance(me)) }).returning({ id: customers.id });
-  } catch { redirect(msg("/customers", "error", "Ya existe un cliente con ese NIT.")); }
+  } catch { redirect(msg("/customers", "error", "No se pudo crear el cliente. Revisa los datos.")); }
   redirect(msg(`/customers/${id}`, "ok", "Cliente creado."));
 }
 

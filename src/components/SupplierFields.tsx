@@ -1,5 +1,6 @@
 import { SUPPLIER_KINDS } from "@/lib/import-costing";
 import type { suppliers } from "@/db/schema";
+import { TaxIdGuard } from "@/components/TaxIdGuard";
 
 type S = Partial<typeof suppliers.$inferSelect>;
 
@@ -10,7 +11,8 @@ export function SupplierFields({ s = {}, finance }: { s?: S; finance: boolean })
       <label>Nombre<input name="name" required defaultValue={s.name ?? ""} /></label>
       <label>Tipo<select name="kind" defaultValue={s.kind ?? "fabricante"}>{Object.entries(SUPPLIER_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       <label>País<input name="country" defaultValue={s.country ?? ""} placeholder="China, India, Colombia…" /></label>
-      <label>NIT / identificación<input name="taxId" defaultValue={s.taxId ?? ""} /></label>
+      <label>NIT / RUT / identificación<input name="taxId" defaultValue={s.taxId ?? ""} /></label>
+      <TaxIdGuard kind="supplier" field="taxId" excludeId={s.id} initial={s.taxId} />
       <label>Contacto<input name="contactName" defaultValue={s.contactName ?? ""} placeholder="Nombre de la persona" /></label>
       <label>Teléfono / WhatsApp<input name="phone" inputMode="tel" defaultValue={s.phone ?? ""} /></label>
       <label>Correo<input name="email" type="email" defaultValue={s.email ?? ""} /></label>

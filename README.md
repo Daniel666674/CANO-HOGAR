@@ -72,6 +72,11 @@ Ready for later growth:
   a passkey or the 6-digit code), session length.
 - **Apariencia:** light / dark / automatic per device (cookie), for every role. **Sistema:** shortcuts and figures.
 
+## Repeated NIT / RUT
+Customers and suppliers may share a NIT / RUT (branches). The form (`TaxIdGuard`) checks before saving, comparing digits
+only (900.123.456-7 = 9001234567), and asks «¿repetir el NIT / RUT?»; the server refuses an unconfirmed repeat
+(`src/lib/tax-id.ts`). Saving a record without changing its NIT never asks.
+
 ## Modules (sidebar)
 - **Principal:** Resumen (KPIs, 14-day chart, alerts), Alertas (everything pending in one list), Escáner (barcode/SKU lookup, movements, assign unknown codes)
 - **Ventas:** Pedidos (create, dispatch, printable remisión, send PDF by WhatsApp), Clientes (credit days and limit, statement PDF), Cartera (aging, WhatsApp payment reminders), Pagos (money accounts), Conciliación (bank statement CSV upload and matching)

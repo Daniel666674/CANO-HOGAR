@@ -583,3 +583,7 @@ td span.out { color:var(--out); font-weight:600; } td span.in { color:var(--in);
 .choice { display:grid; gap:8px; } .choice label { display:flex; align-items:center; gap:10px; font-weight:500; padding:10px 12px; border:1px solid var(--line); border-radius:10px; cursor:pointer; }
 .choice input { width:auto; min-height:0; margin:0; }
 @media (max-width:640px) { .set-row { grid-template-columns:1fr; } .set-row .unit input { max-width:none; } }
+
+/* Repeated NIT / RUT confirmation */
+.dup-tax { grid-column:1 / -1; padding:12px 14px; border:1px solid var(--warn); background:var(--warn-soft); border-radius:10px; }
+.dup-tax .actions { margin:0; }
