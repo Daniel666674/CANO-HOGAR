@@ -12,7 +12,8 @@ const SIGN: Record<Exclude<MovementType, "adjustment">, 1 | -1> = {
   purchase: 1, return: 1, transfer_in: 1, sale: -1, transfer_out: -1,
 };
 
-export class InventoryError extends Error {}
+export { InventoryError } from "@/lib/errors";
+import { InventoryError } from "@/lib/errors";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -47,15 +48,24 @@ export interface MovementInput {
   note?: string | null;
   /** Who recorded it. */
   userId?: number | null;
+  /** Why (adjustments): see ADJUST_REASONS in lib/control. */
+  reason?: string | null;
+  /** Which part of the app made it (manual, order, import, count, reversal). */
+  source?: string;
 }
+
+/** Internal: a reversal stores the exact opposite of a row, whatever its type's usual sign. */
+interface RawOpts { transferGroup?: string; delta?: number; reversesId?: number }
 
 const fmt = (n: number) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 3 }).format(n);
 
-async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) {
+async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
   const q = round3(m.quantity);
   if (!Number.isFinite(q) || q === 0) throw new InventoryError("La cantidad debe ser un número distinto de cero.");
+  const transferGroup = opts.transferGroup;
   let delta: number;
-  if (m.type === "adjustment") delta = q;
+  if (opts.delta != null) delta = round3(opts.delta);
+  else if (m.type === "adjustment") delta = q;
   else {
     if (q < 0) throw new InventoryError("La cantidad debe ser positiva.");
     delta = q * SIGN[m.type];
@@ -93,8 +103,18 @@ async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) 
     const avg = prod.cost > 0 ? Math.round((before * prod.cost + delta * m.unitCostCents) / (before + delta)) : m.unitCostCents;
     if (avg !== prod.cost) await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId));
   }
+  // Undoing an entry that came in at a known cost takes it back out of the average.
+  if (opts.reversesId && (m.type === "purchase" || m.type === "return") && m.unitCostCents != null && delta < 0) {
+    const [all] = await tx.select({ qty: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8` })
+      .from(stockMovements).where(eq(stockMovements.productId, m.productId));
+    const after = all.qty + delta;
+    if (after > 0) {
+      const avg = Math.round((all.qty * prod.cost + delta * m.unitCostCents) / after);
+      if (avg > 0 && avg !== prod.cost) await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId));
+    }
+  }
 
-  await tx.insert(stockMovements).values({
+  const [row] = await tx.insert(stockMovements).values({
     productId: m.productId,
     locationId: m.locationId,
     type: m.type,
@@ -105,8 +125,15 @@ async function insertMovement(tx: Tx, m: MovementInput, transferGroup?: string) 
     note: m.note || null,
     transferGroup: transferGroup ?? null,
     userId: m.userId ?? null,
-  });
+    reason: m.reason || null,
+    source: m.source ?? "manual",
+    reversesId: opts.reversesId ?? null,
+  }).returning({ id: stockMovements.id });
+  return row.id;
 }
+
+/** Internal (reversals): stores exactly `delta`, with the same checks as any movement. */
+export const insertRawMovementTx = (tx: Tx, m: MovementInput, opts: RawOpts & { delta: number }) => insertMovement(tx, m, opts);
 
 /** Records a movement inside a transaction the caller already opened (e.g. dispatching an order). */
 export const recordMovementTx = (tx: Tx, m: MovementInput) => insertMovement(tx, m);
@@ -125,8 +152,8 @@ export function transferStock(args: {
   const group = crypto.randomUUID();
   const base = { productId: args.productId, quantity: args.quantity, reference: args.reference, note: args.note, userId: args.userId };
   return db.transaction(async (tx) => {
-    await insertMovement(tx, { ...base, locationId: args.fromLocationId, type: "transfer_out" }, group);
-    await insertMovement(tx, { ...base, locationId: args.toLocationId, type: "transfer_in" }, group);
+    await insertMovement(tx, { ...base, locationId: args.fromLocationId, type: "transfer_out" }, { transferGroup: group });
+    await insertMovement(tx, { ...base, locationId: args.toLocationId, type: "transfer_in" }, { transferGroup: group });
   });
 }
 
@@ -187,7 +214,7 @@ export async function stockByLocation(productId: number) {
 
 export interface MovementFilter {
   page?: number; pageSize?: number; type?: MovementType; types?: MovementType[]; productId?: number;
-  locationId?: number; from?: string; to?: string; q?: string;
+  locationId?: number; from?: string; to?: string; q?: string; reason?: string;
 }
 
 export async function movementsPage(f: MovementFilter) {
@@ -198,6 +225,7 @@ export async function movementsPage(f: MovementFilter) {
   if (f.types?.length) conds.push(inArray(stockMovements.type, f.types));
   if (f.productId) conds.push(eq(stockMovements.productId, f.productId));
   if (f.locationId) conds.push(eq(stockMovements.locationId, f.locationId));
+  if (f.reason) conds.push(eq(stockMovements.reason, f.reason));
   if (f.q) conds.push(or(ilike(products.name, `%${f.q}%`), ilike(products.sku, `%${f.q}%`), ilike(stockMovements.reference, `%${f.q}%`))!);
   const where = conds.length ? and(...conds) : undefined;
 
@@ -213,7 +241,8 @@ export async function movementsPage(f: MovementFilter) {
       qtyChange: stockMovements.qtyChange, unitCostCents: stockMovements.unitCostCents,
       unitPriceCents: stockMovements.unitPriceCents, reference: stockMovements.reference, note: stockMovements.note,
       productId: products.id, sku: products.sku, product: products.name, unit: products.unit, location: locations.name,
-      userName: users.name,
+      userName: users.name, reason: stockMovements.reason, source: stockMovements.source, reversesId: stockMovements.reversesId,
+      reversedBy: sql<number | null>`(select r.id from ${stockMovements} r where r.reverses_id = ${stockMovements.id})`,
     })
     .from(stockMovements)
     .innerJoin(products, eq(products.id, stockMovements.productId))
@@ -266,8 +295,8 @@ export async function salesSummary(from?: string, to?: string) {
       cogs: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'sale' then -${stockMovements.qtyChange} * coalesce(${stockMovements.unitCostCents}, 0) else 0 end), 0)::float8`,
       purchaseUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'purchase' then ${stockMovements.qtyChange} else 0 end), 0)::float8`,
       purchaseSpend: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'purchase' then ${stockMovements.qtyChange} * coalesce(${stockMovements.unitCostCents}, 0) else 0 end), 0)::float8`,
-      lossUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'adjustment' and ${stockMovements.qtyChange} < 0 then -${stockMovements.qtyChange} else 0 end), 0)::float8`,
-      lossValue: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'adjustment' and ${stockMovements.qtyChange} < 0 then -${stockMovements.qtyChange} * coalesce(${stockMovements.unitCostCents}, 0) else 0 end), 0)::float8`,
+      lossUnits: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'adjustment' and ${stockMovements.qtyChange} < 0 and ${stockMovements.reversesId} is null and not exists (select 1 from stock_movements r where r.reverses_id = ${stockMovements.id}) then -${stockMovements.qtyChange} else 0 end), 0)::float8`,
+      lossValue: sql<number>`coalesce(sum(case when ${stockMovements.type} = 'adjustment' and ${stockMovements.qtyChange} < 0 and ${stockMovements.reversesId} is null and not exists (select 1 from stock_movements r where r.reverses_id = ${stockMovements.id}) then -${stockMovements.qtyChange} * coalesce(${stockMovements.unitCostCents}, 0) else 0 end), 0)::float8`,
     })
     .from(stockMovements).where(conds);
   return row;
@@ -317,7 +346,7 @@ export async function applyCount(locationId: number, counts: { productId: number
     if (!Number.isFinite(c.counted) || c.counted < 0) continue;
     const diff = round3(round3(c.counted) - (current.get(c.productId) ?? 0));
     if (diff === 0) continue;
-    await recordMovement({ productId: c.productId, locationId, type: "adjustment", quantity: diff, reference: "Conteo físico", note: `Contado: ${fmt(c.counted)}`, userId });
+    await recordMovement({ productId: c.productId, locationId, type: "adjustment", quantity: diff, reference: "Conteo físico", note: `Contado: ${fmt(c.counted)}`, userId, source: "count", reason: "conteo" });
     adjusted++; units += Math.abs(diff);
   }
   return { adjusted, units };

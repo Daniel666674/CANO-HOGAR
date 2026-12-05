@@ -1,6 +1,7 @@
 import { unitShort } from "@/lib/units";
 import Link from "next/link";
 import { listStock, stockStatus } from "@/lib/inventory";
+import { availability } from "@/lib/availability";
 import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead, StockPill } from "@/components/ui";
@@ -17,7 +18,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
   const fin = seesFinance(await currentUser());
   const sorts = fin ? SORTS : { name: SORTS.name, stock: SORTS.stock };
   const q = one(sp.q)?.trim().toLowerCase() ?? "", cat = one(sp.cat) ?? "", f = one(sp.f) ?? "all", sort = (fin || one(sp.sort) === "stock" ? one(sp.sort) : undefined) ?? "name";
-  const all = await listStock();
+  const [all, av] = await Promise.all([listStock(), availability()]);
   const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort() as string[];
 
   let rows = all.filter((p) => (f === "inactive" ? !p.active : p.active));
@@ -63,12 +64,18 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
           </Empty>
         ) : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Producto</th><th className="hide-sm">Categoría</th><th className="num">Stock</th><th>Estado</th>{fin && <><th className="num hide-sm">Costo</th><th className="num hide-sm">Precio</th><th className="num hide-sm">Margen</th><th className="num hide-sm">Valor</th></>}</tr></thead>
+            <thead><tr><th>Producto</th><th className="hide-sm">Categoría</th><th className="num">Stock</th><th className="num hide-sm" title="Pedidos confirmados que aún no salen">Apartado</th><th className="num" title="Stock menos lo apartado">Disponible</th><th className="num hide-sm" title="Contenedores en tránsito o en puerto">En camino</th><th>Estado</th>{fin && <><th className="num hide-sm">Costo</th><th className="num hide-sm">Precio</th><th className="num hide-sm">Margen</th><th className="num hide-sm">Valor</th></>}</tr></thead>
             <tbody>{rows.map((p) => (
               <tr key={p.id}>
                 <td><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.barcode ? ` · ${p.barcode}` : ""}</div></td>
                 <td className="hide-sm">{p.category ?? "—"}</td>
-                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td><td><StockPill status={stockStatus(p)} /></td>
+                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td>
+                {(() => { const a = av(p); return <>
+                  <td className="num hide-sm">{a.reserved ? fmtQty(a.reserved) : <span className="muted">—</span>}</td>
+                  <td className="num"><b className={a.available < 0 ? "qty-out" : undefined}>{fmtQty(a.available)}</b></td>
+                  <td className="num hide-sm">{a.transit ? <span className="qty-in">+{fmtQty(a.transit)}</span> : <span className="muted">—</span>}</td>
+                </>; })()}
+                <td><StockPill status={stockStatus(p)} /></td>
                 {fin && <>
                   <td className="num hide-sm">{money(p.costCents)}</td><td className="num hide-sm">{money(p.priceCents)}</td>
                   <td className="num hide-sm">{margin(p) < 0 ? "—" : Math.round(margin(p) * 100) + "%"}</td>
@@ -76,7 +83,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
                 </>}
               </tr>
             ))}</tbody>
-            {fin && <tfoot><tr><td colSpan={4}>Valor a costo de esta lista</td><td className="num hide-sm" /><td className="num hide-sm" /><td className="num hide-sm" /><td className="num">{money(totalCost)}</td></tr></tfoot>}
+            {fin && <tfoot><tr><td colSpan={7}>Valor a costo de esta lista</td><td className="num hide-sm" /><td className="num hide-sm" /><td className="num hide-sm" /><td className="num">{money(totalCost)}</td></tr></tfoot>}
           </table></div>
         )}
       </div>

@@ -18,14 +18,18 @@ export const countLabel = (id: number) => `CON-${String(id).padStart(4, "0")}`;
 const REF = (id: number) => `Conteo ${countLabel(id)}`;
 const fmt = (n: number) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 3 }).format(n);
 
-export async function startCount(input: { locationId: number; userId: number; note?: string | null }) {
+/** category: count only that category (cycle count); empty = the whole warehouse. */
+export async function startCount(input: { locationId: number; userId: number; note?: string | null; category?: string | null }) {
+  const category = input.category?.trim() || null;
   return db.transaction(async (tx) => {
     const [loc] = await tx.select().from(locations).where(eq(locations.id, input.locationId)).for("update");
     if (!loc || !loc.active) throw new InventoryError("Elige una bodega activa.");
-    const [busy] = await tx.select({ id: counts.id }).from(counts)
+    // Two counts may run at once in a warehouse only if they are of different categories.
+    const open = await tx.select({ id: counts.id, category: counts.category }).from(counts)
       .where(and(eq(counts.locationId, loc.id), inArray(counts.status, ["open", "submitted"])));
-    if (busy) throw new InventoryError(`Ya hay un conteo abierto en ${loc.name} (${countLabel(busy.id)}). Termínalo o descártalo primero.`);
-    const [c] = await tx.insert(counts).values({ locationId: loc.id, note: input.note || null, createdBy: input.userId }).returning({ id: counts.id });
+    const busy = open.find((o) => !o.category || !category || o.category === category);
+    if (busy) throw new InventoryError(`Ya hay un conteo abierto en ${loc.name}${busy.category ? ` de ${busy.category}` : ""} (${countLabel(busy.id)}). Termínalo o descártalo primero.`);
+    const [c] = await tx.insert(counts).values({ locationId: loc.id, category, note: input.note || null, createdBy: input.userId }).returning({ id: counts.id });
     return c.id;
   });
 }
@@ -123,7 +127,14 @@ async function plan(tx: Tx | typeof db, countId: number, locationId: number) {
 }
 export type CountPlanRow = Awaited<ReturnType<typeof plan>>[number];
 
-export async function approveCount(countId: number, userId: number) {
+/** A difference big enough that it should be counted again before approving (pct of the system quantity; any difference when it had none). */
+export const needsRecount = (r: { diff: number; system: number }, pct: number) =>
+  r.diff !== 0 && Math.abs(r.diff) >= 1 && Math.abs(r.diff) > (Math.max(0, r.system) * pct) / 100;
+
+/** % of counted products with no difference. */
+export const accuracyOf = (rows: { diff: number }[]) => (rows.length ? Math.round((rows.filter((r) => r.diff === 0).length / rows.length) * 10000) / 100 : null);
+
+export async function approveCount(countId: number, userId: number, opts: { recountPct?: number; recounted?: boolean } = {}) {
   return db.transaction(async (tx) => {
     const c = await lockCount(tx, countId);
     if (c.status !== "submitted") throw new InventoryError(c.status === "approved" ? "Este conteo ya fue aprobado." : "Este conteo no está por aprobar.");
@@ -131,17 +142,21 @@ export async function approveCount(countId: number, userId: number) {
     const ids = (await tx.select({ id: countLines.productId }).from(countLines).where(eq(countLines.countId, countId))).map((r) => r.id).sort((a, b) => a - b);
     if (ids.length) await tx.select({ id: products.id }).from(products).where(inArray(products.id, ids)).orderBy(asc(products.id)).for("update");
     const rows = await plan(tx, countId, c.locationId);
+    const big = opts.recountPct != null ? rows.filter((r) => needsRecount(r, opts.recountPct!)) : [];
+    if (big.length && !opts.recounted) {
+      throw new InventoryError(`${big.length === 1 ? "Un producto tiene" : `${big.length} productos tienen`} una diferencia grande. Devuélvelo para recontar, o confirma que ya se recontó.`);
+    }
     let adjusted = 0, units = 0;
     for (const r of rows) {
       if (r.adjust === 0) continue;
       await recordMovementTx(tx, {
         productId: r.productId, locationId: c.locationId, type: "adjustment", quantity: r.adjust,
-        reference: REF(countId), note: `Contado: ${fmt(r.counted)} · sistema: ${fmt(r.system)}`, userId,
+        reference: REF(countId), note: `Contado: ${fmt(r.counted)} · sistema: ${fmt(r.system)}`, userId, source: "count", reason: "conteo",
       });
       await tx.update(countLines).set({ applied: r.adjust }).where(eq(countLines.id, r.id));
       adjusted++; units += Math.abs(r.adjust);
     }
-    await tx.update(counts).set({ status: "approved", reviewedBy: userId, reviewedAt: new Date(), adjusted }).where(eq(counts.id, countId));
+    await tx.update(counts).set({ status: "approved", reviewedBy: userId, reviewedAt: new Date(), adjusted, accuracy: accuracyOf(rows) }).where(eq(counts.id, countId));
     return { adjusted, units };
   });
 }
@@ -169,10 +184,10 @@ const toDate = (v: unknown) => (v == null ? null : v instanceof Date ? v : new D
 
 export async function listCounts(limit = 30) {
   const rows = await db.execute<{
-    id: number; status: keyof typeof COUNT_STATUS_LABEL; note: string | null; location: string; created_at: Date; created_by: string | null;
+    id: number; status: keyof typeof COUNT_STATUS_LABEL; note: string | null; location: string; created_at: Date; created_by: string | null; category: string | null; accuracy: number | null;
     submitted_at: Date | null; reviewed_at: Date | null; reviewed_by: string | null; lines: number; adjusted: number | null;
   }>(sql`
-    select c.id, c.status, c.note, l.name as location, c.created_at, u.name as created_by, c.submitted_at, c.reviewed_at,
+    select c.id, c.status, c.note, c.category, c.accuracy::float8 as accuracy, l.name as location, c.created_at, u.name as created_by, c.submitted_at, c.reviewed_at,
            r.name as reviewed_by, c.adjusted, (select count(*) from ${countLines} cl where cl.count_id = c.id)::int as lines
     from ${counts} c join ${locations} l on l.id = c.location_id
     left join ${users} u on u.id = c.created_by left join ${users} r on r.id = c.reviewed_by
@@ -185,3 +200,47 @@ export async function countsWaiting() {
   return r.n;
 }
 
+
+/* ───────────── Cycle counting ───────────── */
+
+/** Days between counts of a category, by its most important product (ABC by sales of the last 90 days). */
+export const CYCLE_DAYS = { A: 30, B: 60, C: 90 } as const;
+
+/**
+ * One row per category with stock: its class, when it was last counted (a whole-warehouse count covers every category)
+ * and when it is due. Sorted with the most overdue first.
+ */
+export async function cycleSchedule(locationId?: number) {
+  const rows = await db.execute<{ category: string; products: number; units: number; cls: "A" | "B" | "C"; last: string | null }>(sql`
+    with stock as (
+      select p.id, coalesce(p.category, 'Sin categoría') as category, coalesce(sum(m.qty_change), 0) as qty
+      from ${products} p left join ${stockMovements} m on m.product_id = p.id ${locationId ? sql`and m.location_id = ${locationId}` : sql``}
+      where p.active group by p.id
+    ), rev as (
+      select product_id, sum(-qty_change * coalesce(unit_price_cents, 0)) as revenue from ${stockMovements}
+      where type = 'sale' and created_at >= now() - interval '90 days' group by product_id
+    ), ranked as (
+      select product_id, sum(revenue) over (order by revenue desc rows between unbounded preceding and 1 preceding) / nullif(sum(revenue) over (), 0) as before
+      from rev where revenue > 0
+    ), cls as (
+      select s.category, count(*)::int as products, sum(s.qty)::float8 as units,
+        min(case when r.product_id is null then 'C' when coalesce(r.before, 0) < 0.8 then 'A' when r.before < 0.95 then 'B' else 'C' end) as cls
+      from stock s left join ranked r on r.product_id = s.id
+      where s.qty > 0 group by s.category
+    )
+    select cls.category, cls.products, cls.units, cls.cls,
+      to_char((select max(c.reviewed_at) from ${counts} c where c.status = 'approved'
+        ${locationId ? sql`and c.location_id = ${locationId}` : sql``}
+        and (c.category is null or c.category = cls.category)) at time zone 'UTC' at time zone 'America/Bogota', 'YYYY-MM-DD') as last
+    from cls`);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
+  const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+  return rows.map((r) => {
+    const every = CYCLE_DAYS[r.cls];
+    const due = r.last ? addDays(r.last, every) : null;
+    const daysLeft = due ? Math.round((Date.parse(due) - Date.parse(today)) / 864e5) : null;
+    const state = daysLeft == null || daysLeft < 0 ? "late" as const : daysLeft <= 7 ? "soon" as const : "ok" as const;
+    return { ...r, every, due, daysLeft, state };
+  }).sort((a, b) => (a.daysLeft ?? -9999) - (b.daysLeft ?? -9999) || a.category.localeCompare(b.category));
+}
+export type CycleRow = Awaited<ReturnType<typeof cycleSchedule>>[number];

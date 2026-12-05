@@ -14,6 +14,7 @@ import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Flash, PageHead, StockPill } from "@/components/ui";
 import { CameraScan } from "@/components/CameraScan";
+import { availability } from "@/lib/availability";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,8 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
   const hit = code ? await resolveCode(code) : null;
   const id = hit?.productId ?? null;
   const p = id ? await getProduct(id) : null;
-  const [locs, per, locId, me] = await Promise.all([listLocations(), p ? stockByLocation(p.id) : Promise.resolve([]), defaultLocationId(), currentUser()]);
+  const [locs, per, locId, me, av] = await Promise.all([listLocations(), p ? stockByLocation(p.id) : Promise.resolve([]), defaultLocationId(), currentUser(), availability()]);
+  const a = p ? av(p) : null;
   const all = code && !p ? (await listStock()).filter((x) => x.active) : [];
   const back = `/scan`;
 
@@ -78,13 +80,15 @@ export default async function Scan({ searchParams }: { searchParams: SP }) {
           {hit?.pack && <p className="flash ok" style={{ marginTop: 0 }}>Código de empaque: <b>{packLabel(hit.pack, p.unit)}</b>. La cantidad ya viene en {fmtQty(hit.qty)} {unitShort(p.unit)}.</p>}
           <div className="stats" style={{ marginBottom: 14 }}>
             <div className={"stat" + (stockStatus(p) === "ok" ? "" : stockStatus(p) === "low" ? " warn" : " bad")}><span>En stock</span><b>{fmtQty(p.qty)} {unitShort(p.unit)}</b><small><StockPill status={stockStatus(p)} /></small></div>
+            {a && <div className={"stat" + (a.available < 0 ? " bad" : "")}><span>Disponible</span><b>{fmtQty(a.available)}</b><small>{a.reserved ? `${fmtQty(a.reserved)} apartados` : "nada apartado"}{a.transit ? ` · +${fmtQty(a.transit)} en camino` : ""}</small></div>}
             {seesFinance(me) && <div className="stat"><span>Precio</span><b>{money(p.priceCents)}</b></div>}
-            {locs.length > 1 && per.map((l) => <div className="stat" key={l.id}><span>{l.name}</span><b>{l.qty}</b></div>)}
+            {locs.length > 1 && per.map((l) => <div className="stat" key={l.id}><span>{l.name}</span><b>{fmtQty(l.qty)}</b></div>)}
           </div>
           {p.active ? (
             <form action={addMovement} className="fields">
               <input type="hidden" name="back" value={`${back}?code=${encodeURIComponent(code!)}`} />
               <input type="hidden" name="productId" value={p.id} />
+              <input type="hidden" name="reason" value="dano" />
               {locs.length > 1 ? <label>Bodega<select name="locationId">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label> : <input type="hidden" name="locationId" value={locId} />}
               <label>Cantidad<input name="quantity" type="number" min="0.001" step="any" defaultValue={hit?.qty ?? 1} required inputMode="decimal" style={{ fontSize: 20 }} /></label>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

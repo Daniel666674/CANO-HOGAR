@@ -8,7 +8,8 @@ import { inCurrency } from "@/lib/import-costing";
 import { listStock, stockStatus } from "@/lib/inventory";
 import { openReceivables, orderLabel, remisionLabel } from "@/lib/sales";
 import { reconcileSummary } from "@/lib/reconcile";
-import { countsWaiting } from "@/lib/counts";
+import { countsWaiting, cycleSchedule } from "@/lib/counts";
+import { pendingAdjustments } from "@/lib/control";
 import { money, fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 
@@ -25,7 +26,7 @@ export interface Alert {
 const RANK = { bad: 0, warn: 1, info: 2 };
 
 export async function alerts(finance: boolean): Promise<Alert[]> {
-  const [docs, recv, stock, rec, late, waiting, pay] = await Promise.all([
+  const [docs, recv, stock, rec, late, waiting, pay, adj, cycle] = await Promise.all([
     docAlerts(), finance ? openReceivables() : Promise.resolve([]), listStock(),
     finance ? reconcileSummary() : Promise.resolve(null),
     db.execute<{ id: number; customer: string; days: number }>(sql`
@@ -34,6 +35,8 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
       where o.status = 'confirmed' and o.created_at < now() - interval '2 days' order by o.id`),
     finance ? countsWaiting() : Promise.resolve(0),
     finance ? payableAlerts() : Promise.resolve([]),
+    finance ? pendingAdjustments() : Promise.resolve(0),
+    cycleSchedule(),
   ]);
   const out: Alert[] = [];
   for (const s of docs) {
@@ -70,6 +73,19 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
     out.push({
       level: "warn", area: "Inventario", finance: true, title: waiting === 1 ? "Un conteo físico espera tu aprobación" : `${waiting} conteos físicos esperan tu aprobación`,
       detail: "Revisa las diferencias y aprueba los ajustes", href: "/count",
+    });
+  }
+  if (adj > 0) {
+    out.push({
+      level: "warn", area: "Inventario", finance: true, title: adj === 1 ? "Un ajuste de bodega espera tu aprobación" : `${adj} ajustes de bodega esperan tu aprobación`,
+      detail: "Superan el valor que bodega puede ajustar sola", href: "/adjustments",
+    });
+  }
+  const lateCats = cycle.filter((r) => r.state === "late");
+  if (lateCats.length) {
+    out.push({
+      level: "info", area: "Inventario", title: lateCats.length === 1 ? `Toca contar ${lateCats[0].category}` : `Toca contar ${lateCats.length} categorías`,
+      detail: lateCats.slice(0, 4).map((r) => r.category).join(", ") + (lateCats.length > 4 ? "…" : ""), href: "/count",
     });
   }
   if (rec && rec.pending > 0) {

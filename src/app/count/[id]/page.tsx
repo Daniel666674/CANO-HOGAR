@@ -3,7 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentUser, requireAdmin, requireUser, seesFinance } from "@/lib/session";
 import { InventoryError, listStock } from "@/lib/inventory";
-import { COUNT_STATUS_LABEL, approveCount, cancelCount, countLabel, countPlan, countedLines, getCount, reopenCount } from "@/lib/counts";
+import { COUNT_STATUS_LABEL, accuracyOf, approveCount, cancelCount, countLabel, countPlan, countedLines, getCount, needsRecount, reopenCount } from "@/lib/counts";
+import { getSettings } from "@/lib/control";
 import { allowsDecimals, unitShort } from "@/lib/units";
 import { dateTime, fmtQty, money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
@@ -26,7 +27,8 @@ async function approveAction(formData: FormData) {
   const me = await requireAdmin();
   const id = Number(formData.get("id"));
   let r: { adjusted: number; units: number };
-  try { r = await approveCount(id, me.id); }
+  const { recount_pct } = await getSettings();
+  try { r = await approveCount(id, me.id, { recountPct: recount_pct, recounted: formData.get("recounted") === "1" }); }
   catch (e) { if (e instanceof InventoryError) redirect(msg(`/count/${id}`, "error", e.message)); throw e; }
   revalidatePath("/", "layout");
   redirect(msg(`/count/${id}`, "ok", r.adjusted === 0 ? "Conteo aprobado: no había diferencias." : `Conteo aprobado: ${r.adjusted} productos ajustados.`));
@@ -58,7 +60,7 @@ export default async function CountPage({ params, searchParams }: { params: Prom
   const c = await getCount(id);
   if (!c) notFound();
   const admin = me.role === "admin", fin = seesFinance(me);
-  const sub = [c.location.name, c.note, `Empezó ${dateTime(c.createdAt)}${c.createdByName ? ` · ${c.createdByName}` : ""}`].filter(Boolean).join(" · ");
+  const sub = [c.location.name, c.category ? `Solo ${c.category}` : "Toda la bodega", c.note, `Empezó ${dateTime(c.createdAt)}${c.createdByName ? ` · ${c.createdByName}` : ""}`].filter(Boolean).join(" · ");
   const canDiscard = c.status === "open" ? admin || c.createdBy === me.id : c.status === "submitted" && admin;
 
   const head = (
@@ -83,7 +85,7 @@ export default async function CountPage({ params, searchParams }: { params: Prom
   if (c.status === "open") {
     const [stock, lines, packs] = await Promise.all([listStock(c.locationId), countedLines(c.id), activePacks()]);
     const counted = new Map(lines.map((l) => [l.productId, l.counted]));
-    const items = stock.filter((p) => p.active || counted.has(p.id)).map((p) => ({
+    const items = stock.filter((p) => (p.active || counted.has(p.id)) && (!c.category || (p.category ?? "Sin categoría") === c.category)).map((p) => ({
       id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, category: p.category ?? "Sin categoría", unit: unitShort(p.unit),
       whole: !allowsDecimals(p.unit), counted: counted.get(p.id) ?? null,
       packs: packs.filter((k) => k.productId === p.id).map((k) => ({ code: k.barcode, qty: k.qty, label: packLabel(k, p.unit) })),
@@ -101,7 +103,9 @@ export default async function CountPage({ params, searchParams }: { params: Prom
     );
   }
 
-  const rows = await countPlan(c.id, c.locationId);
+  const [rows, settings] = await Promise.all([countPlan(c.id, c.locationId), getSettings()]);
+  const big = new Set(rows.filter((r) => needsRecount(r, settings.recount_pct)).map((r) => r.id));
+  const acc = c.status === "approved" && c.accuracy != null ? c.accuracy : accuracyOf(rows);
   const lines = c.status === "approved" ? new Map((await countedLines(c.id)).map((l) => [l.productId, l.applied])) : null;
   const showAll = one(sp.all) === "1";
   const diffs = rows.filter((r) => r.diff !== 0);
@@ -123,7 +127,7 @@ export default async function CountPage({ params, searchParams }: { params: Prom
       {(admin || c.status === "approved") && (
         <div className="stats">
           <div className="stat"><span>Contados</span><b>{rows.length}</b><small>productos</small></div>
-          <div className="stat good"><span>Coinciden</span><b>{rows.length - diffs.length}</b><small>sin diferencia</small></div>
+          <div className={"stat" + (acc == null ? "" : acc >= 97 ? " good" : acc >= 90 ? " warn" : " bad")}><span>Exactitud</span><b>{acc == null ? "—" : `${Math.round(acc)}%`}</b><small>{rows.length - diffs.length} coinciden sin diferencia</small></div>
           <div className={"stat" + (missing.length ? " bad" : "")}><span>Faltan</span><b>{missing.length}</b><small>{fin ? money(-value(missing)) + " a costo" : "productos con menos"}</small></div>
           <div className={"stat" + (extra.length ? " warn" : "")}><span>Sobran</span><b>{extra.length}</b><small>{fin ? money(value(extra)) + " a costo" : "productos con más"}</small></div>
         </div>
@@ -147,7 +151,7 @@ export default async function CountPage({ params, searchParams }: { params: Prom
                 <td><Link className="row" href={`/products/${r.productId}`}>{r.name}</Link><div className="muted small">{r.sku} · {r.category ?? "Sin categoría"}</div></td>
                 <td className="num">{fmtQty(r.system)}</td>
                 <td className="num">{fmtQty(r.counted)} {unitShort(r.unit)}</td>
-                <td className="num">{r.diff === 0 ? "—" : <span className={"pill " + (r.diff < 0 ? "out" : "low")}>{r.diff > 0 ? "+" : ""}{fmtQty(r.diff)}</span>}</td>
+                <td className="num">{r.diff === 0 ? "—" : <span className={"pill " + (r.diff < 0 ? "out" : "low")}>{r.diff > 0 ? "+" : ""}{fmtQty(r.diff)}</span>}{c.status === "submitted" && big.has(r.id) && <span className="tag warn">Recontar</span>}</td>
                 {fin && <td className="num hide-sm">{r.diff === 0 ? "—" : money(r.diff * r.costCents)}</td>}
                 {lines && <td className="num">{lines.get(r.productId) == null ? "—" : `${Number(lines.get(r.productId)) > 0 ? "+" : ""}${fmtQty(Number(lines.get(r.productId)))}`}</td>}
               </tr>
@@ -162,7 +166,12 @@ export default async function CountPage({ params, searchParams }: { params: Prom
           <div className="card">
             <h2>Aprobar</h2>
             <p className="muted small">{diffs.length === 0 ? "No hay diferencias: se cierra el conteo sin ajustes." : `Se ajustan ${diffs.length} productos en ${c.location.name}. Queda registrado como «Ajuste» con la referencia ${countLabel(c.id)}.`}</p>
-            <form action={approveAction}><input type="hidden" name="id" value={c.id} /><button>Aprobar y ajustar</button></form>
+            {big.size > 0 && <p className="flash error" style={{ marginTop: 0 }}>{big.size === 1 ? "Un producto tiene" : `${big.size} productos tienen`} una diferencia mayor al {settings.recount_pct}% (marcados «Recontar»). Lo normal es devolverlo para recontar antes de aprobar.</p>}
+            <form action={approveAction} className="fields">
+              <input type="hidden" name="id" value={c.id} />
+              {big.size > 0 && <label className="check"><input type="checkbox" name="recounted" value="1" required /> Ya se recontaron y las cantidades están bien</label>}
+              <button>Aprobar y ajustar</button>
+            </form>
           </div>
           <div className="card">
             <h2>Devolver para recontar</h2>

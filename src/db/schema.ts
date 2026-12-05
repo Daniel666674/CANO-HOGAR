@@ -1,5 +1,5 @@
 import {
-  pgTable, serial, text, integer, boolean, timestamp, pgEnum, index, uniqueIndex, check, numeric, bigint, date, pgSequence,
+  pgTable, type AnyPgColumn, serial, text, integer, boolean, timestamp, pgEnum, index, uniqueIndex, check, numeric, bigint, date, pgSequence,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -119,10 +119,15 @@ export const stockMovements = pgTable(
     transferGroup: text("transfer_group"), // links the two rows of a transfer
     userId: integer("user_id").references(() => users.id), // who recorded it
     createdAt: timestamp("created_at").notNull().defaultNow(),
+    reason: text("reason"), // adjustments: dano, perdida, conteo, muestra, uso_interno, sobrante, registro · reversals: anulacion
+    // manual (forms and scanner) · order (dispatches and their voids) · import (container receipt) · count (approved counts) · reversal
+    source: text("source").notNull().default("manual"),
+    reversesId: integer("reverses_id").references((): AnyPgColumn => stockMovements.id), // the movement this one undoes
   },
   (t) => [
     index("movements_product_location_idx").on(t.productId, t.locationId),
     index("movements_created_idx").on(t.createdAt),
+    uniqueIndex("movements_reverses_unique").on(t.reversesId),
     check("qty_nonzero", sql`${t.qtyChange} <> 0`),
   ],
 );
@@ -353,6 +358,8 @@ export const counts = pgTable("counts", {
   reviewedAt: timestamp("reviewed_at"),
   reviewNote: text("review_note"), // why it was sent back or discarded
   adjusted: integer("adjusted"), // products adjusted on approval
+  category: text("category"), // cycle count of one category; null = the whole warehouse
+  accuracy: numeric("accuracy", { precision: 5, scale: 2, mode: "number" }), // % of counted products with no difference (set on approval)
 }, (t) => [index("counts_status_idx").on(t.status)]);
 
 // One row per product counted. countedAt is when the quantity was written: stock that moved after that
@@ -396,6 +403,34 @@ export const dataTasks = pgTable("data_tasks", {
   result: text("result"),
   ranAt: timestamp("ran_at").notNull().defaultNow(),
 });
+
+/** Business rules an administrator can change (key → value as text). */
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedBy: integer("updated_by").references(() => users.id),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// An adjustment from the warehouse worth more than the approval limit waits here until an administrator decides.
+export const adjustmentStatus = pgEnum("adjustment_status", ["pending", "approved", "rejected"]);
+export const adjustmentRequests = pgTable("adjustment_requests", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  qty: qty("qty").notNull(), // signed
+  reason: text("reason").notNull(),
+  reference: text("reference"),
+  note: text("note"),
+  valueCents: cents("value_cents").notNull(), // at cost when requested
+  status: adjustmentStatus("status").notNull().default("pending"),
+  requestedBy: integer("requested_by").references(() => users.id),
+  requestedAt: timestamp("requested_at").notNull().defaultNow(),
+  reviewedBy: integer("reviewed_by").references(() => users.id),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewNote: text("review_note"),
+  movementId: integer("movement_id").references(() => stockMovements.id),
+}, (t) => [index("adjustment_requests_status_idx").on(t.status), check("adjustment_request_qty_nonzero", sql`${t.qty} <> 0`)]);
 
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;

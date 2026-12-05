@@ -2,11 +2,13 @@ import { unitShort } from "@/lib/units";
 import Link from "next/link";
 import { dailySeries, listStock, movementsPage, salesSummary, stockStatus } from "@/lib/inventory";
 import { dateTime, int, money, todayISO, fmtQty } from "@/lib/format";
-import { Empty, Flash, FlowChart, PageHead, Qty, StockPill, TypePill } from "@/components/ui";
+import { Empty, Flash, FlowChart, MoveTags, PageHead, Qty, StockPill, TypePill } from "@/components/ui";
 import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { one, type SP } from "@/lib/params";
 import { listOrders, orderLabel, salesOverview } from "@/lib/sales";
 import { listShipments } from "@/lib/imports";
+import { pendingAdjustments, warehouseHealth } from "@/lib/control";
+import { cycleSchedule } from "@/lib/counts";
 
 export const dynamic = "force-dynamic";
 
@@ -16,10 +18,11 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
   const me = await currentUser();
   const fin = seesFinance(me);
   const monthStart = todayISO().slice(0, 8) + "01";
-  const [stock, series, recent, month, ov, pending, ships] = await Promise.all([
+  const [stock, series, recent, month, ov, pending, ships, health, adjWaiting, cycle] = await Promise.all([
     listStock(), dailySeries(14), movementsPage({ pageSize: 8 }), salesSummary(monthStart, todayISO()), salesOverview(),
-    listOrders({ status: "confirmed", limit: 6 }), listShipments({ status: "open" }),
+    listOrders({ status: "confirmed", limit: 6 }), listShipments({ status: "open" }), warehouseHealth(), pendingAdjustments(), cycleSchedule(),
   ]);
+  const cycleLate = cycle.filter((r) => r.state === "late").length;
   const docsDue = ships.filter((s) => s.clock.state === "late" || s.clock.state === "soon");
   const active = stock.filter((p) => p.active);
   const cost = active.reduce((s, p) => s + p.qty * p.costCents, 0);
@@ -67,6 +70,20 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
           : <div className="stat"><span>Salidas · 14 días</span><b>{fmtQty(outQty)}</b><small>suma de metros, kilos y unidades</small></div>}
       </div>
 
+      <div className="card">
+        <div className="card-head" style={{ padding: 0, border: 0, marginBottom: 10 }}>
+          <h2>Salud de la bodega</h2>
+          {fin && adjWaiting > 0 && <Link className="small" href="/adjustments">{adjWaiting} {adjWaiting === 1 ? "ajuste espera" : "ajustes esperan"} tu aprobación</Link>}
+        </div>
+        <div className="stats" style={{ marginBottom: 0 }}>
+          {fin && <div className="stat" title="Cuántas veces al año se vende el inventario completo, al ritmo de los últimos 90 días"><span>Rotación</span><b>{health.turnover == null ? "—" : `${health.turnover.toFixed(1)}×`}</b><small>veces al año</small></div>}
+          {fin && <div className={"stat" + (health.daysOfStock != null && health.daysOfStock > 180 ? " warn" : "")} title="Cuántos días dura lo que hay, vendiendo como en los últimos 90 días"><span>Días de inventario</span><b>{health.daysOfStock == null ? "—" : int(health.daysOfStock)}</b><small>{health.daysOfStock == null ? "sin ventas en 90 días" : "al ritmo de venta actual"}</small></div>}
+          <Link href="/count" className={"stat link" + (health.accuracy == null ? (cycleLate ? " warn" : "") : health.accuracy >= 97 ? " good" : health.accuracy >= 90 ? " warn" : " bad")}><span>Exactitud del inventario</span><b>{health.accuracy == null ? "—" : `${Math.round(health.accuracy)}%`}</b><small>{health.accuracy == null ? "sin conteos en 90 días" : `${health.accuracyCounts} conteos en 90 días`}{cycleLate ? ` · ${cycleLate} por contar` : ""}</small></Link>
+          <Link href="/adjustments" className={"stat link" + (health.lossUnits > 0 ? " warn" : " good")}><span>Merma del mes</span><b>{fin ? money(health.lossValue) : fmtQty(health.lossUnits)}</b><small>{fin ? `${fmtQty(health.lossUnits)} unidades dadas de baja` : "unidades dadas de baja"}</small></Link>
+          {fin && <Link href="/reports" className={"stat link" + (health.deadCount ? " warn" : " good")} title="Productos con stock, sin ninguna venta en 90 días (y con más de 90 días en el sistema)"><span>Stock muerto</span><b>{money(health.deadValue)}</b><small>{health.deadCount} productos sin venta en 90 días</small></Link>}
+        </div>
+      </div>
+
       <div className="grid2">
         <div className="card">
           <div className="card-head" style={{ padding: 0, border: 0, marginBottom: 8 }}>
@@ -97,7 +114,7 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
             <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th className="num">Cant.</th><th>Bodega</th></tr></thead>
             <tbody>{recent.rows.map((m) => (
               <tr key={m.id}><td>{dateTime(m.createdAt)}</td><td><Link className="row" href={`/products/${m.productId}`}>{m.product}</Link></td>
-                <td><TypePill type={m.type} /></td><td className="num"><Qty n={m.qtyChange} /></td><td>{m.location}</td></tr>
+                <td><TypePill type={m.type} /><MoveTags m={m} /></td><td className="num"><Qty n={m.qtyChange} /></td><td>{m.location}</td></tr>
             ))}</tbody>
           </table></div>
         )}

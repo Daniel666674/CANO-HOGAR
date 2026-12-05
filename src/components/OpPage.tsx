@@ -2,7 +2,7 @@ import Link from "next/link";
 import { listLocations, listStock, movementsPage, opsSummary, type MovementType } from "@/lib/inventory";
 import { dateTime, daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format";
 import { numParam, one, type SP } from "@/lib/params";
-import { Empty, Flash, PageHead, Pager, Qty, TypePill } from "@/components/ui";
+import { Empty, Flash, MoveTags, PageHead, Pager, Qty, TypePill } from "@/components/ui";
 import { MovementForm } from "@/components/MovementForm";
 import { currentUser, seesFinance, requireUser } from "@/lib/session";
 
@@ -10,6 +10,8 @@ import { currentUser, seesFinance, requireUser } from "@/lib/session";
 export async function OpPage(props: {
   title: string; sub: string; path: string; types: MovementType[]; kinds: string[]; defaultKind: string;
   valueLabel: string; formTitle: string; searchParams: SP; blockForm?: React.ReactNode;
+  /** Extra sections under the form (e.g. approvals and the shrinkage report on Ajustes). */
+  extra?: (range: { from: string; to: string; fin: boolean }) => React.ReactNode;
 }) {
   await requireUser();
   const sp = await props.searchParams;
@@ -36,6 +38,7 @@ export async function OpPage(props: {
         <h2>{props.formTitle}</h2>
         {props.blockForm ?? <MovementForm products={products} locations={locations} back={props.path} kinds={props.kinds} defaultKind={props.defaultKind} finance={fin} />}
       </div>
+      {props.extra?.({ from, to, fin })}
       <form className="filters no-print" action={props.path}>
         <label className="grow">Buscar<input type="search" name="q" defaultValue={q} placeholder="Producto, SKU o referencia" /></label>
         <label>Desde<input type="date" name="from" defaultValue={from} /></label><label>Hasta<input type="date" name="to" defaultValue={to} /></label>
@@ -50,11 +53,11 @@ export async function OpPage(props: {
                 const unit = m.type === "sale" ? m.unitPriceCents : m.unitCostCents;
                 return (
                   <tr key={m.id}>
-                    <td>{dateTime(m.createdAt)}</td>
-                    <td><Link className="row" href={`/products/${m.productId}`}>{m.product}</Link><div className="muted small">{m.sku}</div></td>
-                    <td><TypePill type={m.type} /></td><td className="num"><Qty n={m.qtyChange} /></td>
+                    <td><Link className="muted" href={`/movements/${m.id}`}>{dateTime(m.createdAt)}</Link></td>
+                    <td className="prod"><Link className="row" href={`/products/${m.productId}`}>{m.product}</Link><div className="muted small">{m.sku}</div></td>
+                    <td><TypePill type={m.type} /><MoveTags m={m} /></td><td className="num"><Qty n={m.qtyChange} /></td>
                     {fin && <td className="num hide-sm">{unit == null ? "—" : money(Math.abs(m.qtyChange) * unit)}</td>}
-                    <td className="hide-sm">{m.location}</td><td className="hide-sm">{m.userName ?? "—"}</td><td className="hide-sm">{m.reference ?? ""}</td><td className="wrap hide-sm">{m.note ?? ""}</td>
+                    <td className="hide-sm">{m.location}</td><td className="hide-sm">{m.userName ?? "—"}</td><td className="hide-sm clip" title={m.reference ?? ""}>{m.reference ?? ""}</td><td className="hide-sm clip" title={m.note ?? ""}>{m.note ?? ""}</td>
                   </tr>
                 );
               })}</tbody>

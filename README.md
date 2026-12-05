@@ -75,6 +75,14 @@ shows system quantities. One active count per warehouse. Each counted line store
 ends at `counted + real movements since counted_at`, so sales made while counting are kept, and corrections from another
 count are not treated as real movements (two counts of the same shelf never adjust twice).
 
+## Inventory control
+
+- **Available / reserved / in transit**: Productos, Existencias, the product page and the scanner show stock, what confirmed orders reserve, what is left to sell, and what containers in transit or in port bring.
+- **Adjustments need a reason** (daño, pérdida o robo, muestra, uso interno, diferencia de conteo, corrección, sobrante). A warehouse user's adjustment worth more than the approval limit (default $500.000 at cost, *Ajustes y mermas → Reglas de control*) waits for an administrator. Ajustes shows shrinkage by reason and by person.
+- **Undo a movement**: an administrator opens a movement (tap its date) and reverses it with a reason. The opposite movement is linked to the original (`reverses_id`), a transfer is undone in both warehouses, and the average cost is restored. Sales, container receipts and count adjustments are corrected where they came from.
+- **Cycle counting**: counts can cover one category. *Conteo físico* lists what is due (ABC class by 90-day sales: A every 30 days, B 60, C 90). Differences above the recount % must be confirmed as recounted before approval; each approved count stores its accuracy.
+- **Warehouse health** on the dashboard: turnover, days of stock, count accuracy, shrinkage this month, dead stock (no sale in 90 days).
+
 ## Documents by WhatsApp
 `/d/<token>` serves a PDF (remisión, order confirmation or account statement, `src/lib/documents.ts`, pdf-lib) without
 sign-in. The token is HMAC-signed with `SESSION_SECRET`, names one document and whether it has prices, and expires in

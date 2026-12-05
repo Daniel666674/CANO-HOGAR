@@ -212,7 +212,7 @@ export async function receiveShipment(id: number, received: Map<number, number>,
       if (l.qty === 0) continue;
       await recordMovementTx(tx, {
         productId: l.productId, locationId: s.locationId, type: "purchase", quantity: l.qty,
-        unitCostCents: cost > 0 ? cost : null, reference: s.container, note: `Importación ${s.container}`, userId,
+        unitCostCents: cost > 0 ? cost : null, reference: s.container, note: `Importación ${s.container}`, userId, source: "import",
       });
     }
     await tx.update(shipments).set({ status: "received", receivedAt: new Date(), receivedBy: userId, arrivedOn: s.arrivedOn ?? todayISO() }).where(eq(shipments.id, id));

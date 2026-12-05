@@ -7,6 +7,7 @@ import { msg } from "@/lib/params";
 import { MOVEMENT_LABEL, qty } from "@/lib/format";
 import { requireUser, seesFinance } from "@/lib/session";
 import { unitShort } from "@/lib/units";
+import { REASON_LABEL, requestAdjustment } from "@/lib/control";
 
 const schema = z.object({
   productId: z.string().optional(), code: z.string().trim().optional(),
@@ -15,7 +16,7 @@ const schema = z.object({
   kind: z.enum(["purchase", "return", "adjust_add", "adjust_sub", "transfer"], { message: "Las ventas se registran con un pedido y su despacho." }),
   quantity: z.string().trim().transform((v) => Number(v.replace(",", "."))).pipe(z.number({ message: "Escribe una cantidad válida" }).positive("La cantidad debe ser mayor que cero")),
   cost: z.string().optional(), price: z.string().optional(),
-  reference: z.string().trim().optional(), note: z.string().trim().optional(),
+  reference: z.string().trim().optional(), note: z.string().trim().optional(), reason: z.string().optional(),
 });
 
 const pesos = (v?: string) => { const n = v ? Number(v.replace(",", ".")) : NaN; return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
@@ -45,15 +46,21 @@ export async function addMovement(formData: FormData) {
       if (!d.toLocationId) throw new InventoryError("Elige la bodega de destino.");
       await transferStock({ ...common, fromLocationId: d.locationId, toLocationId: d.toLocationId, quantity: d.quantity });
       done = `Traslado de ${amount} de ${product.name}`;
+    } else if (d.kind === "adjust_add" || d.kind === "adjust_sub") {
+      const q = d.kind === "adjust_sub" ? -d.quantity : d.quantity;
+      const r = await requestAdjustment({ productId, locationId: d.locationId, qty: q, reason: d.reason ?? "", reference: d.reference, note: d.note, userId: me.id, isAdmin: me.role === "admin" });
+      done = r.applied
+        ? `Ajuste ${q > 0 ? "+" : "−"} (${REASON_LABEL[d.reason!]}): ${amount} de ${product.name}`
+        : `Ajuste de ${amount} de ${product.name} enviado para aprobación: supera el límite que puede hacer bodega sin un administrador.`;
     } else {
-      const type = d.kind === "adjust_add" || d.kind === "adjust_sub" ? "adjustment" : d.kind;
+      const type = d.kind;
       await recordMovement({
         ...common, locationId: d.locationId, type,
-        quantity: d.kind === "adjust_sub" ? -d.quantity : d.quantity,
+        quantity: d.quantity,
         // Only administrators may set costs and prices; everyone else uses the product's.
         unitCostCents: fin && d.kind === "purchase" ? pesos(d.cost) : null,
       });
-      done = `${type === "adjustment" ? (d.kind === "adjust_add" ? "Ajuste +" : "Ajuste −") : MOVEMENT_LABEL[type]}: ${amount} de ${product.name}`;
+      done = `${MOVEMENT_LABEL[type]}: ${amount} de ${product.name}`;
     }
   } catch (e) {
     if (e instanceof InventoryError) error = e.message; else throw e;

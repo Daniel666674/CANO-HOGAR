@@ -464,3 +464,14 @@ form.fields .wide { grid-column:span 2; }
 .inline-edit summary { font-size:13px; }
 .inline-edit[open] { min-width:240px; }
 .timeline-actions label { max-width:260px; }
+
+/* Movement tables: one line per row, long text cut with "…" (full text on hover / in the movement page). */
+td.clip { max-width:220px; overflow:hidden; text-overflow:ellipsis; }
+td.prod { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
+td.prod a.row { display:block; overflow:hidden; text-overflow:ellipsis; }
+.tag { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:6px; font-size:11px; font-weight:600; background:var(--soft); color:var(--muted); border:1px solid var(--line); vertical-align:middle; }
+.tag.bad { background:var(--out-soft); color:var(--out); border-color:transparent; }
+.tag.warn { background:var(--warn-soft); color:var(--warn); border-color:transparent; }
+.tag.good { background:var(--in-soft); color:var(--in); border-color:transparent; }
+label.check { flex-direction:row; align-items:center; gap:8px; color:var(--ink); }
+label.check input { width:18px; height:18px; min-height:0; }

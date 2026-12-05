@@ -3,6 +3,7 @@ import type { Location } from "@/db/schema";
 import type { StockRow } from "@/lib/inventory";
 import { fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
+import { ADJUST_REASONS } from "@/lib/reasons";
 
 const KINDS: [string, string][] = [
   ["purchase", "Compra (entra al inventario)"], ["return", "Devolución de cliente (entra)"],
@@ -31,6 +32,16 @@ export function MovementForm({ products, locations, back, productId, defaultKind
       <label>Tipo
         <select name="kind" defaultValue={defaultKind}>{options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       </label>
+      {options.some(([k]) => k.startsWith("adjust")) && (
+        <label>Motivo{options.every(([k]) => k.startsWith("adjust")) ? "" : " (solo ajustes)"}
+          <select name="reason" defaultValue="">
+            <option value="">— Elegir —</option>
+            {([["out", "Para restar"], ["in", "Para sumar"], ["both", "Sumar o restar"]] as const).map(([dir, label]) => (
+              <optgroup key={dir} label={label}>{Object.entries(ADJUST_REASONS).filter(([, v]) => v.dir === dir).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</optgroup>
+            ))}
+          </select>
+        </label>
+      )}
       <label>Cantidad<input name="quantity" type="number" min="0.001" step="any" required inputMode="decimal" placeholder="Ej. 3 o 12,5" /></label>
       <label>{multi ? "Bodega (origen)" : "Bodega"}<select name="locationId">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
       {multi && <label>Bodega destino (traslados)<select name="toLocationId" defaultValue=""><option value="">—</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}

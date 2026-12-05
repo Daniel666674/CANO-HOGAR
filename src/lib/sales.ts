@@ -89,7 +89,7 @@ export async function dispatchOrder(input: {
     for (const l of lines) {
       await recordMovementTx(tx, {
         productId: l.productId, locationId: o.locationId, type: "sale", quantity: l.qty,
-        unitPriceCents: l.unitPriceCents, reference: orderLabel(o.id), note: c.name, userId: input.userId,
+        unitPriceCents: l.unitPriceCents, reference: orderLabel(o.id), note: c.name, userId: input.userId, source: "order",
       });
     }
     // Numbered last, so a dispatch that fails (not enough stock) doesn't burn a remisión number.
@@ -136,7 +136,7 @@ export async function voidDispatch(orderId: number, userId: number, reason: stri
     for (const l of lines) {
       await recordMovementTx(tx, {
         productId: l.productId, locationId: o.locationId, type: "return", quantity: l.qty, unitCostCents: costOf.get(l.productId) ?? null,
-        reference: `ANULA ${remisionLabel(o.remisionNumber)}`, note: reason, userId,
+        reference: `ANULA ${remisionLabel(o.remisionNumber)}`, note: reason, userId, source: "order",
       });
     }
     await tx.delete(paymentAllocations).where(eq(paymentAllocations.orderId, o.id));
