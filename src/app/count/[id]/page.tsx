@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { currentUser, requireAdmin, requireUser, seesFinance } from "@/lib/session";
+import { currentUser, requireAdmin, requireWarehouse, seesFinance } from "@/lib/session";
 import { InventoryError, listStock } from "@/lib/inventory";
 import { COUNT_STATUS_LABEL, accuracyOf, approveCount, cancelCount, countLabel, countPlan, countedLines, getCount, needsRecount, reopenCount } from "@/lib/counts";
 import { getSettings } from "@/lib/control";
@@ -43,7 +43,7 @@ async function reopen(formData: FormData) {
 
 async function discard(formData: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const id = Number(formData.get("id"));
   const c = await getCount(id);
   // Whoever started it can discard it while counting; once sent, only an administrator.
@@ -52,7 +52,7 @@ async function discard(formData: FormData) {
 }
 
 export default async function CountPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
-  await requireUser();
+  await requireWarehouse();
   const me = (await currentUser())!;
   const [{ id: raw }, sp] = await Promise.all([params, searchParams]);
   const id = Number(raw);

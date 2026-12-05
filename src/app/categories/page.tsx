@@ -1,4 +1,4 @@
-import { currentUser, requireUser, seesFinance } from "@/lib/session";
+import { currentUser, requireUser, requireWarehouse, seesFinance } from "@/lib/session";
 import Link from "next/link";
 import { eq, isNull } from "drizzle-orm";
 import { redirect } from "next/navigation";
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 async function renameCategory(formData: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const from = String(formData.get("from") ?? ""), to = String(formData.get("to") ?? "").trim();
   if (!to) redirect(msg("/categories", "error", "Escribe el nuevo nombre"));
   // Renaming onto an existing name merges both categories.

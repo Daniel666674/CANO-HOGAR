@@ -5,7 +5,8 @@ import { availability } from "@/lib/availability";
 import { int, money, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead, StockPill } from "@/components/ui";
-import { currentUser, seesFinance, requireUser } from "@/lib/session";
+import { isWarehouse, seesFinance, seesPrices, requireUser } from "@/lib/session";
+import { mainPhotos } from "@/lib/photos";
 
 export const dynamic = "force-dynamic";
 
@@ -13,12 +14,12 @@ const FILTERS = [["all", "Activos"], ["low", "Por reponer"], ["out", "Agotados"]
 const SORTS: Record<string, string> = { name: "Nombre", stock: "Stock (menor)", value: "Valor", margin: "Margen" };
 
 export default async function Products({ searchParams }: { searchParams: SP }) {
-  await requireUser();
+  const me = await requireUser();
   const sp = await searchParams;
-  const fin = seesFinance(await currentUser());
+  const fin = seesFinance(me), prices = seesPrices(me) && !fin;
   const sorts = fin ? SORTS : { name: SORTS.name, stock: SORTS.stock };
   const q = one(sp.q)?.trim().toLowerCase() ?? "", cat = one(sp.cat) ?? "", f = one(sp.f) ?? "all", sort = (fin || one(sp.sort) === "stock" ? one(sp.sort) : undefined) ?? "name";
-  const [all, av] = await Promise.all([listStock(), availability()]);
+  const [all, av, photos] = await Promise.all([listStock(), availability(), mainPhotos()]);
   const cats = [...new Set(all.map((p) => p.category).filter(Boolean))].sort() as string[];
 
   let rows = all.filter((p) => (f === "inactive" ? !p.active : p.active));
@@ -40,7 +41,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
   return (
     <>
       <PageHead title="Productos" sub={`${int(rows.length)} de ${int(all.length)} productos`}>
-        <Link className="btn" href="/products/new">Nuevo producto</Link>
+        {isWarehouse(me) && <Link className="btn" href="/products/new">Nuevo producto</Link>}
         {fin && <Link className="btn ghost" href="/products/import">Importar CSV</Link>}
         {fin && <a className="btn ghost" href="/api/export/products">Exportar</a>}
       </PageHead>
@@ -64,10 +65,10 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
           </Empty>
         ) : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Producto</th><th className="hide-sm">Categoría</th><th className="num">Stock</th><th className="num hide-sm" title="Pedidos confirmados que aún no salen">Apartado</th><th className="num" title="Stock menos lo apartado">Disponible</th><th className="num hide-sm" title="Contenedores en tránsito o en puerto">En camino</th><th>Estado</th>{fin && <><th className="num hide-sm">Costo</th><th className="num hide-sm">Precio</th><th className="num hide-sm">Margen</th><th className="num hide-sm">Valor</th></>}</tr></thead>
+            <thead><tr><th>Producto</th><th className="hide-sm">Categoría</th><th className="num">Stock</th><th className="num hide-sm" title="Pedidos confirmados que aún no salen">Apartado</th><th className="num" title="Stock menos lo apartado">Disponible</th><th className="num hide-sm" title="Contenedores en tránsito o en puerto">En camino</th><th>Estado</th>{prices && <th className="num">Precio</th>}{fin && <><th className="num hide-sm">Costo</th><th className="num hide-sm">Precio</th><th className="num hide-sm">Margen</th><th className="num hide-sm">Valor</th></>}</tr></thead>
             <tbody>{rows.map((p) => (
               <tr key={p.id}>
-                <td><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.barcode ? ` · ${p.barcode}` : ""}</div></td>
+                <td>{photos.has(p.id) && <img className="thumb" src={`/api/photos/${photos.get(p.id)}`} alt="" loading="lazy" />}<Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.barcode ? ` · ${p.barcode}` : ""}</div></td>
                 <td className="hide-sm">{p.category ?? "—"}</td>
                 <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td>
                 {(() => { const a = av(p); return <>
@@ -76,6 +77,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
                   <td className="num hide-sm">{a.transit ? <span className="qty-in">+{fmtQty(a.transit)}</span> : <span className="muted">—</span>}</td>
                 </>; })()}
                 <td><StockPill status={stockStatus(p)} /></td>
+                {prices && <td className="num">{money(p.priceCents)}</td>}
                 {fin && <>
                   <td className="num hide-sm">{money(p.costCents)}</td><td className="num hide-sm">{money(p.priceCents)}</td>
                   <td className="num hide-sm">{margin(p) < 0 ? "—" : Math.round(margin(p) * 100) + "%"}</td>

@@ -42,9 +42,9 @@ async function main() {
   const big = await createOrder({ ...base, lines: [{ productId: p.id, qty: 300 }], allowPrices: true, overrideCredit: true });
   const ok1 = await createOrder({ ...base, lines: [{ productId: p.id, qty: 10 }], allowPrices: true, overrideCredit: true });
   const ok2 = await createOrder({ ...base, lines: [{ productId: p.id, qty: 10 }], allowPrices: true, overrideCredit: true });
-  const n1 = await dispatchOrder({ orderId: ok1, userId: u.id });
+  const { n: n1 } = await dispatchOrder({ orderId: ok1, userId: u.id });
   await assert.rejects(dispatchOrder({ orderId: big, userId: u.id }), /Stock insuficiente/);
-  const n2 = await dispatchOrder({ orderId: ok2, userId: u.id });
+  const { n: n2 } = await dispatchOrder({ orderId: ok2, userId: u.id });
   assert.equal(n2, n1 + 1, "no gap in remisión numbers");
   const outs = await db.select().from(stockMovements).where(and(eq(stockMovements.productId, p.id), eq(stockMovements.type, "sale")));
   assert.ok(outs.every((m) => m.reference?.startsWith("REM-")), "sale movements carry the remisión");

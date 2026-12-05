@@ -57,7 +57,7 @@ export function makeSessionToken(s: Omit<Session, "exp" | "k">) {
 /** Returns the session if the token is authentic and not expired. */
 export async function readSession(token?: string): Promise<Session | null> {
   const t = await readToken(token);
-  return t && t.k === "s" && typeof t.uid === "number" && typeof t.sv === "number" && (t.role === "admin" || t.role === "bodega") ? (t as unknown as Session) : null;
+  return t && t.k === "s" && typeof t.uid === "number" && typeof t.sv === "number" && (t.role === "admin" || t.role === "bodega" || t.role === "vendedor") ? (t as unknown as Session) : null;
 }
 
 export function makePendingToken(p: Omit<Pending, "exp" | "k">) {
@@ -72,7 +72,23 @@ export async function readPending(token?: string): Promise<Pending | null> {
 /** Sections with costs, margins, money reports or user management: administrators only. */
 const ADMIN_ONLY = ["/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report", "/payables", "/api/export/payables"];
 export const isAdminPath = (path: string) => ADMIN_ONLY.some((p) => path === p || path.startsWith(p + "/"));
-export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", bodega: "Bodega" };
+export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", bodega: "Bodega", vendedor: "Vendedor" };
+
+/** What a salesperson can open: selling, customers, the catalog with availability. Nothing that moves stock. */
+const SELLER = ["/orders", "/customers", "/products", "/stock", "/categories", "/scan", "/help", "/account", "/api/lookup", "/api/photos"];
+const SELLER_NO = ["/products/new", "/products/import"];
+
+/** Can this role open this path? (The first gate; pages and actions check again.) */
+export function canAccess(role: Role, path: string) {
+  if (role === "admin") return true;
+  if (isAdminPath(path)) return false;
+  if (role === "vendedor") {
+    if (path === "/") return true;
+    if (SELLER_NO.some((p) => path === p || path.startsWith(p + "/"))) return false;
+    return SELLER.some((p) => path === p || path.startsWith(p + "/"));
+  }
+  return true;
+}
 
 /** Where a user who must set a new password is sent (nothing else is reachable until they do). */
 export const CHANGE_PASSWORD_PATH = "/account/password";

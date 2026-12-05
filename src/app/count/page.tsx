@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { requireUser } from "@/lib/session";
+import { myLocations, requireWarehouse } from "@/lib/session";
 import { InventoryError, listLocations, listStock } from "@/lib/inventory";
 import { COUNT_STATUS_LABEL, CYCLE_DAYS, countLabel, cycleSchedule, listCounts, startCount } from "@/lib/counts";
 import { shortDay } from "@/lib/format";
@@ -8,13 +8,15 @@ import { dateTime } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 
+import { assertLocation } from "@/lib/scope";
+
 export const dynamic = "force-dynamic";
 
 async function start(formData: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   let id = 0;
-  try { id = await startCount({ locationId: Number(formData.get("locationId")), userId: me.id, note: String(formData.get("note") ?? "").trim().slice(0, 200), category: String(formData.get("category") ?? "").slice(0, 100) }); }
+  try { assertLocation(me, Number(formData.get("locationId"))); id = await startCount({ locationId: Number(formData.get("locationId")), userId: me.id, note: String(formData.get("note") ?? "").trim().slice(0, 200), category: String(formData.get("category") ?? "").slice(0, 100) }); }
   catch (e) { if (e instanceof InventoryError) redirect(msg("/count", "error", e.message)); throw e; }
   redirect(`/count/${id}`);
 }
@@ -22,9 +24,10 @@ async function start(formData: FormData) {
 const TONE = { open: "low", submitted: "out", approved: "in", cancelled: "" } as const;
 
 export default async function Counts({ searchParams }: { searchParams: SP }) {
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const sp = await searchParams;
-  const [locations, rows, schedule, stock] = await Promise.all([listLocations(), listCounts(), cycleSchedule(), listStock()]);
+  const [allLocs, rows, schedule, stock] = await Promise.all([listLocations(), listCounts(), cycleSchedule(), listStock()]);
+  const locations = myLocations(me, allLocs);
   const cats = [...new Set(stock.filter((p) => p.active).map((p) => p.category ?? "Sin categoría"))].sort();
   const late = schedule.filter((r) => r.state === "late").length;
   const active = rows.filter((r) => r.status === "open" || r.status === "submitted");

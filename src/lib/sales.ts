@@ -74,22 +74,62 @@ export async function createOrder(input: {
   });
 }
 
-/** Dispatches a confirmed order: stock leaves the warehouse, a remisión number is assigned and the receivable starts. */
+/**
+ * Dispatches a confirmed order: stock leaves the warehouse, a remisión number is assigned and the receivable starts.
+ * With `quantities` (line id → qty) only part may leave: this order keeps what was dispatched and what is left
+ * becomes a new confirmed order (a backorder, "saldo") for the same customer, still reserving its goods.
+ */
 export async function dispatchOrder(input: {
   orderId: number; userId: number; docType?: "remision" | "factura"; invoiceNumber?: string | null;
   vehicle?: string | null; driver?: string | null; freightCents?: number | null;
+  quantities?: Map<number, number>;
+  /** Every product was checked with the scanner. */
+  verified?: boolean;
+  /** Users limited to one warehouse may only dispatch from it. */
+  onlyLocationId?: number | null;
 }) {
   return db.transaction(async (tx) => {
     const [o] = await tx.select().from(orders).where(eq(orders.id, input.orderId)).for("update");
     if (!o) throw new InventoryError("Pedido no encontrado.");
     if (o.status !== "confirmed") throw new InventoryError(`Este pedido ya está ${ORDER_STATUS_LABEL[o.status].toLowerCase()}.`);
+    if (input.onlyLocationId && o.locationId !== input.onlyLocationId) throw new InventoryError("Este pedido sale de otra bodega: tu usuario no puede despacharlo.");
     const [c] = await tx.select().from(customers).where(eq(customers.id, o.customerId));
-    const lines = await tx.select().from(orderLines).where(eq(orderLines.orderId, o.id)).orderBy(asc(orderLines.productId));
+    const all = await tx.select({ line: orderLines, unit: products.unit, name: products.name }).from(orderLines)
+      .innerJoin(products, eq(products.id, orderLines.productId)).where(eq(orderLines.orderId, o.id)).orderBy(asc(orderLines.productId));
+
+    // What leaves now and what stays pending.
+    const plan = all.map(({ line, unit, name }) => {
+      const want = input.quantities?.has(line.id) ? round3(input.quantities.get(line.id)!) : line.qty;
+      if (!Number.isFinite(want) || want < 0) throw new InventoryError(`Cantidad inválida para «${name}».`);
+      if (want > line.qty) throw new InventoryError(`De «${name}» se pidieron ${line.qty}: no se puede despachar más.`);
+      if (!allowsDecimals(unit) && !Number.isInteger(want)) throw new InventoryError(`«${name}» se despacha por ${unitShort(unit)}: usa un número entero.`);
+      return { line, ship: want, rest: round3(line.qty - want) };
+    });
+    if (!plan.some((p) => p.ship > 0)) throw new InventoryError("Escribe cuánto sale de al menos un producto.");
+    const partial = plan.some((p) => p.rest > 0);
+
+    let backorderId: number | null = null;
+    if (partial) {
+      const rest = plan.filter((p) => p.rest > 0);
+      const [b] = await tx.insert(orders).values({
+        customerId: o.customerId, locationId: o.locationId, customerRef: o.customerRef, createdBy: o.createdBy,
+        notes: [`Saldo de ${orderLabel(o.id)}`, o.notes].filter(Boolean).join(" · "), parentOrderId: o.id,
+        totalCents: rest.reduce((s, p) => s + Math.round(p.rest * p.line.unitPriceCents), 0),
+      }).returning({ id: orders.id });
+      backorderId = b.id;
+      await tx.insert(orderLines).values(rest.map((p) => ({ orderId: b.id, productId: p.line.productId, qty: p.rest, unitPriceCents: p.line.unitPriceCents })));
+      for (const p of plan) {
+        if (p.ship === 0) await tx.delete(orderLines).where(eq(orderLines.id, p.line.id));
+        else if (p.rest > 0) await tx.update(orderLines).set({ qty: p.ship }).where(eq(orderLines.id, p.line.id));
+      }
+    }
+
     // Sorted by product so concurrent dispatches lock rows in the same order.
-    for (const l of lines) {
+    for (const p of plan) {
+      if (p.ship <= 0) continue;
       await recordMovementTx(tx, {
-        productId: l.productId, locationId: o.locationId, type: "sale", quantity: l.qty,
-        unitPriceCents: l.unitPriceCents, reference: orderLabel(o.id), note: c.name, userId: input.userId, source: "order",
+        productId: p.line.productId, locationId: o.locationId, type: "sale", quantity: p.ship,
+        unitPriceCents: p.line.unitPriceCents, reference: orderLabel(o.id), note: c.name, userId: input.userId, source: "order",
       });
     }
     // Numbered last, so a dispatch that fails (not enough stock) doesn't burn a remisión number.
@@ -102,9 +142,11 @@ export async function dispatchOrder(input: {
       docType: input.docType ?? "remision", invoiceNumber: input.invoiceNumber || null,
       vehicle: input.vehicle || null, driver: input.driver || null, freightCents: input.freightCents ?? null,
       dueDate: sql`${TODAY} + ${c.creditDays}::int`,
+      ...(partial ? { totalCents: plan.reduce((s, p) => s + Math.round(p.ship * p.line.unitPriceCents), 0) } : {}),
+      ...(input.verified ? { verifiedAt: new Date(), verifiedBy: input.userId } : {}),
     }).where(eq(orders.id, o.id));
     await applyCredit(tx, o.customerId);
-    return n;
+    return { n, backorderId };
   });
 }
 
@@ -242,19 +284,23 @@ export async function reservedByProduct(locationId?: number) {
 
 const paidSql = sql<number>`coalesce((select sum(a.amount_cents) from ${paymentAllocations} a where a.order_id = ${orders.id}), 0)::float8`;
 
-export async function listOrders(f: { status?: "confirmed" | "dispatched" | "cancelled"; customerId?: number; q?: string; limit?: number } = {}) {
+export async function listOrders(f: { status?: "confirmed" | "dispatched" | "cancelled"; customerId?: number; q?: string; limit?: number; createdBy?: number; locationId?: number | null } = {}) {
   const q = f.q?.trim();
   return db.select({
     id: orders.id, status: orders.status, createdAt: orders.createdAt, dispatchedAt: orders.dispatchedAt, dueDate: orders.dueDate,
     remisionNumber: orders.remisionNumber, invoiceNumber: orders.invoiceNumber, customerRef: orders.customerRef,
     totalCents: orders.totalCents, paidCents: paidSql, customerId: customers.id, customer: customers.name, city: customers.city,
     location: locations.name, lines: sql<number>`(select count(*) from ${orderLines} l where l.order_id = ${orders.id})::int`,
+    parentOrderId: orders.parentOrderId, verifiedAt: orders.verifiedAt,
+    createdByName: sql<string | null>`(select name from ${users} where id = ${orders.createdBy})`,
   }).from(orders)
     .innerJoin(customers, eq(customers.id, orders.customerId))
     .innerJoin(locations, eq(locations.id, orders.locationId))
     .where(and(
       f.status ? eq(orders.status, f.status) : undefined,
       f.customerId ? eq(orders.customerId, f.customerId) : undefined,
+      f.createdBy ? eq(orders.createdBy, f.createdBy) : undefined,
+      f.locationId ? eq(orders.locationId, f.locationId) : undefined,
       q ? sql`(${customers.name} ilike ${"%" + q + "%"} or ${orders.customerRef} ilike ${"%" + q + "%"} or ${orders.invoiceNumber} ilike ${"%" + q + "%"}
         or ('PED-' || lpad(${orders.id}::text, 5, '0')) ilike ${"%" + q + "%"} or ('REM-' || lpad(${orders.remisionNumber}::text, 5, '0')) ilike ${"%" + q + "%"})` : undefined,
     ))
@@ -270,7 +316,11 @@ export async function getOrder(id: number) {
   const lines = await db.select({
     id: orderLines.id, productId: orderLines.productId, qty: orderLines.qty, unitPriceCents: orderLines.unitPriceCents,
     sku: products.sku, name: products.name, unit: products.unit, barcode: products.barcode,
+    weightKg: products.weightKg, volumeM3: products.volumeM3,
+    bin: sql<string | null>`(select b.bin from product_bins b where b.product_id = ${orderLines.productId} and b.location_id = ${o.locationId})`,
   }).from(orderLines).innerJoin(products, eq(products.id, orderLines.productId)).where(eq(orderLines.orderId, id)).orderBy(asc(orderLines.id));
+  const related = await db.select({ id: orders.id, status: orders.status, parentOrderId: orders.parentOrderId }).from(orders)
+    .where(sql`${orders.parentOrderId} = ${o.id} or ${orders.id} = ${o.parentOrderId ?? 0}`).orderBy(asc(orders.id));
   const allocs = await db.select({
     id: paymentAllocations.id, amountCents: paymentAllocations.amountCents, paymentId: payments.id,
     receivedOn: payments.receivedOn, method: payments.method, reference: payments.reference, account: moneyAccounts.name,
@@ -282,7 +332,8 @@ export async function getOrder(id: number) {
   return {
     ...o, customer, location, lines, allocs, paidCents: paid, balanceCents: o.status === "dispatched" ? o.totalCents - paid : 0,
     createdByName: o.createdBy ? names.get(o.createdBy) : null, dispatchedByName: o.dispatchedBy ? names.get(o.dispatchedBy) : null,
-    cancelledByName: o.cancelledBy ? names.get(o.cancelledBy) : null,
+    cancelledByName: o.cancelledBy ? names.get(o.cancelledBy) : null, verifiedByName: o.verifiedBy ? names.get(o.verifiedBy) : null,
+    parent: related.find((r) => r.id === o.parentOrderId) ?? null, backorders: related.filter((r) => r.parentOrderId === o.id),
   };
 }
 export type OrderDetail = NonNullable<Awaited<ReturnType<typeof getOrder>>>;
@@ -413,4 +464,14 @@ export async function availability(excludeOrderId?: number) {
     m.set(r.product_id, rec);
   }
   return m;
+}
+
+/** Dispatched sales per person who created the order (salespeople and everyone else), in a period. */
+export async function salesBySeller(from: string, to: string) {
+  return db.execute<{ user_id: number | null; name: string; role: string | null; orders: number; customers: number; total: number }>(sql`
+    select o.created_by as user_id, coalesce(u.name, 'Sin registrar') as name, u.role::text as role, count(*)::int as orders,
+      count(distinct o.customer_id)::int as customers, sum(o.total_cents)::float8 as total
+    from ${orders} o left join ${users} u on u.id = o.created_by
+    where o.status = 'dispatched' and (o.dispatched_at at time zone 'UTC' at time zone 'America/Bogota')::date between ${from}::date and ${to}::date
+    group by 1, 2, 3 order by total desc`);
 }

@@ -1,7 +1,7 @@
 import { listStock } from "@/lib/inventory";
 import { barcodeSvg } from "@/lib/barcode";
 import { money } from "@/lib/format";
-import { currentUser, seesFinance, requireUser } from "@/lib/session";
+import { currentUser, seesFinance, requireWarehouse } from "@/lib/session";
 import { msg, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { PrintButton } from "@/components/PrintButton";
@@ -25,7 +25,7 @@ const parseSize = (v?: string) => {
 
 async function assignCodes() {
   "use server";
-  await requireUser();
+  await requireWarehouse();
   const n = await assignMissingBarcodes();
   redirect(msg("/labels", "ok", n ? `Se crearon ${n} códigos internos. Ya puedes agregarlos a la lista e imprimir.` : "Todos los productos ya tienen código."));
 }
@@ -35,7 +35,7 @@ export const dynamic = "force-dynamic";
 interface Printed { name: string; code: string; pack: string | null; priceCents: number }
 
 export default async function Labels({ searchParams }: { searchParams: SP }) {
-  await requireUser();
+  await requireWarehouse();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   const [missing, stock, packs] = await Promise.all([missingBarcodeCount(), listStock(), activePacks()]);

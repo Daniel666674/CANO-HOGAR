@@ -3,7 +3,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { importCosts, importPayments, moneyAccounts, products, shipmentLines, shipments, stockMovements, suppliers, users } from "@/db/schema";
-import { InventoryError } from "@/lib/inventory";
+import { InventoryError, costTag } from "@/lib/inventory";
 import { todayISO } from "@/lib/format";
 import {
   COST_CONCEPTS, agingBucket, conceptLabel, costShipment, isConcept, itemStatus, splitDeposit,
@@ -206,12 +206,12 @@ export async function closeCosting(shipmentId: number, userId: number) {
       // The units of this container still in stock carry the difference; the rest of the stock keeps its cost.
       const after = Math.max(0, Math.round(p.cost + (delta * Math.min(l.qty, st.q)) / st.q));
       if (after !== p.cost) {
+        await costTag(tx, `Costo final del contenedor ${s.container}`, userId);
         await tx.update(products).set({ costCents: after }).where(eq(products.id, l.productId));
         changes.push({ productId: l.productId, before: p.cost, after, delta });
       }
     }
     await tx.update(shipments).set({ costClosedAt: new Date() }).where(eq(shipments.id, shipmentId));
-    void userId;
     return changes;
   });
 }

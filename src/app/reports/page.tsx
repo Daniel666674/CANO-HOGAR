@@ -1,4 +1,6 @@
 import { requireAdmin } from "@/lib/session";
+import { salesBySeller } from "@/lib/sales";
+import { ROLE_LABEL } from "@/lib/auth";
 import Link from "next/link";
 import { listStock, salesSummary, slowMovers, valuation } from "@/lib/inventory";
 import { customerMonthly, lastMonths, monthLabel, monthlyTrend, productMargins } from "@/lib/reports";
@@ -119,7 +121,7 @@ export default async function Reports({ searchParams }: { searchParams: SP }) {
   }
 
   const months = lastMonths(12);
-  const [sum, margins, slow, stock, trend] = await Promise.all([salesSummary(from, to), productMargins(from, to), slowMovers(60), listStock(), monthlyTrend(months)]);
+  const [sum, margins, slow, stock, trend, sellers] = await Promise.all([salesSummary(from, to), productMargins(from, to), slowMovers(60), listStock(), monthlyTrend(months), salesBySeller(from, to)]);
   const revenue = margins.reduce((s, r) => s + r.revenue, 0), margin = margins.reduce((s, r) => s + r.margin, 0);
   const salesUnits = margins.reduce((s, r) => s + r.units, 0);
   const top = margins.slice(0, 10);
@@ -175,6 +177,16 @@ export default async function Reports({ searchParams }: { searchParams: SP }) {
           )}
         </div>
       </div>
+
+      {sellers.length > 0 && (
+        <div className="card flush" style={{ marginBottom: 16 }}>
+          <div className="card-head"><h2>Ventas por vendedor</h2><span className="muted small">Despachado en el periodo, según quién creó el pedido</span></div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Persona</th><th className="num">Despachos</th><th className="num">Clientes</th><th className="num">Vendido</th></tr></thead>
+            <tbody>{sellers.map((r) => <tr key={r.user_id ?? 0}><td>{r.name}{r.role && <div className="muted small">{ROLE_LABEL[r.role as keyof typeof ROLE_LABEL] ?? r.role}</div>}</td><td className="num">{r.orders}</td><td className="num">{r.customers}</td><td className="num">{money(r.total)}</td></tr>)}</tbody>
+          </table></div>
+        </div>
+      )}
 
       <div className="card flush">
         <div className="card-head"><h2>Valoración del inventario por categoría</h2><span className="muted small">Hoy</span></div>

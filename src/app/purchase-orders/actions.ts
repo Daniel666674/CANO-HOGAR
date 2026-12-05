@@ -1,12 +1,13 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { requireAdmin, requireUser } from "@/lib/session";
+import { requireAdmin, requireWarehouse } from "@/lib/session";
 import { InventoryError } from "@/lib/inventory";
 import {
-  cancelPurchaseOrder, closePurchaseOrder, createPurchaseOrder, poLabel, receivePurchaseOrder, removePurchaseOrderLine, setPurchaseOrderLine,
+  cancelPurchaseOrder, closePurchaseOrder, createPurchaseOrder, getPurchaseOrder, poLabel, receivePurchaseOrder, removePurchaseOrderLine, setPurchaseOrderLine,
 } from "@/lib/purchase-orders";
 import { msg } from "@/lib/params";
+import { assertLocation } from "@/lib/scope";
 
 const num = (v: FormDataEntryValue | null) => { const n = Number(String(v ?? "").replace(/\s/g, "").replace(",", ".")); return Number.isFinite(n) ? n : NaN; };
 const pesos = (v: FormDataEntryValue | null) => { const s = String(v ?? "").trim(); if (!s) return null; const n = Number(s.replace(/[.\s$]/g, "").replace(",", ".")); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : NaN; };
@@ -42,11 +43,12 @@ export async function createPo(formData: FormData) {
 }
 
 export async function receivePo(formData: FormData) {
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const id = Number(formData.get("id"));
   const got = new Map<number, number>();
   for (const [k, v] of formData.entries()) if (k.startsWith("r_") && String(v).trim()) got.set(Number(k.slice(2)), num(v));
   await run(`/purchase-orders/${id}`, async () => {
+    assertLocation(me, (await getPurchaseOrder(id))?.locationId);
     const r = await receivePurchaseOrder(id, got, me.id, note(formData, "deliveryRef"));
     return r.closed ? "Recibido todo: la orden quedó cerrada." : `Entrada registrada (${r.lines} productos). Lo que falta sigue en camino.`;
   });

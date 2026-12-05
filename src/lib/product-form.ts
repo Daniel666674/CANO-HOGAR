@@ -14,6 +14,8 @@ export const productSchema = z.object({
   reorderPoint: z.coerce.number().min(0, "El mínimo no puede ser negativo"),
   barcode: z.string().transform((v) => v.replace(/\s+/g, "")).pipe(z.string().max(48, "Código de barras demasiado largo")).optional(),
   supplierId: z.string().optional(),
+  weightKg: z.preprocess((v) => (v === "" || v == null ? undefined : String(v).replace(",", ".")), z.coerce.number().min(0, "El peso no puede ser negativo").max(100000).optional()),
+  volumeM3: z.preprocess((v) => (v === "" || v == null ? undefined : String(v).replace(",", ".")), z.coerce.number().min(0, "El volumen no puede ser negativo").max(1000).optional()),
 });
 
 /** Fields to save. Cost and price are only included when they were sent and the user may change them. */
@@ -23,6 +25,7 @@ export function toRow(d: z.infer<typeof productSchema>, finance: boolean) {
     unit: units.includes(d.unit) ? d.unit : d.unit.slice(0, 20),
     reorderPoint: Math.round(d.reorderPoint * 1000) / 1000, barcode: d.barcode || null,
     supplierId: d.supplierId ? Number(d.supplierId) : null,
+    weightKg: d.weightKg ?? null, volumeM3: d.volumeM3 ?? null,
     ...(finance && d.cost != null ? { costCents: Math.round(d.cost * 100) } : {}),
     ...(finance && d.price != null ? { priceCents: Math.round(d.price * 100) } : {}),
   };

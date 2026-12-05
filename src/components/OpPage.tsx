@@ -4,7 +4,7 @@ import { dateTime, daysAgoISO, int, money, todayISO, fmtQty } from "@/lib/format
 import { numParam, one, type SP } from "@/lib/params";
 import { Empty, Flash, MoveTags, PageHead, Pager, Qty, TypePill } from "@/components/ui";
 import { MovementForm } from "@/components/MovementForm";
-import { currentUser, seesFinance, requireUser } from "@/lib/session";
+import { myLocations, seesFinance, requireWarehouse } from "@/lib/session";
 
 /** One reusable page for each kind of operation (ventas, compras, devoluciones, traslados, ajustes). */
 export async function OpPage(props: {
@@ -13,9 +13,9 @@ export async function OpPage(props: {
   /** Extra sections under the form (e.g. approvals and the shrinkage report on Ajustes). */
   extra?: (range: { from: string; to: string; fin: boolean }) => React.ReactNode;
 }) {
-  await requireUser();
+  const me = await requireWarehouse();
   const sp = await props.searchParams;
-  const fin = seesFinance(await currentUser());
+  const fin = seesFinance(me);
   const from = one(sp.from) ?? daysAgoISO(29), to = one(sp.to) ?? todayISO(), q = one(sp.q), page = numParam(sp.page) ?? 1;
   const [products, locations, sum, data] = await Promise.all([
     listStock(), listLocations(), opsSummary(props.types, from, to),
@@ -36,7 +36,7 @@ export async function OpPage(props: {
       </div>
       <div className="card no-print">
         <h2>{props.formTitle}</h2>
-        {props.blockForm ?? <MovementForm products={products} locations={locations} back={props.path} kinds={props.kinds} defaultKind={props.defaultKind} finance={fin} />}
+        {props.blockForm ?? <MovementForm products={products} locations={myLocations(me, locations)} toLocations={locations} back={props.path} kinds={props.kinds} defaultKind={props.defaultKind} finance={fin} />}
       </div>
       {props.extra?.({ from, to, fin })}
       <form className="filters no-print" action={props.path}>

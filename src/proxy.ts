@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { CHANGE_PASSWORD_PATH, COOKIE, isAdminPath, readSession } from "@/lib/auth";
+import { CHANGE_PASSWORD_PATH, COOKIE, canAccess, readSession } from "@/lib/auth";
 
 // Files the browser must fetch without a session: brand, PWA manifest, icons, service worker, offline page.
 // /api/cron checks its own secret (CRON_SECRET). /d/<token> serves a document shared with a customer: the signed token is the key.
@@ -26,10 +26,10 @@ export async function proxy(req: NextRequest) {
     if (path.startsWith("/api/")) return new NextResponse("Cambia tu contraseña", { status: 403 });
     return NextResponse.redirect(new URL(CHANGE_PASSWORD_PATH, req.url));
   }
-  if (s.role !== "admin" && isAdminPath(path)) {
-    if (path.startsWith("/api/")) return new NextResponse("Solo administradores", { status: 403 });
+  if (!canAccess(s.role, path)) {
+    if (path.startsWith("/api/")) return new NextResponse("Sin permiso", { status: 403 });
     const url = new URL("/", req.url);
-    url.searchParams.set("error", "Esa sección es solo para administradores.");
+    url.searchParams.set("error", s.role === "vendedor" ? "Esa sección no está disponible para vendedores." : "Esa sección es solo para administradores.");
     return NextResponse.redirect(url);
   }
   // Never trust this header from the browser: only the proxy sets it, for /login.

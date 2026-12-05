@@ -28,6 +28,11 @@ const dayRange = (from?: string, to?: string): SQL[] => {
 
 /* ───────────────────────── Ledger ───────────────────────── */
 
+/** Labels the next cost change in this transaction for product_cost_history (filled by a trigger). */
+export async function costTag(tx: Tx | typeof db, ref: string, userId?: number | null) {
+  await tx.execute(sql`select set_config('app.cost_ref', ${ref.slice(0, 120)}, true), set_config('app.cost_user', ${userId ? String(userId) : ""}, true)`);
+}
+
 async function currentStock(tx: Tx, productId: number, locationId: number) {
   const [row] = await tx
     .select({ qty: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8` })
@@ -93,6 +98,8 @@ async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
   }
 
   const unitCost = m.unitCostCents ?? prod.cost;
+  // Tells the cost-history trigger what changed the cost (only read if the cost actually changes).
+  const tagCost = () => costTag(tx, `${m.type === "return" ? "Devolución" : "Entrada"}${m.reference ? " " + m.reference : ""}${opts.reversesId ? " (anulación)" : ""}`, m.userId);
   // Weighted average cost (costo promedio ponderado): goods coming in at a known cost (a purchase or import,
   // or a return at its original cost) blend with what is already in stock across all warehouses.
   if ((m.type === "purchase" || m.type === "return") && m.unitCostCents != null && delta > 0) {
@@ -101,7 +108,7 @@ async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
     const before = Math.max(0, all.qty);
     // A product loaded without a cost (cost 0 = unknown) takes the first real cost instead of averaging it with zero.
     const avg = prod.cost > 0 ? Math.round((before * prod.cost + delta * m.unitCostCents) / (before + delta)) : m.unitCostCents;
-    if (avg !== prod.cost) await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId));
+    if (avg !== prod.cost) { await tagCost(); await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId)); }
   }
   // Undoing an entry that came in at a known cost takes it back out of the average.
   if (opts.reversesId && (m.type === "purchase" || m.type === "return") && m.unitCostCents != null && delta < 0) {
@@ -110,7 +117,7 @@ async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
     const after = all.qty + delta;
     if (after > 0) {
       const avg = Math.round((all.qty * prod.cost + delta * m.unitCostCents) / after);
-      if (avg > 0 && avg !== prod.cost) await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId));
+      if (avg > 0 && avg !== prod.cost) { await tagCost(); await tx.update(products).set({ costCents: avg }).where(eq(products.id, m.productId)); }
     }
   }
 
@@ -171,6 +178,7 @@ export async function listStock(locationId?: number) {
       category: products.category, unit: products.unit, costCents: products.costCents,
       priceCents: products.priceCents, reorderPoint: products.reorderPoint, active: products.active,
       supplierId: products.supplierId, supplierName: suppliers.name, qty,
+      weightKg: products.weightKg, volumeM3: products.volumeM3,
     })
     .from(products)
     .leftJoin(stockMovements, join)

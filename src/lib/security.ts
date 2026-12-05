@@ -2,7 +2,7 @@
 import { cookies, headers } from "next/headers";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { loginEvents, users } from "@/db/schema";
+import { loginEvents, users, type Role } from "@/db/schema";
 import { COOKIE, PENDING_COOKIE, SESSION_DAYS, makeSessionToken } from "@/lib/auth";
 
 export const WINDOW_MIN = 15;
@@ -65,7 +65,7 @@ export async function clearCookie(name: string) {
 export const pendingCookieOptions = (minutes: number) => ({ ...cookieOptions(minutes * 60), sameSite: "strict" as const });
 
 /** Signs the user in on this device. */
-export async function startSession(u: { id: number; name: string; username: string; role: "admin" | "bodega"; sessionVersion: number; mustChangePassword: boolean }) {
+export async function startSession(u: { id: number; name: string; username: string; role: Role; sessionVersion: number; mustChangePassword: boolean }) {
   await clearCookie(PENDING_COOKIE);
   (await cookies()).set(COOKIE, await makeSessionToken({ uid: u.id, name: u.name, role: u.role, sv: u.sessionVersion, mc: u.mustChangePassword }), cookieOptions(60 * 60 * 24 * SESSION_DAYS));
   await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, u.id));

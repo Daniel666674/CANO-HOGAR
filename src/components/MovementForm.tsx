@@ -10,10 +10,10 @@ const KINDS: [string, string][] = [
   ["adjust_add", "Ajuste: sumar"], ["adjust_sub", "Ajuste: restar (daño, pérdida)"], ["transfer", "Traslado entre bodegas"],
 ];
 
-export function MovementForm({ products, locations, back, productId, defaultKind = "purchase", kinds, finance = false }: {
-  products?: StockRow[]; locations: Location[]; back: string; productId?: number; defaultKind?: string; kinds?: string[]; finance?: boolean;
+export function MovementForm({ products, locations, toLocations = locations, back, productId, defaultKind = "purchase", kinds, finance = false }: {
+  products?: StockRow[]; locations: Location[]; toLocations?: Location[]; back: string; productId?: number; defaultKind?: string; kinds?: string[]; finance?: boolean;
 }) {
-  const multi = locations.length > 1;
+  const multi = toLocations.length > 1;
   const options = KINDS.filter(([k]) => (kinds ? kinds.includes(k) : k !== "transfer" || multi));
   return (
     <form action={addMovement} className="fields">
@@ -44,7 +44,7 @@ export function MovementForm({ products, locations, back, productId, defaultKind
       )}
       <label>Cantidad<input name="quantity" type="number" min="0.001" step="any" required inputMode="decimal" placeholder="Ej. 3 o 12,5" /></label>
       <label>{multi ? "Bodega (origen)" : "Bodega"}<select name="locationId">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
-      {multi && <label>Bodega destino (traslados)<select name="toLocationId" defaultValue=""><option value="">—</option>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
+      {multi && <label>Bodega destino (traslados)<select name="toLocationId" defaultValue=""><option value="">—</option>{toLocations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
       {finance && <label>Costo unitario (compras)<input name="cost" type="number" min="0" step="any" placeholder="Opcional" /></label>}
       {finance && <label>Precio unitario (ventas)<input name="price" type="number" min="0" step="any" placeholder="Por defecto el del producto" /></label>}
       <label>Referencia<input name="reference" placeholder="Factura, remisión o contenedor" /></label>

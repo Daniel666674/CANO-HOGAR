@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { locations, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
 import { hashPassword, MIN_PASSWORD, passwordProblem } from "@/lib/password";
 import { ROLE_LABEL } from "@/lib/auth";
@@ -17,9 +17,11 @@ import { PasswordField } from "@/components/PasswordField";
 export const dynamic = "force-dynamic";
 
 const back = "/users";
-const role = z.enum(["admin", "bodega"]);
+const role = z.enum(["admin", "bodega", "vendedor"]);
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,30}$/, "El usuario debe tener 3 a 30 letras o números, sin espacios ni tildes");
-const newUser = z.object({ name: z.string().trim().min(1, "Escribe el nombre").max(80), username, password: z.string(), role });
+const newUser = z.object({ name: z.string().trim().min(1, "Escribe el nombre").max(80), username, password: z.string(), role, locationId: z.string().optional() });
+/** Administrators always see every warehouse. */
+const locFor = (r: string, v: FormDataEntryValue | string | null | undefined) => (r === "admin" ? null : Number(v) || null);
 
 async function otherActiveAdmins(id: number) {
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(users)
@@ -36,7 +38,7 @@ async function createUser(formData: FormData) {
   if (problem) redirect(msg(back, "error", problem));
   const exists = await db.select({ id: users.id }).from(users).where(eq(users.username, p.data.username));
   if (exists.length) redirect(msg(back, "error", `Ya existe el usuario «${p.data.username}».`));
-  await db.insert(users).values({ name: p.data.name, username: p.data.username, role: p.data.role, passwordHash: hashPassword(p.data.password), mustChangePassword: true });
+  await db.insert(users).values({ name: p.data.name, username: p.data.username, role: p.data.role, locationId: locFor(p.data.role, p.data.locationId), passwordHash: hashPassword(p.data.password), mustChangePassword: true });
   revalidatePath(back);
   redirect(msg(back, "ok", `Usuario «${p.data.username}» creado. Entrégale la contraseña temporal en persona o por un canal privado: al entrar deberá crear la suya.`));
 }
@@ -73,12 +75,16 @@ async function updateUser(formData: FormData) {
   if (op === "role") {
     const r = role.safeParse(formData.get("role"));
     if (!r.success) redirect(msg(back, "error", "Rol inválido."));
-    if (r.data === u.role) redirect(back);
-    if (u.role === "admin" && (await otherActiveAdmins(id)) === 0) redirect(msg(back, "error", "Debe quedar al menos un administrador activo."));
-    await db.update(users).set({ role: r.data }).where(eq(users.id, id));
-    await bumpSessions(id); // the new permissions apply right away
-    await audit("role_changed");
-    if (id === me.id) redirect("/login");
+    const loc = locFor(r.data, formData.get("locationId"));
+    if (r.data === u.role) {
+      if (loc !== u.locationId) await db.update(users).set({ locationId: loc }).where(eq(users.id, id)); // applies on the next page
+    } else {
+      if (u.role === "admin" && (await otherActiveAdmins(id)) === 0) redirect(msg(back, "error", "Debe quedar al menos un administrador activo."));
+      await db.update(users).set({ role: r.data, locationId: loc }).where(eq(users.id, id));
+      await bumpSessions(id); // the new permissions apply right away
+      await audit("role_changed");
+      if (id === me.id) redirect("/login");
+    }
   }
   if (op === "toggle") {
     if (u.id === me.id) redirect(msg(back, "error", "No puedes desactivar tu propio usuario."));
@@ -100,9 +106,13 @@ async function updateUser(formData: FormData) {
 export default async function Users({ searchParams }: { searchParams: SP }) {
   const me = await requireAdmin();
   const sp = await searchParams;
-  const [list, locked, events, fails] = await Promise.all([
+  const [list, locked, events, fails, locs] = await Promise.all([
     db.select().from(users).orderBy(asc(users.name)), lockedUsernames(), recentEvents({ limit: 40 }), failuresSince(24),
+    db.select().from(locations).where(eq(locations.active, true)).orderBy(asc(locations.name)),
   ]);
+  const locSelect = (def: number | null, label: string) => locs.length > 1 && (
+    <select name="locationId" defaultValue={def ?? ""} aria-label={label}><option value="">Todas las bodegas</option>{locs.map((l) => <option key={l.id} value={l.id}>Solo {l.name}</option>)}</select>
+  );
   list.sort((a, b) => Number(b.active) - Number(a.active));
   const admins = list.filter((u) => u.active && u.role === "admin");
   const no2fa = admins.filter((u) => !u.totpEnabled);
@@ -123,6 +133,8 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
         <dl className="kv">
           <dt>Administrador</dt><dd>Todo: costos, márgenes, precios, cartera, pagos, conciliación, reportes de dinero, respaldos y usuarios.</dd>
           <dt>Bodega</dt><dd>Productos, existencias, pedidos y despachos, importaciones, entradas y salidas, traslados, conteos y etiquetas. No ve costos, precios, márgenes, cartera ni reportes de dinero.</dd>
+          <dt>Vendedor</dt><dd>Crea pedidos a precio de lista (respetando el cupo de crédito), ve sus pedidos, los clientes, el catálogo con lo disponible y lo que viene en camino. No mueve inventario, no despacha y no ve costos, cartera ni pagos.</dd>
+          {locs.length > 1 && <><dt>Bodega asignada</dt><dd>Un usuario de bodega o vendedor puede quedar limitado a una sola bodega: solo registra, despacha y cuenta allí.</dd></>}
         </dl>
       </div>
 
@@ -137,6 +149,7 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
                 <form action={updateUser} className="inline">
                   <input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="role" />
                   <select name="role" defaultValue={u.role} aria-label={`Rol de ${u.name}`}>{role.options.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
+                  {u.role !== "admin" && locSelect(u.locationId, `Bodega de ${u.name}`)}
                   <button className="ghost sm">Cambiar</button>
                 </form>
               </td>
@@ -186,6 +199,7 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
           <label>Usuario<input name="username" required placeholder="jesus" autoCapitalize="none" autoComplete="off" /></label>
           <PasswordField name="password" label="Contraseña temporal" />
           <label>Rol<select name="role" defaultValue="bodega">{role.options.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
+          {locs.length > 1 && <label>Bodega{locSelect(null, "Bodega")}</label>}
           <button>Crear usuario</button>
         </form>
         <p className="muted small" style={{ marginBottom: 0 }}>La contraseña temporal sirve una sola vez: al entrar, la persona debe crear la suya (mínimo {MIN_PASSWORD} caracteres). Entrégala en persona.</p>

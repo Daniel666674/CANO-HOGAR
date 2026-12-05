@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { isAdminPath } from "@/lib/auth";
+import { canAccess } from "@/lib/auth";
 import type { Role } from "@/db/schema";
 
 const I = {
@@ -34,6 +34,8 @@ const I = {
   ship: "M2 15h20l-2 5H4zM5 15V9h6v6M11 15V6h7v9M7 12h2M13 9h3M13 12h3",
   bank: "M3 10 12 4l9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 21h18",
   bell: "M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4",
+  list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
+  lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",
   help: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
 };
 type NavItem = [string, string, keyof typeof I];
@@ -41,7 +43,7 @@ const GROUPS: { title?: string; links: NavItem[] }[] = [
   { links: [["/", "Resumen", "home"], ["/alerts", "Alertas", "bell"], ["/scan", "Escáner", "scan"]] },
   { title: "Ventas", links: [["/orders", "Pedidos", "doc"], ["/customers", "Clientes", "people"], ["/receivables", "Cartera", "wallet"], ["/payments", "Pagos", "coins"], ["/reconcile", "Conciliación", "bank"]] },
   { title: "Inventario", links: [["/products", "Productos", "box"], ["/categories", "Categorías", "layers"], ["/stock", "Existencias por bodega", "grid"], ["/labels", "Etiquetas", "barcode"]] },
-  { title: "Operaciones", links: [["/movements", "Movimientos", "swap"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"]] },
+  { title: "Operaciones", links: [["/picking", "Alistamiento", "list"], ["/movements", "Movimientos", "swap"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"], ["/close", "Cierre del día", "lock"]] },
   { title: "Abastecimiento", links: [["/imports", "Importaciones", "ship"], ["/payables", "Cuentas por pagar", "invoice"], ["/reorder", "Por reponer", "alert"], ["/purchase-orders", "Órdenes de compra", "cart"], ["/suppliers", "Proveedores", "truck"]] },
   { title: "Análisis", links: [["/reports", "Reportes", "chart"], ["/abc", "Análisis ABC", "trend"], ["/pricing", "Precios y márgenes", "percent"]] },
   { title: "Administración", links: [["/locations", "Bodegas", "pin"], ["/users", "Usuarios", "user"], ["/data", "Respaldo y datos", "db"], ["/scanner", "Probar lector", "barcode"], ["/help", "Ayuda", "help"]] },
@@ -51,7 +53,7 @@ export function Nav({ role }: { role: Role }) {
   const path = usePathname();
   return (
     <>
-      {GROUPS.map((g) => ({ ...g, links: g.links.filter(([href]) => role === "admin" || !isAdminPath(href)) })).filter((g) => g.links.length).map((g, gi) => (
+      {GROUPS.map((g) => ({ ...g, links: g.links.filter(([href]) => canAccess(role, href)) })).filter((g) => g.links.length).map((g, gi) => (
         <div className="nav-group" key={gi}>
           {g.title && <div className="nav-title">{g.title}</div>}
           {g.links.map(([href, label, icon]) => {

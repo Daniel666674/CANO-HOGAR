@@ -5,7 +5,8 @@ import { dateTime, int, money, todayISO, fmtQty } from "@/lib/format";
 import { Empty, Flash, FlowChart, MoveTags, PageHead, Qty, TypePill } from "@/components/ui";
 import { currentUser, seesFinance, requireUser } from "@/lib/session";
 import { one, type SP } from "@/lib/params";
-import { listOrders, orderLabel, salesOverview } from "@/lib/sales";
+import { listOrders, orderLabel, salesBySeller, salesOverview } from "@/lib/sales";
+import { OrderStatusPill } from "@/components/sales-ui";
 import { listShipments } from "@/lib/imports";
 import { pendingAdjustments, warehouseHealth } from "@/lib/control";
 import { cycleSchedule } from "@/lib/counts";
@@ -19,6 +20,7 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
   const me = await currentUser();
   const fin = seesFinance(me);
   const monthStart = todayISO().slice(0, 8) + "01";
+  if (me?.role === "vendedor") return <SellerHome id={me.id} name={me.name} monthStart={monthStart} error={one(sp.error)} />;
   const [stock, series, recent, month, ov, pending, ships, health, adjWaiting, cycle] = await Promise.all([
     listStock(), dailySeries(14), movementsPage({ pageSize: 8 }), salesSummary(monthStart, todayISO()), salesOverview(),
     listOrders({ status: "confirmed", limit: 6 }), listShipments({ status: "open" }), warehouseHealth(), pendingAdjustments(), cycleSchedule(),
@@ -121,6 +123,37 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
               <tr key={m.id}><td>{dateTime(m.createdAt)}</td><td><Link className="row" href={`/products/${m.productId}`}>{m.product}</Link></td>
                 <td><TypePill type={m.type} /><MoveTags m={m} /></td><td className="num"><Qty n={m.qtyChange} /></td><td>{m.location}</td></tr>
             ))}</tbody>
+          </table></div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** A salesperson's home: their orders and their month. */
+async function SellerHome({ id, name, monthStart, error }: { id: number; name: string; monthStart: string; error?: string }) {
+  const [mine, month] = await Promise.all([listOrders({ createdBy: id, limit: 12 }), salesBySeller(monthStart, todayISO())]);
+  const m = month.find((r) => r.user_id === id);
+  const waiting = mine.filter((o) => o.status === "confirmed");
+  return (
+    <>
+      <PageHead title={`Hola, ${name.split(" ")[0]}`} sub="Tus pedidos y tus ventas del mes">
+        <Link className="btn" href="/orders/new">Nuevo pedido</Link>
+      </PageHead>
+      <Flash error={error} />
+      <div className="stats">
+        <div className="stat"><span>Vendido este mes</span><b>{money(m?.total ?? 0)}</b><small>{m ? `${m.orders} despachos · ${m.customers} clientes` : "todavía nada despachado"}</small></div>
+        <div className={"stat" + (waiting.length ? " warn" : "")}><span>Por despachar</span><b>{waiting.length}</b><small>bodega los despacha</small></div>
+      </div>
+      <div className="quick" style={{ marginBottom: 16 }}>
+        <Link className="btn ghost" href="/customers">Clientes</Link><Link className="btn ghost" href="/products">Catálogo y disponible</Link><Link className="btn ghost" href="/scan">Escáner</Link>
+      </div>
+      <div className="card flush">
+        <div className="card-head"><h2>Tus últimos pedidos</h2><Link className="small" href="/orders?s=all">Ver todos</Link></div>
+        {mine.length === 0 ? <Empty title="Todavía no tienes pedidos">Crea uno con «Nuevo pedido».</Empty> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Pedido</th><th>Cliente</th><th>Estado</th><th className="num">Total</th></tr></thead>
+            <tbody>{mine.map((o) => <tr key={o.id}><td><Link className="row" href={`/orders/${o.id}`}>{orderLabel(o.id)}</Link><div className="muted small">{dateTime(o.createdAt)}</div></td><td>{o.customer}</td><td><OrderStatusPill status={o.status} /></td><td className="num">{money(o.totalCents)}</td></tr>)}</tbody>
           </table></div>
         )}
       </div>

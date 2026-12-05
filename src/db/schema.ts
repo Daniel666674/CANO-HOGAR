@@ -1,5 +1,5 @@
 import {
-  pgTable, type AnyPgColumn, serial, text, integer, boolean, timestamp, pgEnum, index, uniqueIndex, check, numeric, bigint, date, pgSequence,
+  customType, pgTable, type AnyPgColumn, serial, text, integer, boolean, timestamp, pgEnum, index, uniqueIndex, check, numeric, bigint, date, pgSequence,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -13,7 +13,8 @@ export const movementType = pgEnum("movement_type", [
 ]);
 
 // admin: everything. bodega: warehouse work, no costs, margins or financial reports.
-export const userRole = pgEnum("user_role", ["admin", "bodega"]);
+// vendedor: sells (orders, customers, list prices and availability); no inventory operations and no costs.
+export const userRole = pgEnum("user_role", ["admin", "bodega", "vendedor"]);
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -30,6 +31,7 @@ export const users = pgTable("users", {
   totpSecret: text("totp_secret"), // two-step verification secret, encrypted (AES-GCM)
   totpEnabled: boolean("totp_enabled").notNull().default(false),
   totpLastStep: bigint("totp_last_step", { mode: "number" }), // last code used, so a code works only once
+  locationId: integer("location_id").references((): AnyPgColumn => locations.id), // works only in this warehouse (null = all)
 });
 
 /** Sign-in history and security changes, for the access log and lockouts. */
@@ -86,7 +88,43 @@ export const products = pgTable("products", {
   supplierId: integer("supplier_id").references(() => suppliers.id),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  weightKg: numeric("weight_kg", { precision: 10, scale: 3, mode: "number" }),   // per unit
+  volumeM3: numeric("volume_m3", { precision: 12, scale: 5, mode: "number" }),   // per unit
 });
+
+/** Where a product sits inside each warehouse (aisle, shelf, level): "A-03-2". */
+export const productBins = pgTable("product_bins", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  bin: text("bin").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("product_bins_unique").on(t.productId, t.locationId)]);
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+/** Product photos, resized in the browser before upload (kept small: a few hundred KB each). */
+export const productPhotos = pgTable("product_photos", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  data: bytea("data").notNull(),
+  mime: text("mime").notNull(),
+  bytes: integer("bytes").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0), // the lowest is the main photo
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("product_photos_product_idx").on(t.productId, t.sortOrder)]);
+
+/** Every change of a product's cost (filled by a database trigger, so no path can skip it). */
+export const productCostHistory = pgTable("product_cost_history", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  oldCents: integer("old_cents").notNull(),
+  newCents: integer("new_cents").notNull(),
+  ref: text("ref"),     // what changed it: "Compra OC-00003", "Costo final MSKU…", "Edición manual"
+  userId: integer("user_id").references(() => users.id),
+  changedAt: timestamp("changed_at").notNull().defaultNow(),
+}, (t) => [index("product_cost_history_product_idx").on(t.productId, t.changedAt)]);
 
 /**
  * Packaging with its own barcode: a box of 24 towels, a bale of 30 comforters, a 100 m roll.
@@ -183,6 +221,9 @@ export const orders = pgTable("orders", {
   cancelledAt: timestamp("cancelled_at"),
   cancelledBy: integer("cancelled_by").references(() => users.id),
   cancelReason: text("cancel_reason"),
+  parentOrderId: integer("parent_order_id").references((): AnyPgColumn => orders.id), // backorder: what was left of this order
+  verifiedAt: timestamp("verified_at"), // every product was checked with the scanner before dispatch
+  verifiedBy: integer("verified_by").references(() => users.id),
 }, (t) => [index("orders_customer_idx").on(t.customerId), index("orders_status_idx").on(t.status)]);
 
 export const orderLines = pgTable("order_lines", {
@@ -464,6 +505,40 @@ export const purchaseOrderLines = pgTable("purchase_order_lines", {
   check("po_line_qty_positive", sql`${t.qtyOrdered} > 0`), check("po_line_received_ok", sql`${t.qtyReceived} >= 0`),
 ]);
 export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
+
+/* ───────────── Customer returns under inspection ───────────── */
+
+// pending: received, being checked, not in stock yet · done: split into good (back to stock) and damaged
+export const returnStatus = pgEnum("return_status", ["pending", "done"]);
+export const customerReturns = pgTable("customer_returns", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  qty: qty("qty").notNull(),
+  customerId: integer("customer_id").references(() => customers.id),
+  orderId: integer("order_id").references(() => orders.id),
+  reference: text("reference"),
+  note: text("note"),
+  status: returnStatus("status").notNull().default("pending"),
+  goodQty: qty("good_qty"),
+  damagedQty: qty("damaged_qty"),
+  decisionNote: text("decision_note"),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  decidedBy: integer("decided_by").references(() => users.id),
+  decidedAt: timestamp("decided_at"),
+}, (t) => [index("customer_returns_status_idx").on(t.status), check("customer_return_qty_positive", sql`${t.qty} > 0`)]);
+
+/** End-of-day close: who checked the day and a snapshot of what happened. */
+export const dailyCloses = pgTable("daily_closes", {
+  id: serial("id").primaryKey(),
+  day: date("day", { mode: "string" }).notNull(),
+  locationId: integer("location_id").references(() => locations.id), // null = all warehouses
+  summary: text("summary").notNull(), // JSON snapshot
+  note: text("note"),
+  closedBy: integer("closed_by").references(() => users.id),
+  closedAt: timestamp("closed_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("daily_closes_unique").on(t.day, t.locationId)]);
 
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;

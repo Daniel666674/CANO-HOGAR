@@ -475,3 +475,25 @@ td.prod a.row { display:block; overflow:hidden; text-overflow:ellipsis; }
 .tag.good { background:var(--in-soft); color:var(--in); border-color:transparent; }
 label.check { flex-direction:row; align-items:center; gap:8px; color:var(--ink); }
 label.check input { width:18px; height:18px; min-height:0; }
+
+/* ── Warehouse operation (bins, picking, dispatch check, photos) ── */
+.show-sm { display:none; }
+@media (max-width:640px) { .show-sm { display:inline; } }
+td > .tag:first-child { margin-left:0; }
+.tag.bin { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--soft); color:var(--ink, inherit); }
+tr.row-ok td { background:var(--in-soft); }
+tr.row-bad td { background:var(--out-soft); }
+.photos { display:flex; gap:10px; flex-wrap:wrap; }
+.photo { position:relative; width:132px; }
+.photo img { width:132px; height:132px; object-fit:cover; border-radius:10px; border:1px solid var(--line); background:var(--soft); display:block; }
+.photo .acts { display:flex; gap:4px; margin-top:4px; flex-wrap:wrap; }
+.photo .main { position:absolute; top:6px; left:6px; }
+.thumb { width:40px; height:40px; object-fit:cover; border-radius:8px; border:1px solid var(--line); vertical-align:middle; margin-right:10px; float:left; background:var(--soft); }
+.thumb.lg { width:84px; height:84px; border-radius:12px; margin-right:14px; }
+.pick-sheet table td, .pick-sheet table th { padding:8px 10px; }
+.pick-sheet .box { display:inline-block; width:18px; height:18px; border:1.5px solid currentColor; border-radius:4px; vertical-align:middle; }
+.quick { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
+.quick .btn, .quick button { min-height:48px; display:flex; align-items:center; justify-content:center; text-align:center; }
+@media print { .pick-sheet .card { box-shadow:none; border:0; } .pick-sheet { font-size:12px; } }
+.sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+td span.out { color:var(--out); font-weight:600; } td span.in { color:var(--in); font-weight:600; }

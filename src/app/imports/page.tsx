@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { currentUser, requireUser, seesFinance } from "@/lib/session";
+import { currentUser, requireWarehouse, seesFinance } from "@/lib/session";
 import { costsOf } from "@/lib/import-finance";
 import { fxFmt, itemStatus, usd, type CostItem } from "@/lib/import-costing";
 import { ensureTodayTrm, trmOn } from "@/lib/trm";
@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 async function create(formData: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const s = (k: string) => String(formData.get(k) ?? "").trim() || null;
   // "auto": the estimated TRM follows the official one every day (bodega always creates it like that).
   const auto = !seesFinance(me) || s("fxMode") !== "fixed";
@@ -40,7 +40,7 @@ async function create(formData: FormData) {
 const TABS = [["open", "Abiertos"], ["transit", "En tránsito"], ["port", "En puerto"], ["received", "Recibidos"], ["all", "Todos"]] as const;
 
 export default async function Imports({ searchParams }: { searchParams: SP }) {
-  await requireUser();
+  await requireWarehouse();
   const fin = seesFinance(await currentUser());
   const sp = await searchParams;
   const tab = TABS.find(([k]) => k === one(sp.s))?.[0] ?? "open";

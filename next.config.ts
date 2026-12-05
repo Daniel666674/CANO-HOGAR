@@ -31,11 +31,13 @@ const security = [
 
 const config: NextConfig = {
   poweredByHeader: false,
+  // Product photos are shrunk in the browser first; this leaves room for a large one.
+  experimental: { serverActions: { bodySizeLimit: "3mb" } },
   async headers() {
     return [
       { source: "/:path*", headers: security },
       // Pages show private data: never keep them in shared caches.
-      { source: "/((?!_next/static|icons|brand).*)", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
+      { source: "/((?!_next/static|icons|brand|api/photos).*)", headers: [{ key: "Cache-Control", value: "private, no-store" }] },
     ];
   },
 };

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { currentUser, requireAdmin, requireUser, seesFinance } from "@/lib/session";
+import { currentUser, requireAdmin, requireWarehouse, seesFinance } from "@/lib/session";
 import { InventoryError, findByCode, listLocations, listStock, listSuppliers } from "@/lib/inventory";
 import {
   INCOTERMS, addDoc, addLine, cancelShipment, getShipment, markArrived, receiveShipment, removeDoc, removeLine, setDoc, updateLine, updateShipment,
@@ -20,6 +20,10 @@ import { CostBar, DueBadge, PayStatePill, ShipTimeline } from "@/components/impo
 import { ScanToRow } from "@/components/ScanToRow";
 import { activePacks, packLabel } from "@/lib/codes";
 import { labelsFor, labelsHref } from "@/lib/labels";
+import { assertLocation } from "@/lib/scope";
+import { db } from "@/db";
+import { shipments } from "@/db/schema";
+import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -36,18 +40,18 @@ async function act(back: string, ok: string, fn: () => Promise<unknown>) {
 }
 const back = (f: FormData) => `/imports/${Number(f.get("id"))}${f.get("tab") ? `?tab=${f.get("tab")}` : ""}`;
 
-async function arrived(f: FormData) { "use server"; await requireUser(); await act(back(f), "Llegada registrada: empieza a contar el plazo de documentos.", () => markArrived(Number(f.get("id")), str(f, "on") ?? "")); }
-async function released(f: FormData) { "use server"; await requireUser(); await act(back(f), "Levante registrado: la mercancía puede salir del puerto.", () => updateShipment(Number(f.get("id")), { releasedOn: str(f, "on") })); }
-async function docOn(f: FormData) { "use server"; await requireUser(); await act(back(f), "Documento marcado como recibido.", () => setDoc(Number(f.get("doc")), { receivedOn: str(f, "on") ?? todayISO(), number: str(f, "number") })); }
-async function docOff(f: FormData) { "use server"; await requireUser(); await act(back(f), "Documento marcado como pendiente.", () => setDoc(Number(f.get("doc")), { receivedOn: null })); }
-async function docAdd(f: FormData) { "use server"; await requireUser(); await act(back(f), "Documento agregado.", () => addDoc(Number(f.get("id")), str(f, "label") ?? "", f.get("required") === "1")); }
-async function docDel(f: FormData) { "use server"; await requireUser(); await act(back(f), "Documento quitado.", () => removeDoc(Number(f.get("doc")))); }
-async function lineDel(f: FormData) { "use server"; await requireUser(); await act(back(f), "Producto quitado.", () => removeLine(Number(f.get("line")))); }
-async function cancel(f: FormData) { "use server"; await requireUser(); await act(back(f), "Contenedor anulado.", () => cancelShipment(Number(f.get("id")))); }
+async function arrived(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Llegada registrada: empieza a contar el plazo de documentos.", () => markArrived(Number(f.get("id")), str(f, "on") ?? "")); }
+async function released(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Levante registrado: la mercancía puede salir del puerto.", () => updateShipment(Number(f.get("id")), { releasedOn: str(f, "on") })); }
+async function docOn(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento marcado como recibido.", () => setDoc(Number(f.get("doc")), { receivedOn: str(f, "on") ?? todayISO(), number: str(f, "number") })); }
+async function docOff(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento marcado como pendiente.", () => setDoc(Number(f.get("doc")), { receivedOn: null })); }
+async function docAdd(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento agregado.", () => addDoc(Number(f.get("id")), str(f, "label") ?? "", f.get("required") === "1")); }
+async function docDel(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento quitado.", () => removeDoc(Number(f.get("doc")))); }
+async function lineDel(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Producto quitado.", () => removeLine(Number(f.get("line")))); }
+async function cancel(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Contenedor anulado.", () => cancelShipment(Number(f.get("id")))); }
 
 async function lineAdd(f: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const code = str(f, "code");
   const pid = Number(f.get("productId")) || (code ? await findByCode(code) : null);
   if (!pid) redirect(msg(back(f), "error", code ? `No encontré el producto «${code}».` : "Elige un producto."));
@@ -58,7 +62,7 @@ async function lineAdd(f: FormData) {
 
 async function lineEdit(f: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const q = Number(String(f.get("qty") ?? "").replace(",", "."));
   await act(back(f), "Línea actualizada.", () => updateLine(Number(f.get("line")), {
     qtyExpected: q, ...(seesFinance(me) ? { unitPriceUsd: unitUsd(str(f, "usd")) } : {}),
@@ -67,7 +71,7 @@ async function lineEdit(f: FormData) {
 
 async function edit(f: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const fin = seesFinance(me);
   const days = Number(f.get("docDays"));
   const auto = str(f, "fxMode") === "auto";
@@ -82,11 +86,15 @@ async function edit(f: FormData) {
 
 async function receive(f: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const got = new Map<number, number>();
   for (const [k, v] of f.entries()) if (k.startsWith("r_")) got.set(Number(k.slice(2)), Number(String(v).replace(",", ".") || 0));
   let n = 0;
-  try { n = await receiveShipment(Number(f.get("id")), got, me.id); }
+  try {
+    const [sh] = await db.select({ loc: shipments.locationId }).from(shipments).where(eq(shipments.id, Number(f.get("id"))));
+    assertLocation(me, sh?.loc);
+    n = await receiveShipment(Number(f.get("id")), got, me.id);
+  }
   catch (e) { if (e instanceof InventoryError) redirect(msg(back(f), "error", e.message)); throw e; }
   redirect(msg(back(f), "ok", `Recibido en bodega: ${n} productos entraron al inventario al costo puesto en bodega.`));
 }
@@ -150,7 +158,7 @@ async function closeCost(f: FormData) {
 const pct = (n: number | null) => (n == null ? "—" : `${Math.round(n * 1000) / 10}%`);
 
 export default async function ShipmentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
-  await requireUser();
+  await requireWarehouse();
   const fin = seesFinance(await currentUser());
   // Before reading the container: an automatic TRM may move with today's official one.
   const [{ id: raw }, sp, trm] = await Promise.all([params, searchParams, fin ? ensureTodayTrm() : Promise.resolve(null)]);

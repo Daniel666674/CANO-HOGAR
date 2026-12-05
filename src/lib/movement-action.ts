@@ -5,8 +5,10 @@ import { z } from "zod";
 import { InventoryError, findByCode, getProduct, recordMovement, transferStock } from "@/lib/inventory";
 import { msg } from "@/lib/params";
 import { MOVEMENT_LABEL, qty } from "@/lib/format";
-import { requireUser, seesFinance } from "@/lib/session";
+import { requireWarehouse, seesFinance } from "@/lib/session";
 import { unitShort } from "@/lib/units";
+import { assertLocation } from "@/lib/scope";
+import { registerReturn, returnLabel } from "@/lib/warehouse";
 import { REASON_LABEL, requestAdjustment } from "@/lib/control";
 
 const schema = z.object({
@@ -24,7 +26,7 @@ const pesos = (v?: string) => { const n = v ? Number(v.replace(",", ".")) : NaN;
 const safeBack = (v: FormDataEntryValue | null) => { const s = String(v ?? ""); return s.startsWith("/") && !s.startsWith("//") ? s : "/movements"; };
 
 export async function addMovement(formData: FormData) {
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const fin = seesFinance(me);
   const back = safeBack(formData.get("back"));
   const parsed = schema.safeParse(Object.fromEntries(formData));
@@ -40,6 +42,7 @@ export async function addMovement(formData: FormData) {
     const product = await getProduct(productId);
     if (!product) throw new InventoryError("Producto no encontrado.");
     if (!product.active) throw new InventoryError("Este producto está inactivo. Actívalo para registrar movimientos.");
+    assertLocation(me, d.locationId);
     const common = { productId, reference: d.reference, note: d.note, userId: me.id };
     const amount = `${qty(d.quantity)} ${unitShort(product.unit)}`;
     if (d.kind === "transfer") {
@@ -52,6 +55,9 @@ export async function addMovement(formData: FormData) {
       done = r.applied
         ? `Ajuste ${q > 0 ? "+" : "−"} (${REASON_LABEL[d.reason!]}): ${amount} de ${product.name}`
         : `Ajuste de ${amount} de ${product.name} enviado para aprobación: supera el límite que puede hacer bodega sin un administrador.`;
+    } else if (d.kind === "return") {
+      const id = await registerReturn({ productId, locationId: d.locationId, qty: d.quantity, reference: d.reference, note: d.note, userId: me.id });
+      done = `${returnLabel(id)}: ${amount} de ${product.name} en revisión. Entra al inventario cuando la revisen en Devoluciones.`;
     } else {
       const type = d.kind;
       await recordMovement({

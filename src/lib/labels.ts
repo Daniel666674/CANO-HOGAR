@@ -1,7 +1,7 @@
 // Label print list encoded in the address, so any screen can link to a ready-to-print list:
 //   /labels?items=p12x24,k3x2   → 24 labels of product 12 and 2 labels of pack 3.
 export interface LabelItem { kind: "p" | "k"; id: number; n: number }
-export const MAX_LABELS = 1000;
+export const MAX_LABELS = 5000; // a full container of units (one label each) in one print run
 
 export function encodeItems(items: LabelItem[]) {
   return items.filter((i) => i.n > 0).map((i) => `${i.kind}${i.id}x${Math.min(i.n, MAX_LABELS)}`).join(",");

@@ -5,7 +5,7 @@ import { Pwa } from "@/components/Pwa";
 import { Scanner } from "@/components/Scanner";
 import { MobileMenu } from "@/components/MobileMenu";
 import { logout } from "./actions";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesPrices } from "@/lib/session";
 import { COOKIE, ROLE_LABEL, readSession } from "@/lib/auth";
 import { cookies, headers } from "next/headers";
 
@@ -47,7 +47,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </div>
             </aside>
             <main className="content">{children}</main>
-            <Scanner finance={seesFinance(user)} />
+            <Scanner finance={seesPrices(user)} />
           </div>
         ) : stale && onLogin ? (
           <main><div className="flash error" style={{ margin: 16, textAlign: "center" }}>Por seguridad tu sesión anterior se cerró. Vuelve a ingresar.</div>{children}</main>

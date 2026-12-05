@@ -1,4 +1,4 @@
-import { currentUser, requireUser, seesFinance } from "@/lib/session";
+import { currentUser, requireWarehouse, seesFinance } from "@/lib/session";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { products } from "@/db/schema";
@@ -13,7 +13,7 @@ import { ProductFields } from "@/components/ProductFields";
 
 async function createProduct(formData: FormData) {
   "use server";
-  const me = await requireUser();
+  const me = await requireWarehouse();
   const parsed = productSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) redirect(msg("/products/new", "error", parsed.error.issues[0]?.message ?? "Revisa los datos"));
   let id: number;
@@ -32,7 +32,7 @@ async function createProduct(formData: FormData) {
 }
 
 export default async function NewProduct({ searchParams }: { searchParams: SP }) {
-  await requireUser();
+  await requireWarehouse();
   const sp = await searchParams;
   const fin = seesFinance(await currentUser());
   return (

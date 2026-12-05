@@ -14,6 +14,7 @@ import { poDue, poLabel } from "@/lib/purchase-orders";
 import { todayISO, shortDay } from "@/lib/format";
 import { money, fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
+import { listReturns, returnLabel, unclosedDays } from "@/lib/warehouse";
 
 export interface Alert {
   level: "bad" | "warn" | "info";
@@ -54,7 +55,18 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
       where status = 'transit' and eta is not null and eta <= ${today}::date + 7 order by eta`),
     poDue(today),
   ]);
+  const [returns, unclosed] = await Promise.all([listReturns({ status: "pending", limit: 50 }), unclosedDays()]);
   const out: Alert[] = [];
+  for (const r of returns) {
+    const days = Math.floor((Date.now() - new Date(r.createdAt).getTime()) / 864e5);
+    out.push({
+      level: days >= 3 ? "warn" : "info", area: "Inventario", title: `${returnLabel(r.id)} en revisión${days ? ` hace ${days} días` : ""}`,
+      detail: `${fmtQty(r.qty)} ${unitShort(r.unit)} de ${r.product}${r.customer ? ` · ${r.customer}` : ""}: no está en el inventario hasta revisarla`, href: "/returns",
+    });
+  }
+  if (unclosed.length) {
+    out.push({ level: "info", area: "Inventario", title: `${unclosed.length === 1 ? "Un día" : `${unclosed.length} días`} sin cierre`, detail: unclosed.map(shortDay).join(", "), href: `/close?day=${unclosed[unclosed.length - 1]}` });
+  }
   for (const s of docs) {
     out.push({
       level: s.clock.state === "late" ? "bad" : "warn", area: "Importaciones",

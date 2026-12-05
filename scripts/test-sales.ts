@@ -38,7 +38,7 @@ async function main() {
   assert.equal(d1.totalCents, Math.round(120.5 * 850000) + 4 * 3500000);
   assert.equal((await reservedByProduct(loc.id)).get(tela.id), 120.5);
   assert.equal(await stock(tela.id), 500, "confirmed order does not move stock");
-  const rem1 = await dispatchOrder({ orderId: o1, userId: u.id, vehicle: "TKL-123", driver: "Pedro" });
+  const { n: rem1 } = await dispatchOrder({ orderId: o1, userId: u.id, vehicle: "TKL-123", driver: "Pedro" });
   assert.ok(rem1 > 0);
   assert.equal(await stock(tela.id), 379.5); assert.equal(await stock(cob.id), 16);
   assert.equal((await reservedByProduct(loc.id)).get(tela.id), undefined);

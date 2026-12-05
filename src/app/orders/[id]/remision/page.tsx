@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { currentUser, seesFinance, requireUser } from "@/lib/session";
+import { currentUser, seesFinance, seesPrices, requireUser } from "@/lib/session";
 import { getOrder, orderLabel, remisionLabel } from "@/lib/sales";
 import { dateTime, fmtQty, money } from "@/lib/format";
 import { unitShort } from "@/lib/units";
@@ -15,14 +15,14 @@ export default async function Remision({ params, searchParams }: { params: Promi
   const [{ id: raw }, sp] = await Promise.all([params, searchParams]);
   const o = await getOrder(Number(raw));
   if (!o || !o.remisionNumber) notFound();
-  const prices = seesFinance(await currentUser()) && one(sp.precios) === "1";
+  const prices = seesPrices(await currentUser()) && one(sp.precios) === "1";
   const c = o.customer;
 
   return (
     <div className="doc">
       <div className="no-print doc-bar">
         <Link className="btn ghost" href={`/orders/${o.id}`}>← Volver</Link>
-        {seesFinance(await currentUser()) && (prices
+        {seesPrices(await currentUser()) && (prices
           ? <Link className="btn ghost" href={`/orders/${o.id}/remision`}>Ocultar precios</Link>
           : <Link className="btn ghost" href={`/orders/${o.id}/remision?precios=1`}>Mostrar precios</Link>)}
         <PrintButton label="Imprimir remisión" />

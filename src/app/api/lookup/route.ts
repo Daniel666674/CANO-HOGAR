@@ -5,7 +5,7 @@ import { products } from "@/db/schema";
 import { stockByLocation } from "@/lib/inventory";
 import { packLabel, resolveCode } from "@/lib/codes";
 import { reservedByProduct } from "@/lib/sales";
-import { currentUser, seesFinance } from "@/lib/session";
+import { currentUser, seesPrices } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +24,7 @@ export async function GET(req: Request) {
     .filter((l) => l.active || l.qty !== 0).map(({ active: _a, ...l }) => l);
   return NextResponse.json({
     found: true, code, pack: hit.pack ? { label: packLabel(hit.pack, p.unit), qty: hit.qty } : null,
-    product: { id: p.id, sku: p.sku, name: p.name, unit: p.unit, barcode: p.barcode, active: p.active, ...(seesFinance(me) ? { priceCents: p.priceCents } : {}) },
+    product: { id: p.id, sku: p.sku, name: p.name, unit: p.unit, barcode: p.barcode, active: p.active, ...(seesPrices(me) ? { priceCents: p.priceCents } : {}) },
     stock,
   });
 }

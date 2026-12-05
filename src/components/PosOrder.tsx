@@ -24,9 +24,9 @@ type Line = { id: number; qty: string; price: string };
 
 export interface PosPack { code: string; productId: number; qty: number; label: string }
 
-export function PosOrder({ products, packs = [], customers, locations, defaultLocation, finance, initialCustomer, initialCode, restore }: {
+export function PosOrder({ products, packs = [], customers, locations, defaultLocation, finance, prices = finance, canDispatch = true, initialCustomer, initialCode, restore }: {
   products: PosProduct[]; packs?: PosPack[]; customers: PosCustomer[]; locations: PosLocation[]; defaultLocation: number;
-  finance: boolean; initialCustomer?: number; initialCode?: string; restore?: boolean;
+  finance: boolean; /** sees list prices and totals (salespeople) */ prices?: boolean; canDispatch?: boolean; initialCustomer?: number; initialCode?: string; restore?: boolean;
 }) {
   const [lines, setLines] = useState<Line[]>([]);
   const [q, setQ] = useState("");
@@ -159,7 +159,7 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
                 <span className="pos-name">{p.name}</span>
                 <span className="pos-meta">
                   <span className={a <= 0 ? "out" : ""}>{a <= 0 ? "Agotado" : `${fmt(a)} ${UNIT[p.unit] ?? p.unit}`}</span>
-                  {finance && p.priceCents > 0 && <b>{cop(p.priceCents)}</b>}
+                  {prices && p.priceCents > 0 && <b>{cop(p.priceCents)}</b>}
                 </span>
               </button>
             );
@@ -210,7 +210,8 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
                       onChange={(e) => setLine(l.id, { price: e.target.value })} />
                   </label>
                 )}
-                {finance && <span className="pos-sub">{sub ? cop(sub) : "—"}</span>}
+                {!finance && prices && <span className="muted small">{cop(p.priceCents)}</span>}
+                {prices && <span className="pos-sub">{sub ? cop(sub) : "—"}</span>}
               </div>
               <div className={"small" + (short ? " out" : " muted")}>{short ? `No alcanza: hay ${fmt(avail)} disponibles` : `Disponible ${fmt(avail)}`}</div>
             </div>
@@ -228,19 +229,19 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
 
         <div className="pos-total">
           <span>{lines.length} {lines.length === 1 ? "producto" : "productos"} · {fmt(units)} unidades</span>
-          {finance && <b>{cop(total)}</b>}
+          {prices && <b>{cop(total)}</b>}
         </div>
         {error && <div className="flash error" role="alert" style={{ margin: "0 0 10px" }}>{error}</div>}
         <div className="pos-actions">
-          <button name="go" value="dispatch" className="pos-main" onClick={check}>Crear y despachar</button>
-          <button name="go" value="order" className="ghost" onClick={check}>Solo apartar (despachar después)</button>
+          {canDispatch && <button name="go" value="dispatch" className="pos-main" onClick={check}>Crear y despachar</button>}
+          <button name="go" value="order" className={canDispatch ? "ghost" : "pos-main"} onClick={check}>{canDispatch ? "Solo apartar (despachar después)" : "Crear pedido (bodega lo despacha)"}</button>
         </div>
       </aside>
 
       {lines.length > 0 && (
         <a href="#pos-cart" className="pos-bar">
           <span>Ver pedido · {lines.length} {lines.length === 1 ? "producto" : "productos"}</span>
-          {finance ? <b>{cop(total)}</b> : <b>{fmt(units)} und</b>}
+          {prices ? <b>{cop(total)}</b> : <b>{fmt(units)} und</b>}
         </a>
       )}
       {toast && <div className={"pos-toast" + (toast.bad ? " bad" : "")} role="status">{toast.text}</div>}

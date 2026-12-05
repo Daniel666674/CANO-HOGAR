@@ -32,6 +32,10 @@ Each person signs in with their own user. Every movement stores who recorded it.
 - **Bodega:** products, stock, entries and exits, transfers, counts, labels, customers, orders and dispatch (list prices only).
   No costs, prices, balances, Cartera, Pagos or money reports
   (blocked in `src/proxy.ts` and hidden in shared pages).
+- **Vendedor:** creates orders (warehouse dispatches them), sees customers, the catalog with list prices and availability, and the scanner in read-only mode.
+  Sees only their own orders; no costs, no stock movements, no purchasing. Whitelist in `canAccess` (`src/lib/auth.ts`).
+- **Per-warehouse users:** any non-admin user can be limited to one warehouse (*Usuarios → Solo X*).
+  Movements, counts, receipts, dispatch and returns are then checked server-side (`assertLocation` in `src/lib/scope.ts`).
 
 The first administrator (`admin`) is created by `scripts/migrate.ts` with the password in `APP_PASSWORD`
 and must set a new one at the first sign-in. Create the other users in **Usuarios** with a temporary password
@@ -92,6 +96,23 @@ count are not treated as real movements (two counts of the same shelf never adju
 - **Lead time**: set per supplier (*Días de entrega*); otherwise the average of its real deliveries; otherwise 15 days national, 75 days imported. The supplier page shows lead time, fill rate and late deliveries.
 - **Purchase orders** (national suppliers, `OC-00001`): created from Por reponer in one click or by hand, sent by WhatsApp, count as in transit, received in parts (never more than ordered), closed with shortfall or cancelled. Receipts are purchase movements with source `po`. Imported suppliers get a container instead.
 - **Alerts**: running out / time to order, sales below cost (last 7 days), dead stock, containers arriving this week or late, purchase orders due or late.
+
+## Warehouse operation
+
+- **Bins** (`product_bins`): one shelf code per product and warehouse (e.g. `A-03-2`), set on the product page or the scanner. Sorting is natural (`A-2` before `A-10`).
+- **Picking** (*Alistamiento*): pick several confirmed orders; one consolidated list sorted by warehouse and bin, with packs ("2 bultos de 12 + 3 und"), per-order split, weight and volume. Printable.
+- **Dispatch with scan verification**: on the order, scan each product or pack while loading; lines turn green, wrong codes are flagged, the order stores `verified_at/by`.
+- **Partial dispatch / backorders**: "Sale ahora" per line. What does not leave goes to a new confirmed order (`parent_order_id`, "Saldo de PED-x") for the same customer.
+- **Returns under inspection** (`customer_returns`, `DEV-00001`): nothing enters stock until reviewed. Good units return at the original sale cost; damaged units are booked as a return plus a `dano` adjustment. With a remisión, returns are capped at what it dispatched.
+- **Weight and volume** per product; orders and picking lists show the load.
+- **Scanner quick actions**: receive, return (to inspection), transfer, damage write-off, new order, label, count, and bin.
+- **Daily close** (`daily_closes`): summary of the day (movements, dispatches, receipts, adjustments, pending work), closed with a note and a frozen snapshot; WhatsApp summary; alert for days with movement left unclosed.
+- Labels: up to 5000 per print.
+
+## Cost history and photos
+
+- **Cost history** (`product_cost_history`): a PostgreSQL trigger logs every change of `products.cost_cents` with old/new value, user and cause (receipt, container final costing, return, manual edit). Shown to admins on the product page.
+- **Photos** (`product_photos`, stored in the database): resized in the browser to 1200 px JPEG, max 8 per product, 1.5 MB each, served from `/api/photos/:id` (session required, cached). The first photo shows in lists, the scanner and orders.
 
 ## Documents by WhatsApp
 `/d/<token>` serves a PDF (remisión, order confirmation or account statement, `src/lib/documents.ts`, pdf-lib) without
