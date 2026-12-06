@@ -2,7 +2,7 @@
 // deploy; each task runs once: its name is stored in data_tasks and it is skipped afterwards.
 import { asc, eq, sql } from "drizzle-orm";
 import { db, sql as pg } from "../src/db";
-import { dataTasks, productPacks, products, users } from "../src/db/schema";
+import { dataTasks, loginEvents, productPacks, products, users } from "../src/db/schema";
 import { nextInternalBarcode } from "../src/lib/internal-barcode";
 import { defaultLocationId, recordMovement } from "../src/lib/inventory";
 
@@ -29,6 +29,25 @@ const TASKS: Task[] = [
         reference: "Ingreso inicial · 225 bultos × 80", note: "23.400 kg en total (104 kg por bulto, 1,3 kg por cobija)", userId: admin?.id ?? null,
       });
       return `producto ${p.id} ${sku} código ${p.barcode}, bulto ×80 código ${pack.barcode}, 18.000 und a $23.300 en bodega ${locationId}`;
+    },
+  },
+  {
+    // The owner could not sign in: his username becomes "juancano" with a temporary password (only its hash is
+    // stored here; he must replace it at the first sign-in). Finds him by username or name; creates him if missing.
+    name: "2026-12-juancano-acceso",
+    async run() {
+      const hash = "scrypt$4dc2e72d60dc7fbc9a2df062a213a54d$5519a5d9025fd640a2e50a5f180aa57e86b702c4375480757ddaccb7e3773a4c7ad62c6ef6258820a8115e5ec447b3c98af9bc6bec60c466d5843e3bd7060175";
+      const find = async (w: ReturnType<typeof sql>) => (await db.select().from(users).where(w).orderBy(asc(users.id)).limit(1))[0];
+      const u = (await find(sql`${users.username} = 'juancano'`))
+        ?? (await find(sql`${users.username} = 'juandavid'`))
+        ?? (await find(sql`lower(${users.name}) like '%juan%' and lower(${users.name}) like '%cano%'`));
+      if (u) {
+        await db.update(users).set({ username: "juancano", passwordHash: hash, mustChangePassword: true, active: true, role: "admin", sessionVersion: u.sessionVersion + 1 }).where(eq(users.id, u.id));
+        await db.insert(loginEvents).values([{ userId: u.id, username: "juancano", event: "password_reset" }, { userId: u.id, username: "juancano", event: "unlocked" }]);
+        return `usuario ${u.id} (${u.name}, antes "${u.username}") ahora "juancano", contraseña temporal, activo, administrador`;
+      }
+      const [n] = await db.insert(users).values({ name: "Juan David Cano", username: "juancano", role: "admin", passwordHash: hash, mustChangePassword: true }).returning();
+      return `creado usuario ${n.id} "juancano" administrador con contraseña temporal`;
     },
   },
 ];
