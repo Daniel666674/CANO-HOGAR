@@ -307,6 +307,7 @@ export const shipments = pgTable("shipments", {
   orderedOn: date("ordered_on", { mode: "string" }),   // purchase order / proforma
   etd: date("etd", { mode: "string" }),                // sailing date
   releasedOn: date("released_on", { mode: "string" }), // customs release (levante)
+  nationalized: boolean("nationalized").notNull().default(false), // customs cleared (nacionalizado), with or without a levante date
   fxRate: numeric("fx_rate", { precision: 10, scale: 2, mode: "number" }), // estimated TRM (COP per USD) for what is not paid yet
   fxAuto: boolean("fx_auto").notNull().default(false), // fxRate follows the official TRM every day
   costClosedAt: timestamp("cost_closed_at"),           // last time the final cost was applied to inventory

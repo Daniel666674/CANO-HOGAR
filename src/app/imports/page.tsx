@@ -15,7 +15,7 @@ import { todayISO } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
-import { DocClockBar, DocClockPill, ShipmentPill } from "@/components/imports-ui";
+import { DocClockBar, DocClockPill, NationalizedPill, ShipmentPill } from "@/components/imports-ui";
 import { TrmStat } from "@/components/import-finance-ui";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +32,7 @@ async function create(formData: FormData) {
     id = await createShipment({
       container: s("container") ?? "", supplierId: Number(s("supplierId")) || null, origin: s("origin"), port: s("port"),
       blNumber: s("blNumber"), eta: s("eta"), arrivedOn: s("arrivedOn"), locationId: Number(s("locationId")) || null, notes: s("notes"), userId: me.id,
-      orderedOn: s("orderedOn"), etd: s("etd"), incoterm: s("incoterm"),
+      orderedOn: s("orderedOn"), etd: s("etd"), incoterm: s("incoterm"), nationalized: s("nationalized") === "yes",
       fxAuto: auto,
       fxRate: auto ? trm?.rate ?? null : s("fx") && Number.isFinite(parseAmount(s("fx")!)) ? parseAmount(s("fx")!) : null,
     });
@@ -111,7 +111,7 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
               <tr key={r.id}>
                 <td><Link className="row" href={`/imports/${r.id}`}>{r.container}</Link><div className="muted small">{r.blNumber ? `BL ${r.blNumber}` : "Sin BL"} · {r.lines} productos</div></td>
                 <td>{r.supplier ?? "—"}{r.origin && <div className="muted small">{r.origin}</div>}</td>
-                <td><ShipmentPill status={r.status} /></td>
+                <td><ShipmentPill status={r.status} />{r.status !== "cancelled" && <div style={{ marginTop: 4 }}><NationalizedPill on={r.nationalized} /></div>}</td>
                 <td className="hide-sm">{r.arrivedOn ? `Llegó ${shortDate(r.arrivedOn)}` : r.eta ? `ETA ${shortDate(r.eta)}` : "—"}<div className="muted small">{r.port}</div></td>
                 {fin && (() => {
                   const e = money_.get(r.id);
@@ -148,6 +148,7 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
           <label>Puerto<input name="port" defaultValue="Buenaventura" /></label>
           <label>N.º de BL<input name="blNumber" placeholder="Opcional" /></label>
           <label>Llegada estimada (ETA)<input name="eta" type="date" /></label>
+          <label>¿Nacionalizado?<select name="nationalized" defaultValue="no"><option value="no">No, todavía no</option><option value="yes">Sí, ya está nacionalizado</option></select></label>
           <label>Ya llegó a puerto el<input name="arrivedOn" type="date" max={todayISO()} /></label>
           <label>Bodega de destino<select name="locationId" defaultValue={defLoc}>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
           {fin && <label>TRM estimada<select name="fxMode" defaultValue="auto"><option value="auto">Automática: la oficial de cada día{trm ? ` (hoy ${fxFmt(trm.rate)})` : ""}</option><option value="fixed">Fija: la que escriba</option></select></label>}

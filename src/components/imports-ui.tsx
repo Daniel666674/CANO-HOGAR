@@ -5,6 +5,11 @@ export function ShipmentPill({ status }: { status: ShipmentStatus }) {
   return <span className={"pill " + TONE[status]}>{SHIPMENT_STATUS_LABEL[status]}</span>;
 }
 
+/** Customs status: nationalized (cleared) or not yet. */
+export function NationalizedPill({ on }: { on: boolean }) {
+  return <span className={"pill " + (on ? "in" : "low")}>{on ? "Nacionalizado" : "Sin nacionalizar"}</span>;
+}
+
 type Clock = ReturnType<typeof docClock>;
 const CLOCK_TONE = { late: "out", soon: "out", ok: "low", done: "in", waiting: "", none: "" } as const;
 

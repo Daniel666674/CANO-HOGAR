@@ -58,7 +58,7 @@ const dateOrNull = (v?: string | null) => (isDate(v) ? v! : null);
 export async function createShipment(input: {
   container: string; supplierId?: number | null; origin?: string | null; port?: string | null; blNumber?: string | null;
   eta?: string | null; arrivedOn?: string | null; locationId?: number | null; notes?: string | null; userId: number;
-  orderedOn?: string | null; etd?: string | null; incoterm?: string | null; fxRate?: number | null; fxAuto?: boolean;
+  orderedOn?: string | null; etd?: string | null; incoterm?: string | null; fxRate?: number | null; fxAuto?: boolean; nationalized?: boolean;
 }) {
   const orderedOn = dateOrNull(input.orderedOn), etd = dateOrNull(input.etd);
   let eta = dateOrNull(input.eta), arrivedOn = dateOrNull(input.arrivedOn);
@@ -78,7 +78,7 @@ export async function createShipment(input: {
       container, supplierId: input.supplierId || null, origin: opt(input.origin), port: opt(input.port) ?? "Buenaventura",
       blNumber: opt(input.blNumber), eta, arrivedOn, status: arrivedOn ? "port" : "transit",
       locationId: loc.id, notes: opt(input.notes), createdBy: input.userId,
-      orderedOn, etd, incoterm, fxRate, fxAuto: !!input.fxAuto || fxRate == null, // no usable fixed TRM: follow the official one
+      orderedOn, etd, incoterm, nationalized: !!input.nationalized, fxRate, fxAuto: !!input.fxAuto || fxRate == null, // no usable fixed TRM: follow the official one
     }).returning({ id: shipments.id });
     await tx.insert(shipmentDocs).values(DEFAULT_DOCS.map(([kind, label]) => ({ shipmentId: s.id, kind, label })));
     return s.id;
@@ -106,12 +106,13 @@ async function openShipment(id: number) {
 export async function updateShipment(id: number, f: {
   container?: string; supplierId?: number | null; origin?: string | null; port?: string; blNumber?: string | null; eta?: string | null;
   locationId?: number; notes?: string | null; docDays?: number;
-  orderedOn?: string | null; etd?: string | null; releasedOn?: string | null; incoterm?: string; fxRate?: number | null; fxAuto?: boolean;
+  orderedOn?: string | null; etd?: string | null; releasedOn?: string | null; incoterm?: string; fxRate?: number | null; fxAuto?: boolean; nationalized?: boolean;
 }) {
   const s = await openShipment(id);
   checkDates({ ...f, arrivedOn: s.arrivedOn });
   if (f.fxRate != null && !validFx(f.fxRate)) throw new InventoryError("La TRM estimada no parece válida (ej. 4.050).");
   if (f.incoterm) f.incoterm = f.incoterm.toUpperCase();
+  if (f.releasedOn) f.nationalized = true; // a levante means it was nationalized
   if (f.container !== undefined) {
     f.container = f.container.trim().toUpperCase().replace(/\s+/g, " ");
     if (!f.container) delete f.container; // left empty: keep the current one
@@ -255,7 +256,7 @@ export async function listShipments(f: { status?: ShipmentStatus | "open"; q?: s
   const q = f.q?.trim();
   const rows = await db.select({
     id: shipments.id, container: shipments.container, status: shipments.status, origin: shipments.origin, port: shipments.port,
-    eta: shipments.eta, arrivedOn: shipments.arrivedOn, docDays: shipments.docDays, blNumber: shipments.blNumber, fxRate: shipments.fxRate,
+    eta: shipments.eta, arrivedOn: shipments.arrivedOn, nationalized: shipments.nationalized, docDays: shipments.docDays, blNumber: shipments.blNumber, fxRate: shipments.fxRate,
     supplier: suppliers.name, location: locations.name, missing: missingSql,
     docs: sql<number>`(select count(*) from ${shipmentDocs} d where d.shipment_id = ${shipments.id} and d.required)::int`,
     lines: sql<number>`(select count(*) from ${shipmentLines} l where l.shipment_id = ${shipments.id})::int`,

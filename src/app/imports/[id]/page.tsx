@@ -15,7 +15,7 @@ import { ensureTodayTrm, trmOn } from "@/lib/trm";
 import { msg, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
-import { DocClockBar, DocClockPill, ShipmentPill } from "@/components/imports-ui";
+import { DocClockBar, DocClockPill, NationalizedPill, ShipmentPill } from "@/components/imports-ui";
 import { CostBar, DueBadge, PayStatePill, ShipTimeline } from "@/components/import-finance-ui";
 import { ScanToRow } from "@/components/ScanToRow";
 import { activePacks, packLabel } from "@/lib/codes";
@@ -40,6 +40,11 @@ async function act(back: string, ok: string, fn: () => Promise<unknown>) {
 }
 const back = (f: FormData) => `/imports/${Number(f.get("id"))}${f.get("tab") ? `?tab=${f.get("tab")}` : ""}`;
 
+async function nationalize(f: FormData) {
+  "use server"; await requireWarehouse();
+  const on = f.get("on") === "yes";
+  await act(back(f), on ? "Marcado como nacionalizado." : "Marcado como sin nacionalizar.", () => updateShipment(Number(f.get("id")), { nationalized: on }));
+}
 async function arrived(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Llegada registrada: empieza a contar el plazo de documentos.", () => markArrived(Number(f.get("id")), str(f, "on") ?? "")); }
 async function released(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Levante registrado: la mercancía puede salir del puerto.", () => updateShipment(Number(f.get("id")), { releasedOn: str(f, "on") })); }
 async function docOn(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento marcado como recibido.", () => setDoc(Number(f.get("doc")), { receivedOn: str(f, "on") ?? todayISO(), number: str(f, "number") })); }
@@ -186,6 +191,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
     <>
       <PageHead title={s.container} sub={[s.supplier?.name, s.origin, s.incoterm, s.port, s.blNumber && `BL ${s.blNumber}`, `Destino ${s.location.name}`].filter(Boolean).join(" · ")}>
         <ShipmentPill status={s.status} />
+        {s.status !== "cancelled" && <NationalizedPill on={s.nationalized} />}
         <Link className="btn ghost" href="/imports">← Importaciones</Link>
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
@@ -212,6 +218,10 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
                 <button className="sm">Registrar levante</button>
               </form>
             )}
+            <form action={nationalize} className="inline">{hidden(tab)}
+              <input type="hidden" name="on" value={s.nationalized ? "no" : "yes"} />
+              <button className={"sm" + (s.nationalized ? " ghost" : "")}>{s.nationalized ? "Marcar como no nacionalizado" : "Marcar como nacionalizado"}</button>
+            </form>
             {s.status === "port" && <span className="small"><DocClockPill clock={s.clock} /> <span className="muted">documentos</span></span>}
           </div>
         )}

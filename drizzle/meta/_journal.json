@@ -134,6 +134,13 @@
       "when": 1796530942417,
       "tag": "0018_contenedor_flexible",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796531940299,
+      "tag": "0019_nacionalizado",
+      "breakpoints": true
     }
   ]
 }
