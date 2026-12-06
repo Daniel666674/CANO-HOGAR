@@ -252,7 +252,7 @@ export async function receiveShipment(id: number, received: Map<number, number>,
 
 const missingSql = sql<number>`(select count(*) from ${shipmentDocs} d where d.shipment_id = ${shipments.id} and d.required and d.received_on is null)::int`;
 
-export async function listShipments(f: { status?: ShipmentStatus | "open"; q?: string } = {}) {
+export async function listShipments(f: { status?: ShipmentStatus | "open"; q?: string; nationalized?: boolean } = {}) {
   const q = f.q?.trim();
   const rows = await db.select({
     id: shipments.id, container: shipments.container, status: shipments.status, origin: shipments.origin, port: shipments.port,
@@ -265,6 +265,7 @@ export async function listShipments(f: { status?: ShipmentStatus | "open"; q?: s
     .innerJoin(locations, eq(locations.id, shipments.locationId))
     .where(and(
       f.status === "open" ? inArray(shipments.status, ["transit", "port"]) : f.status ? eq(shipments.status, f.status) : ne(shipments.status, "cancelled"),
+      f.nationalized === undefined ? undefined : eq(shipments.nationalized, f.nationalized),
       q ? sql`(${shipments.container} ilike ${"%" + q + "%"} or ${shipments.blNumber} ilike ${"%" + q + "%"} or ${suppliers.name} ilike ${"%" + q + "%"})` : undefined,
     ))
     .orderBy(desc(shipments.id));

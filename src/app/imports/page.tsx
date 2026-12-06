@@ -48,6 +48,7 @@ async function create(formData: FormData) {
   redirect(msg(`/imports/${id}${seesFinance(me) ? "?tab=costos" : "?tab=productos"}`, "ok", `Contenedor ${c.container} creado. ${extra ? extra + " " : ""}${next}`));
 }
 
+const NAT = [["", "Todos"], ["si", "Nacionalizados"], ["no", "Sin nacionalizar"]] as const;
 const TABS = [["open", "Abiertos"], ["transit", "En tránsito"], ["port", "En puerto"], ["received", "Recibidos"], ["all", "Todos"]] as const;
 
 export default async function Imports({ searchParams }: { searchParams: SP }) {
@@ -56,8 +57,14 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const tab = TABS.find(([k]) => k === one(sp.s))?.[0] ?? "open";
   const q = one(sp.q);
+  const nat = NAT.find(([k]) => k === one(sp.n))?.[0] ?? "";
+  const link = (p: { s?: string; n?: string }) => {
+    const u = new URLSearchParams({ s: p.s ?? tab, ...(q ? { q } : {}) });
+    const n = p.n ?? nat; if (n) u.set("n", n);
+    return `/imports?${u}`;
+  };
   const [rows, sups, locs, defLoc, trm] = await Promise.all([
-    listShipments({ status: tab === "all" ? undefined : (tab as ShipmentStatus | "open"), q }), listSuppliers(), listLocations(), defaultLocationId(), ensureTodayTrm(),
+    listShipments({ status: tab === "all" ? undefined : (tab as ShipmentStatus | "open"), q, nationalized: nat ? nat === "si" : undefined }), listSuppliers(), listLocations(), defaultLocationId(), ensureTodayTrm(),
   ]);
   const urgent = rows.filter((r) => r.clock.state === "late" || r.clock.state === "soon").length;
   // Money per container (administrators): total, paid and the next payment due.
@@ -96,15 +103,20 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
         </div>
       )}
       <div className="chips">
-        {TABS.map(([k, l]) => <Link key={k} className={"chip" + (tab === k ? " on" : "")} href={`/imports?s=${k}`}>{l}</Link>)}
+        {TABS.map(([k, l]) => <Link key={k} className={"chip" + (tab === k ? " on" : "")} href={link({ s: k })}>{l}</Link>)}
+      </div>
+      <div className="chips" aria-label="Nacionalización">
+        <span className="muted small" style={{ alignSelf: "center" }}>Nacionalización:</span>
+        {NAT.map(([k, l]) => <Link key={k} className={"chip" + (nat === k ? " on" : "")} href={link({ n: k })}>{l}</Link>)}
       </div>
       <form className="filters" action="/imports">
         <input type="hidden" name="s" value={tab} />
+        {nat && <input type="hidden" name="n" value={nat} />}
         <label className="grow">Buscar<input type="search" name="q" defaultValue={q} placeholder="Contenedor, BL o proveedor" /></label>
         <button>Buscar</button>
       </form>
       <div className="card flush">
-        {rows.length === 0 ? <Empty title={tab === "open" ? "No hay contenedores abiertos" : "Sin resultados"}>Registra uno con «Nuevo contenedor».</Empty> : (
+        {rows.length === 0 ? <Empty title={tab === "open" && !nat && !q ? "No hay contenedores abiertos" : "Sin resultados"}>Registra uno con «Nuevo contenedor».</Empty> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Contenedor</th><th>Proveedor</th><th>Estado</th><th className="hide-sm">Llegada</th>{fin && <th className="num">Costo y pagos</th>}<th>Documentos</th></tr></thead>
             <tbody>{rows.map((r) => (
