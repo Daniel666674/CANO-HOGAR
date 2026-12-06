@@ -77,7 +77,7 @@ async function edit(f: FormData) {
   const auto = str(f, "fxMode") === "auto";
   const fx = auto ? (await trmOn())?.rate ?? num(str(f, "fx")) : num(str(f, "fx"));
   await act(back(f), "Datos guardados.", () => updateShipment(Number(f.get("id")), {
-    supplierId: Number(f.get("supplierId")) || null, origin: str(f, "origin"), port: str(f, "port") ?? "Buenaventura", blNumber: str(f, "blNumber"),
+    container: str(f, "container") ?? undefined, supplierId: Number(f.get("supplierId")) || null, origin: str(f, "origin"), port: str(f, "port") ?? "Buenaventura", blNumber: str(f, "blNumber"),
     eta: str(f, "eta"), etd: str(f, "etd"), orderedOn: str(f, "orderedOn"), releasedOn: str(f, "releasedOn"), incoterm: str(f, "incoterm") ?? "FOB",
     locationId: Number(f.get("locationId")) || undefined, notes: str(f, "notes"),
     ...(fin ? { fxRate: fx, fxAuto: auto, docDays: Number.isInteger(days) && days > 0 && days <= 90 ? days : 15 } : {}),
@@ -556,6 +556,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
         <details className="edit">
           <summary>Editar datos del contenedor</summary>
           <form action={edit} className="fields" style={{ marginTop: 6 }}>{hidden(tab)}
+            <label>N.º de contenedor<input name="container" defaultValue={s.container.startsWith("POR ASIGNAR") ? "" : s.container} placeholder={s.container} autoCapitalize="characters" /></label>
             <label>Proveedor<select name="supplierId" defaultValue={s.supplierId ?? ""}><option value="">—</option>{sups.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
             <label>Origen<input name="origin" defaultValue={s.origin ?? ""} /></label>
             <label>Incoterm<select name="incoterm" defaultValue={s.incoterm}>{INCOTERMS.map((x) => <option key={x}>{x}</option>)}</select></label>

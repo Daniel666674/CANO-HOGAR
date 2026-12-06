@@ -81,8 +81,17 @@ async function main() {
   const [blanket] = await db.insert(products).values({ sku: "IF-B" + tag, name: "Cobija IF", unit: "und", costCents: 0, priceCents: 2_600_000 }).returning();
 
   const id = await createShipment({ container: "IFCU " + tag, supplierId: maker.id, locationId: loc.id, userId: u.id, orderedOn: iso(-60), etd: iso(-30), eta: iso(5) });
-  await assert.rejects(createShipment({ container: "IFX " + tag, locationId: loc.id, userId: u.id, orderedOn: iso(-1), etd: iso(-5) }), /zarpe no puede ser antes del pedido/);
-  await assert.rejects(createShipment({ container: "IFY " + tag, locationId: loc.id, userId: u.id, fxRate: 4.05 }), /TRM/);
+  // Missing or out-of-order information never blocks creating a container.
+  const loose = await createShipment({ container: "", locationId: 999999, userId: u.id, orderedOn: iso(-1), etd: iso(-5), eta: "no sé", arrivedOn: iso(10), incoterm: "XYZ", fxRate: -1 });
+  const [ls] = await db.select().from(shipments).where(eq(shipments.id, loose));
+  assert.ok(ls.container.startsWith("POR ASIGNAR"), "unknown number gets a placeholder");
+  assert.equal(ls.eta, iso(10)); assert.equal(ls.arrivedOn, null); assert.equal(ls.status, "transit");
+  assert.equal(ls.incoterm, "FOB"); assert.equal(ls.fxRate, null); assert.ok(ls.locationId > 0);
+  const twin = await createShipment({ container: ls.container, locationId: loc.id, userId: u.id });
+  assert.notEqual(twin, loose, "a repeated number is allowed");
+  const odd = await createShipment({ container: "IFY " + tag, locationId: loc.id, userId: u.id, fxRate: 4.05 }); // unlikely TRM: left to the official one
+  const [os] = await db.select().from(shipments).where(eq(shipments.id, odd));
+  assert.equal(os.fxRate, null); assert.equal(os.fxAuto, true);
   await addLine(id, blanket.id, 1000, null, 5);
   const [dep, bal] = await addInvoicePlan({ shipmentId: id, supplierId: maker.id, currency: "USD", totalCents: 500_000, depositPct: 30, depositDue: iso(-60), balanceDue: iso(-2), userId: u.id });
   await assert.rejects(addInvoicePlan({ shipmentId: id, supplierId: maker.id, currency: "USD", totalCents: 1, depositPct: 130, userId: u.id }), /porcentaje/);

@@ -292,7 +292,7 @@ export const shipmentStatus = pgEnum("shipment_status", ["transit", "port", "rec
 
 export const shipments = pgTable("shipments", {
   id: serial("id").primaryKey(),
-  container: text("container").notNull().unique(), // e.g. MSKU 220781-4
+  container: text("container").notNull(), // e.g. MSKU 220781-4, or "POR ASIGNAR n" until known; can repeat (reused by shipping lines)
   supplierId: integer("supplier_id").references(() => suppliers.id),
   origin: text("origin"), // China, India
   port: text("port").notNull().default("Buenaventura"),
@@ -314,7 +314,7 @@ export const shipments = pgTable("shipments", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   receivedAt: timestamp("received_at"),
   receivedBy: integer("received_by").references(() => users.id),
-}, (t) => [index("shipments_status_idx").on(t.status)]);
+}, (t) => [index("shipments_status_idx").on(t.status), index("shipments_container_idx").on(t.container)]);
 
 export const shipmentDocs = pgTable("shipment_docs", {
   id: serial("id").primaryKey(),

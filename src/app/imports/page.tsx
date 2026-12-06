@@ -7,7 +7,10 @@ import { ensureTodayTrm, trmOn } from "@/lib/trm";
 import { parseAmount } from "@/lib/csv";
 import { money } from "@/lib/format";
 import { InventoryError, defaultLocationId, listLocations, listSuppliers } from "@/lib/inventory";
-import { INCOTERMS, createShipment, listShipments, type ShipmentStatus } from "@/lib/imports";
+import { INCOTERMS, createShipment, listShipments, missingInfo, type ShipmentStatus } from "@/lib/imports";
+import { db } from "@/db";
+import { shipments } from "@/db/schema";
+import { and, eq, ne } from "drizzle-orm";
 import { todayISO } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
@@ -28,13 +31,21 @@ async function create(formData: FormData) {
   try {
     id = await createShipment({
       container: s("container") ?? "", supplierId: Number(s("supplierId")) || null, origin: s("origin"), port: s("port"),
-      blNumber: s("blNumber"), eta: s("eta"), arrivedOn: s("arrivedOn"), locationId: Number(s("locationId")), notes: s("notes"), userId: me.id,
+      blNumber: s("blNumber"), eta: s("eta"), arrivedOn: s("arrivedOn"), locationId: Number(s("locationId")) || null, notes: s("notes"), userId: me.id,
       orderedOn: s("orderedOn"), etd: s("etd"), incoterm: s("incoterm"),
       fxAuto: auto,
-      fxRate: auto ? trm?.rate ?? null : s("fx") ? (Number.isFinite(parseAmount(s("fx")!)) ? parseAmount(s("fx")!) : -1) : null,
+      fxRate: auto ? trm?.rate ?? null : s("fx") && Number.isFinite(parseAmount(s("fx")!)) ? parseAmount(s("fx")!) : null,
     });
   } catch (e) { if (e instanceof InventoryError) redirect(msg("/imports", "error", e.message)); throw e; }
-  redirect(msg(`/imports/${id}${seesFinance(me) ? "?tab=costos" : "?tab=productos"}`, "ok", seesFinance(me) ? "Contenedor creado. Registra la factura del proveedor con su anticipo y saldo, luego agrega los productos." : "Contenedor creado. Agrega los productos que trae."));
+  const [c] = await db.select().from(shipments).where(eq(shipments.id, id));
+  const [twin] = await db.select({ id: shipments.id }).from(shipments).where(and(eq(shipments.container, c.container), ne(shipments.id, id))).limit(1);
+  const missing = missingInfo(c);
+  const next = seesFinance(me) ? "Registra la factura del proveedor con su anticipo y saldo, luego agrega los productos." : "Agrega los productos que trae.";
+  const extra = [
+    missing.length ? `Quedó guardado aunque falta: ${missing.join(", ")}. Lo puedes completar después en «Editar datos del contenedor».` : "",
+    twin ? `Ojo: ya había otro contenedor con el número ${c.container}.` : "",
+  ].filter(Boolean).join(" ");
+  redirect(msg(`/imports/${id}${seesFinance(me) ? "?tab=costos" : "?tab=productos"}`, "ok", `Contenedor ${c.container} creado. ${extra ? extra + " " : ""}${next}`));
 }
 
 const TABS = [["open", "Abiertos"], ["transit", "En tránsito"], ["port", "En puerto"], ["received", "Recibidos"], ["all", "Todos"]] as const;
@@ -128,7 +139,7 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
       <div className="card" id="nuevo">
         <h2>Nuevo contenedor</h2>
         <form action={create} className="fields">
-          <label>N.º de contenedor<input name="container" required placeholder="MSKU 220781-4" autoCapitalize="characters" /></label>
+          <label>N.º de contenedor<input name="container" placeholder="Si aún no lo tiene, déjelo vacío" autoCapitalize="characters" /></label>
           <label>Proveedor<select name="supplierId" defaultValue=""><option value="">— Elegir —</option>{sups.filter((s) => s.kind === "fabricante").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
           <label>Incoterm<select name="incoterm" defaultValue="FOB">{INCOTERMS.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label>Fecha de pedido<input name="orderedOn" type="date" defaultValue={todayISO()} /></label>
@@ -144,7 +155,7 @@ export default async function Imports({ searchParams }: { searchParams: SP }) {
           <label>Notas<input name="notes" placeholder="Agente de aduanas, naviera…" /></label>
           <button>Crear contenedor</button>
         </form>
-        <p className="muted small" style={{ marginTop: 8 }}>Se crean solos los tres documentos: BL, lista de empaque y factura comercial. Puedes agregar otros (certificado de origen, póliza…).</p>
+        <p className="muted small" style={{ marginTop: 8 }}>Solo llene lo que sepa: todo se puede completar después. Se crean solos los tres documentos: BL, lista de empaque y factura comercial. Puedes agregar otros (certificado de origen, póliza…).</p>
       </div>
     </>
   );

@@ -127,6 +127,13 @@
       "when": 1796510522302,
       "tag": "0017_nit_repetido",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796530942417,
+      "tag": "0018_contenedor_flexible",
+      "breakpoints": true
     }
   ]
 }

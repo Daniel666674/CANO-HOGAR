@@ -34,26 +34,51 @@ export function docClock(s: { status: ShipmentStatus; arrivedOn: string | null; 
 
 const opt = (v?: string | null) => (v && v.trim() ? v.trim() : null);
 
+export const NO_NUMBER = "POR ASIGNAR";
+
+/** What the container still lacks, to tell the person after creating it (they can complete it later). */
+export function missingInfo(s: { container: string; supplierId: number | null; eta: string | null; etd: string | null; blNumber: string | null; arrivedOn?: string | null }) {
+  const out: string[] = [];
+  if (s.container.startsWith(NO_NUMBER)) out.push("número de contenedor");
+  if (!s.supplierId) out.push("proveedor");
+  if (!s.etd && !s.arrivedOn) out.push("zarpe");
+  if (!s.eta && !s.arrivedOn) out.push("llegada estimada");
+  if (!s.blNumber) out.push("BL");
+  return out;
+}
+
+const isDate = (v?: string | null) => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+const dateOrNull = (v?: string | null) => (isDate(v) ? v! : null);
+
+/**
+ * Creates a container with whatever is known. Nothing is required: a missing number becomes "POR ASIGNAR n",
+ * unreadable dates or TRM are left empty, a future "arrived" date is taken as the estimated arrival, and the
+ * destination falls back to the main warehouse. Everything can be completed later in "Editar datos".
+ */
 export async function createShipment(input: {
   container: string; supplierId?: number | null; origin?: string | null; port?: string | null; blNumber?: string | null;
-  eta?: string | null; arrivedOn?: string | null; locationId: number; notes?: string | null; userId: number;
+  eta?: string | null; arrivedOn?: string | null; locationId?: number | null; notes?: string | null; userId: number;
   orderedOn?: string | null; etd?: string | null; incoterm?: string | null; fxRate?: number | null; fxAuto?: boolean;
 }) {
-  checkDates(input);
-  if (input.fxRate != null && !validFx(input.fxRate)) throw new InventoryError("La TRM estimada no parece válida (ej. 4.050).");
-  const container = input.container.trim().toUpperCase().replace(/\s+/g, " ");
-  if (!container) throw new InventoryError("Escribe el número del contenedor.");
-  if (input.arrivedOn && (!/^\d{4}-\d{2}-\d{2}$/.test(input.arrivedOn) || input.arrivedOn > todayISO())) throw new InventoryError("La fecha de llegada no puede ser futura.");
-  const [loc] = await db.select().from(locations).where(eq(locations.id, input.locationId));
-  if (!loc || !loc.active) throw new InventoryError("Elige una bodega de destino activa.");
+  const orderedOn = dateOrNull(input.orderedOn), etd = dateOrNull(input.etd);
+  let eta = dateOrNull(input.eta), arrivedOn = dateOrNull(input.arrivedOn);
+  if (arrivedOn && arrivedOn > todayISO()) { eta = eta ?? arrivedOn; arrivedOn = null; }
+  const fxRate = input.fxRate != null && validFx(input.fxRate) ? input.fxRate : null;
+  const incoterm = INCOTERMS.includes((input.incoterm ?? "").toUpperCase()) ? input.incoterm!.toUpperCase() : "FOB";
+  let [loc] = input.locationId ? await db.select().from(locations).where(eq(locations.id, input.locationId)) : [];
+  if (!loc || !loc.active) [loc] = await db.select().from(locations).where(eq(locations.active, true)).orderBy(asc(locations.id)).limit(1);
+  if (!loc) throw new InventoryError("Primero crea una bodega activa.");
   return db.transaction(async (tx) => {
-    const [dup] = await tx.select({ id: shipments.id }).from(shipments).where(eq(shipments.container, container));
-    if (dup) throw new InventoryError(`Ya existe el contenedor ${container}.`);
+    let container = input.container.trim().toUpperCase().replace(/\s+/g, " ");
+    if (!container) {
+      const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(shipments).where(sql`${shipments.container} like ${NO_NUMBER + "%"}`);
+      container = `${NO_NUMBER} ${r.n + 1}`;
+    }
     const [s] = await tx.insert(shipments).values({
       container, supplierId: input.supplierId || null, origin: opt(input.origin), port: opt(input.port) ?? "Buenaventura",
-      blNumber: opt(input.blNumber), eta: opt(input.eta), arrivedOn: opt(input.arrivedOn), status: input.arrivedOn ? "port" : "transit",
-      locationId: input.locationId, notes: opt(input.notes), createdBy: input.userId,
-      orderedOn: opt(input.orderedOn), etd: opt(input.etd), incoterm: opt(input.incoterm)?.toUpperCase() ?? "FOB", fxRate: input.fxRate ?? null, fxAuto: input.fxAuto ?? false,
+      blNumber: opt(input.blNumber), eta, arrivedOn, status: arrivedOn ? "port" : "transit",
+      locationId: loc.id, notes: opt(input.notes), createdBy: input.userId,
+      orderedOn, etd, incoterm, fxRate, fxAuto: !!input.fxAuto || fxRate == null, // no usable fixed TRM: follow the official one
     }).returning({ id: shipments.id });
     await tx.insert(shipmentDocs).values(DEFAULT_DOCS.map(([kind, label]) => ({ shipmentId: s.id, kind, label })));
     return s.id;
@@ -67,9 +92,7 @@ function checkDates(d: { orderedOn?: string | null; etd?: string | null; eta?: s
     if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new InventoryError(`Fecha de ${label} inválida.`);
   }
   if (d.releasedOn && d.releasedOn > todayISO()) throw new InventoryError("La fecha de levante no puede ser futura.");
-  if (d.orderedOn && d.etd && d.etd < d.orderedOn) throw new InventoryError("El zarpe no puede ser antes del pedido.");
-  if (d.etd && d.eta && d.eta < d.etd) throw new InventoryError("La llegada estimada no puede ser antes del zarpe.");
-  if (d.arrivedOn && d.releasedOn && d.releasedOn < d.arrivedOn) throw new InventoryError("El levante no puede ser antes de la llegada a puerto.");
+  // Dates out of order are accepted (one may be a guess); they are corrected later, not a reason to lose the record.
   if (d.incoterm && !INCOTERMS.includes(d.incoterm.toUpperCase())) throw new InventoryError(`Incoterm inválido. Usa ${INCOTERMS.join(", ")}.`);
 }
 export { INCOTERMS };
@@ -81,7 +104,7 @@ async function openShipment(id: number) {
 }
 
 export async function updateShipment(id: number, f: {
-  supplierId?: number | null; origin?: string | null; port?: string; blNumber?: string | null; eta?: string | null;
+  container?: string; supplierId?: number | null; origin?: string | null; port?: string; blNumber?: string | null; eta?: string | null;
   locationId?: number; notes?: string | null; docDays?: number;
   orderedOn?: string | null; etd?: string | null; releasedOn?: string | null; incoterm?: string; fxRate?: number | null; fxAuto?: boolean;
 }) {
@@ -89,6 +112,10 @@ export async function updateShipment(id: number, f: {
   checkDates({ ...f, arrivedOn: s.arrivedOn });
   if (f.fxRate != null && !validFx(f.fxRate)) throw new InventoryError("La TRM estimada no parece válida (ej. 4.050).");
   if (f.incoterm) f.incoterm = f.incoterm.toUpperCase();
+  if (f.container !== undefined) {
+    f.container = f.container.trim().toUpperCase().replace(/\s+/g, " ");
+    if (!f.container) delete f.container; // left empty: keep the current one
+  }
   if (s.status === "received" && f.locationId && f.locationId !== s.locationId) throw new InventoryError("Ya se recibió: no se puede cambiar la bodega.");
   if (f.locationId && f.locationId !== s.locationId) {
     const [loc] = await db.select().from(locations).where(eq(locations.id, f.locationId));

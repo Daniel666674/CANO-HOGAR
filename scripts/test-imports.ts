@@ -47,7 +47,8 @@ async function main() {
   const [cob] = await db.insert(products).values({ sku: "IC" + tag, name: "Cobija imp", unit: "und", costCents: 2000000, priceCents: 3500000 }).returning();
 
   const id = await createShipment({ container: "  test " + tag, locationId: loc.id, userId: u.id });
-  await assert.rejects(createShipment({ container: "TEST " + tag, locationId: loc.id, userId: u.id }), /Ya existe/);
+  const dup = await createShipment({ container: "TEST " + tag, locationId: loc.id, userId: u.id }); // repeated numbers are allowed
+  assert.notEqual(dup, id); await cancelShipment(dup);
   let s = (await getShipment(id))!;
   assert.equal(s.container, "TEST " + tag);
   assert.deepEqual([s.status, s.docs.length, s.missing, s.clock.state], ["transit", 3, 3, "waiting"]);
