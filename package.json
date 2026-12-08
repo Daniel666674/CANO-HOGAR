@@ -10,7 +10,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts && tsx scripts/test-logic.ts && tsx scripts/test-security.ts && tsx scripts/test-barcodes.ts && tsx scripts/test-counts.ts && tsx scripts/test-codes.ts && tsx scripts/test-import-finance.ts && tsx scripts/test-trm.ts && tsx scripts/test-control.ts && tsx scripts/test-replenish.ts && tsx scripts/test-warehouse.ts && tsx scripts/test-home.ts && tsx scripts/test-settings.ts && tsx scripts/test-sofia.ts"
+    "test": "tsx scripts/test-ledger.ts && tsx scripts/test-sales.ts && tsx scripts/test-imports.ts && tsx scripts/test-logic.ts && tsx scripts/test-security.ts && tsx scripts/test-barcodes.ts && tsx scripts/test-counts.ts && tsx scripts/test-codes.ts && tsx scripts/test-import-finance.ts && tsx scripts/test-trm.ts && tsx scripts/test-control.ts && tsx scripts/test-replenish.ts && tsx scripts/test-warehouse.ts && tsx scripts/test-home.ts && tsx scripts/test-settings.ts && tsx scripts/test-sofia.ts && tsx scripts/test-twin.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

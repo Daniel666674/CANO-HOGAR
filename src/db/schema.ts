@@ -655,6 +655,19 @@ export const assistantRules = pgTable("assistant_rules", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * Bodega virtual: the floor plan of a warehouse at real scale (meters) — racks with their modules and levels,
+ * and work zones — so products (by their bin) and the people working appear where they really are.
+ */
+export const warehouseLayouts = pgTable("warehouse_layouts", {
+  locationId: integer("location_id").primaryKey().references(() => locations.id),
+  widthM: numeric("width_m", { precision: 7, scale: 2, mode: "number" }).notNull().default(30),
+  depthM: numeric("depth_m", { precision: 7, scale: 2, mode: "number" }).notNull().default(20),
+  elements: jsonb("elements").notNull().default([]),
+  updatedBy: integer("updated_by").references(() => users.id),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;
 export type Supplier = typeof suppliers.$inferSelect;

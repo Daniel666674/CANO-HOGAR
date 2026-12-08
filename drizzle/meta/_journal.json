@@ -162,6 +162,13 @@
       "when": 1796699608023,
       "tag": "0022_sofia_avisos",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796709920253,
+      "tag": "0023_bodega_virtual",
+      "breakpoints": true
     }
   ]
 }

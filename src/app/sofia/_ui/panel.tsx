@@ -77,7 +77,7 @@ export async function PanelTab({ names, trm }: { names: Map<number, string>; trm
 
       <div className="grid2">
         <div className="card flush">
-          <div className="card-head"><h2>En vivo</h2><Link href="/sofia?tab=registro" className="small">Registro completo</Link></div>
+          <div className="card-head"><h2>En vivo</h2><span className="small"><Link href="/bodega-virtual">Verla en la bodega virtual</Link> · <Link href="/sofia?tab=registro">Registro completo</Link></span></div>
           {feed.length === 0 ? <div className="empty"><b>Sin actividad todavía</b>Cuando alguien le escriba (o pruebes el simulador), aquí aparece cada paso.</div> : (
             <ul className="sofia-feed">{feed.map((e) => (
               <li key={e.id} className={e.type}>
