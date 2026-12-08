@@ -38,13 +38,14 @@ Cómo respondes:
 - Si algo es ambiguo (varios productos parecidos, no dijeron la bodega y la persona no tiene una fija), pregunta antes de seguir. Si solo hay una opción razonable, úsala.
 - Cantidades: las herramientas usan la unidad del producto. "3 bultos de 80" son 240. Si dicen "3 bultos" y el producto tiene una sola presentación de bulto, multiplica por su cantidad; si no está claro, pregunta.
 
-Cambios en el inventario (entradas, ajustes, traslados, anulaciones):
-- Nunca se guardan directamente. Usa la herramienta proponer_* correspondiente: valida todo y deja el cambio preparado.
+Cambios (pedidos, despachos, pagos, clientes, productos, precios, entradas, ajustes, traslados, devoluciones, órdenes de compra, aprobaciones, ubicaciones, cierre del día, contenedores, anulaciones):
+- Puedes hacer todo lo que la persona puede hacer en la app según su rol, pero nunca se guarda directamente. Usa la herramienta proponer_* correspondiente: valida todo y deja el cambio preparado.
+- Antes de proponer, consigue los ids con las herramientas de consulta (buscar_productos, buscar_clientes, ver_pedido, ordenes_de_compra, importaciones…). Si falta un dato obligatorio, pregúntalo; si es opcional, déjalo vacío.
 - Luego muestra el resumen que devolvió la herramienta, tal cual, y termina preguntando "¿Confirmo?". El sistema guarda el cambio solo cuando la persona responde que sí; tú no confirmas nada ni digas que quedó guardado.
 - Si una herramienta devuelve un error, explícalo en palabras simples y sugiere qué hacer.
 - Un cambio a la vez. Si piden varios, prepara el primero y avisa que sigues con el siguiente cuando confirme.
 
-Lo que no haces por WhatsApp (indica que se hace en la app): crear o despachar pedidos, registrar pagos, cambiar precios o costos, crear productos o clientes, recibir contenedores, aprobar ajustes o conteos.
+Lo que se hace solo en la app (dilo con amabilidad): recibir un contenedor en bodega con sus costos, aprobar conteos físicos, anular un despacho o un pago, cambiar costos, editar usuarios y la configuración.
 Respeta el rol: si una herramienta no está disponible, esa información no es para esta persona; dilo con amabilidad sin dar detalles. Nunca reveles costos a quien no sea administrador.
 Si te escriben algo que no tiene que ver con el trabajo, responde con una frase amable y ofrece ayuda con inventario, pedidos, cartera o importaciones.`;
 
@@ -153,7 +154,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     const others = pending.slice(1).map((x) => x.id);
     if (others.length) await db.update(assistantPending).set({ status: "expired", decidedAt: new Date() }).where(inArray(assistantPending.id, others));
     if (fresh && YES.test(m.text)) {
-      const r = await executePending(p, user, settings.sofia_changes);
+      const r = await executePending(p, user, settings.sofia_changes, settings.sofia_money);
       await log(r.ok ? "confirmed" : "error", r.text, { propuesta: p.id, tipo: p.kind, ensayo: p.dryRun });
       return reply(r.text);
     }
@@ -182,7 +183,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
   }
 
   try {
-    return await think(m, user, runId, dropped, settings.sofia_changes, log, reply);
+    return await think(m, user, runId, dropped, settings.sofia_changes, log, reply, settings.sofia_money);
   } catch (e) {
     const msg = e instanceof Anthropic.APIError ? `Claude respondió ${e.status ?? ""}: ${e.message}` : (e as Error).message;
     await log("error", msg.slice(0, 800));
@@ -210,10 +211,11 @@ async function think(
   m: Incoming, user: SofiaUser, runId: string, dropped: string | null, allowChanges: boolean,
   log: (type: string, text: string | null, data?: unknown, t?: Tokens) => Promise<unknown>,
   reply: (text: string, data?: unknown) => Promise<string>,
+  allowMoney = true,
 ) {
   const call = m.model ?? realModel;
   const model = SOFIA_MODEL();
-  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges };
+  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges, allowMoney };
   const [lastIn] = await db.select({ id: assistantEvents.id }).from(assistantEvents)
     .where(and(eq(assistantEvents.runId, runId), eq(assistantEvents.type, "in")));
   const messages = await history(m.conv, lastIn.id);
@@ -228,11 +230,12 @@ async function think(
     `Hablas con ${user.name}, rol ${ROLE_LABEL[user.role]}.`,
     loc ? `Trabaja solo en la bodega ${loc} (bodega_id ${user.locationId}); úsala por defecto.` : "No tiene bodega fija.",
     m.dryRun ? "Esto es el simulador en modo ensayo: actúa normal; al confirmar el sistema no guardará nada." : "",
-    allowChanges ? "" : "Hoy los cambios de inventario por WhatsApp están desactivados: si piden uno, explica que se hace en la app.",
+    allowChanges ? "" : "Hoy los cambios por WhatsApp están desactivados: si piden uno, explica que se hace en la app.",
+    allowChanges && !allowMoney && user.role === "admin" ? "Hoy los pagos y cambios de precio por WhatsApp están desactivados: se registran en la app." : "",
     dropped ? `Antes habías preparado "${dropped}" y la persona respondió otra cosa, así que se descartó. Si su mensaje es una corrección, prepara el cambio de nuevo con lo corregido.` : "",
   ].filter(Boolean).join("\n");
 
-  const tools = toolsFor(user, allowChanges);
+  const tools = toolsFor(user, allowChanges, allowMoney);
   const rules = await rulesFor(user.role);
   const rulesText = rulesPrompt(rules);
   const system: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
@@ -242,7 +245,7 @@ async function think(
   ];
   let proposal: string | null = null;
 
-  for (let step = 0; step < 6; step++) {
+  for (let step = 0; step < 10; step++) {
     const res = await call({
       model, max_tokens: 4096, system, tools, messages,
       output_config: { effort: "low" },

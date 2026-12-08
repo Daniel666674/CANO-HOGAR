@@ -3,6 +3,7 @@ import { byPerson, daily, hours, lastSeen, summary, toolUsage, unknownNumbers } 
 import { claudeConfigured, SOFIA_MODEL } from "@/lib/sofia/pricing";
 import { whatsappConfigured } from "@/lib/sofia/whatsapp";
 import { formatPhone } from "@/lib/sofia/phone";
+import { toolsFor } from "@/lib/sofia/tools";
 import { baseUrl } from "@/lib/whatsapp";
 import { ROLE_LABEL } from "@/lib/auth";
 import type { Role } from "@/db/schema";
@@ -125,6 +126,7 @@ export async function TeamTab({ team }: { team: { id: number; name: string; role
           })}</tbody>
         </table></div>
       </div>
+      <Capabilities />
       <div className="card flush">
         <div className="card-head"><h2>Números desconocidos que escribieron</h2></div>
         {unknown.length === 0 ? <div className="empty"><b>Ninguno</b>Si alguien sin número registrado le escribe, aparece aquí. Solo recibe un saludo, nunca datos.</div> : (
@@ -198,6 +200,35 @@ export async function SettingsTab({ s, lastWa, registered }: { s: Settings; last
           </ol>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** What Sofía can do for each role, built from the same rules she uses. */
+function Capabilities() {
+  const roles: Role[] = ["admin", "bodega", "vendedor"];
+  const sets = new Map(roles.map((r) => [r, new Set(toolsFor({ id: 0, name: "", role: r, locationId: null }).map((t) => t.name))]));
+  const all = toolsFor({ id: 0, name: "", role: "admin", locationId: null }).map((t) => t.name);
+  const changes = all.filter((n) => n.startsWith("proponer_"));
+  const lookups = all.filter((n) => !n.startsWith("proponer_"));
+  const row = (n: string) => (
+    <tr key={n}><td>{(TOOL_LABEL[n] ?? n).replace(/^Preparar /, "")}</td>
+      {roles.map((r) => <td key={r} className="num">{sets.get(r)!.has(n) ? <span className="cap-yes" aria-label="Sí">✓</span> : <span className="muted" aria-label="No">—</span>}</td>)}</tr>
+  );
+  return (
+    <div className="card flush">
+      <div className="card-head"><h2>Qué puede hacer Sofía por cada rol</h2><span className="small muted">Lo mismo que cada rol puede hacer en la app</span></div>
+      <div className="grid2 cap-grid">
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Cambios (siempre con «¿Confirmo?»)</th>{roles.map((r) => <th key={r} className="num">{ROLE_LABEL[r]}</th>)}</tr></thead>
+          <tbody>{changes.map(row)}</tbody>
+        </table></div>
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Consultas</th>{roles.map((r) => <th key={r} className="num">{ROLE_LABEL[r]}</th>)}</tr></thead>
+          <tbody>{lookups.map(row)}</tbody>
+        </table></div>
+      </div>
+      <p className="small muted pad">Solo en la app: recibir un contenedor con costos, aprobar conteos, anular despachos o pagos, cambiar costos, usuarios y configuración. Los pagos y precios se pueden apagar en Ajustes.</p>
     </div>
   );
 }

@@ -4,92 +4,23 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantPending, customers, locations, productPacks, products, stockMovements, users } from "@/db/schema";
-import { InventoryError, listLocations, recordMovement, stockByLocation, transferStock } from "@/lib/inventory";
+import { InventoryError, listLocations, recordMovement, transferStock } from "@/lib/inventory";
 import { ADJUST_REASONS, cannotReverse, getMovement, movementLabel, requestAdjustment, reverseMovement } from "@/lib/control";
 import { checkReason } from "@/lib/reasons";
 import { customerSummaries, listOrders, openReceivables, orderLabel, ORDER_STATUS_LABEL, remisionLabel } from "@/lib/sales";
 import { listShipments, SHIPMENT_STATUS_LABEL } from "@/lib/imports";
 import { todayTasks } from "@/lib/home";
-import { assertLocation } from "@/lib/scope";
-import { packSplit } from "@/lib/warehouse";
 import { MOVEMENT_LABEL, money, qty as fq } from "@/lib/format";
-import { round3, unitShort, allowsDecimals } from "@/lib/units";
-import type { Role } from "@/db/schema";
+import { round3, unitShort } from "@/lib/units";
 
-export interface SofiaUser { id: number; name: string; role: Role; locationId: number | null; enabled?: boolean }
-export interface ToolCtx { user: SofiaUser; conv: string; runId: string; dryRun: boolean; allowChanges?: boolean }
+import {
+  ToolError, amountText, checkLoc, checkQty, int, isAdmin, isWh, location, nf, norm, num, obj, product, propose, seesPrices, stockAt, str,
+  type SofiaUser, type ToolCtx, type ToolDef,
+} from "@/lib/sofia/toolkit";
+import { OPS, OPS_EXEC, MONEY_KINDS, MONEY_TOOLS } from "@/lib/sofia/ops";
+export { ToolError, type SofiaUser, type ToolCtx } from "@/lib/sofia/toolkit";
 
-const isAdmin = (u: SofiaUser) => u.role === "admin";
-const isWh = (u: SofiaUser) => u.role === "admin" || u.role === "bodega";
-const seesPrices = (u: SofiaUser) => u.role === "admin" || u.role === "vendedor";
-
-/** An error the model reads and explains to the person (wrong id, not allowed, not enough stock...). */
-export class ToolError extends Error {}
-
-type Schema = Anthropic.Beta.Messages.BetaTool["input_schema"];
-interface ToolDef {
-  name: string;
-  description: string;
-  schema: Schema;
-  allowed: (u: SofiaUser) => boolean;
-  run: (input: Record<string, unknown>, ctx: ToolCtx) => Promise<unknown>;
-}
-
-const obj = (properties: Record<string, unknown>, required = Object.keys(properties)): Schema =>
-  ({ type: "object", properties, required, additionalProperties: false }) as Schema;
-const int = (description: string) => ({ type: "integer", description });
-const num = (description: string) => ({ type: "number", description });
-const str = (description: string) => ({ type: "string", description });
-
-const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-const nf = (n: number, unit: string) => `${fq(n)} ${unitShort(unit)}`;
-
-async function product(id: number) {
-  const [p] = await db.select().from(products).where(eq(products.id, id));
-  if (!p) throw new ToolError(`No existe el producto con id ${id}. Búscalo primero con buscar_productos.`);
-  if (!p.active) throw new ToolError(`«${p.name}» está inactivo: no se le pueden registrar movimientos.`);
-  return p;
-}
-async function location(id: number) {
-  const [l] = await db.select().from(locations).where(eq(locations.id, id));
-  if (!l || !l.active) throw new ToolError(`No existe una bodega activa con id ${id}. Usa listar_bodegas.`);
-  return l;
-}
-async function packs(productId: number) {
-  return db.select({ name: productPacks.name, qty: productPacks.qty }).from(productPacks)
-    .where(and(eq(productPacks.productId, productId), eq(productPacks.active, true)));
-}
-async function stockAt(productId: number, locationId: number) {
-  return (await stockByLocation(productId)).find((l) => l.id === locationId)?.qty ?? 0;
-}
-function checkQty(q: unknown, unit: string) {
-  const n = round3(Number(q));
-  if (!Number.isFinite(n) || n <= 0) throw new ToolError("La cantidad debe ser un número mayor que cero.");
-  if (!allowsDecimals(unit) && !Number.isInteger(n)) throw new ToolError(`Este producto se maneja en ${unit}: la cantidad debe ser entera.`);
-  return n;
-}
-function checkLoc(u: SofiaUser, locationId: number) {
-  try { assertLocation(u, locationId); } catch (e) { throw new ToolError((e as Error).message); }
-}
-const amountText = async (p: { id: number; name: string; unit: string }, n: number) => {
-  const split = packSplit(n, p.unit, await packs(p.id));
-  return `${nf(n, p.unit)} de ${p.name}${split ? ` (${split})` : ""}`;
-};
-
-/** Saves a prepared change. Any earlier one still waiting in this conversation is replaced. */
-async function propose(ctx: ToolCtx, kind: string, payload: Record<string, unknown>, summary: string) {
-  await db.update(assistantPending).set({ status: "expired", decidedAt: new Date() })
-    .where(and(eq(assistantPending.conv, ctx.conv), eq(assistantPending.status, "pending")));
-  const [row] = await db.insert(assistantPending).values({
-    conv: ctx.conv, userId: ctx.user.id, runId: ctx.runId, kind, payload, summary, dryRun: ctx.dryRun,
-  }).returning({ id: assistantPending.id });
-  return {
-    preparado: true, propuesta_id: row.id, resumen: summary,
-    instruccion: "NO está guardado. Muestra este resumen tal cual y pregunta «¿Confirmo?». Se guarda solo si la persona responde que sí.",
-  };
-}
-
-const TOOLS: ToolDef[] = [
+const BASE: ToolDef[] = [
   {
     name: "buscar_productos",
     description: "Busca productos por nombre, referencia (SKU) o código de barras. Devuelve id, existencias por bodega, ubicación (estantería) y presentaciones (bultos, cajas). Úsala antes de cualquier movimiento para obtener el producto_id. Si hay varios parecidos, pregunta cuál.",
@@ -292,7 +223,7 @@ const TOOLS: ToolDef[] = [
       });
       return {
         pedidos: rows.map((o) => ({
-          pedido: orderLabel(o.id), estado: ORDER_STATUS_LABEL[o.status], cliente: o.customer, ciudad: o.city, bodega: o.location,
+          pedido_id: o.id, pedido: orderLabel(o.id), estado: ORDER_STATUS_LABEL[o.status], cliente: o.customer, ciudad: o.city, bodega: o.location,
           creado: o.createdAt.toISOString().slice(0, 10), remision: o.remisionNumber ? remisionLabel(o.remisionNumber) : null, lineas: o.lines,
           ...(seesPrices(user) ? { total: money(o.totalCents) } : {}),
           ...(isAdmin(user) && o.status === "dispatched" ? { saldo: money(o.totalCents - o.paidCents) } : {}),
@@ -310,7 +241,7 @@ const TOOLS: ToolDef[] = [
       const rows = await listShipments({ status: "open", q: String(i.texto ?? "").trim() || undefined });
       return {
         contenedores: rows.slice(0, 15).map((s) => ({
-          contenedor: s.container, estado: SHIPMENT_STATUS_LABEL[s.status], proveedor: s.supplier, origen: s.origin, puerto: s.port, eta: s.eta,
+          contenedor_id: s.id, contenedor: s.container, estado: SHIPMENT_STATUS_LABEL[s.status], proveedor: s.supplier, origen: s.origin, puerto: s.port, eta: s.eta,
           llego: s.arrivedOn, nacionalizado: s.nationalized, documentos_faltantes: s.missing, bodega: s.location,
           reloj_documentos: s.clock ? JSON.stringify(s.clock) : null,
         })),
@@ -342,7 +273,7 @@ const TOOLS: ToolDef[] = [
         clientes: rows.map((c) => {
           const s = sums?.get(c.id);
           return {
-            nombre: c.name, nit: c.nit, ciudad: c.city, contacto: c.contact, telefono: c.phone,
+            cliente_id: c.id, nombre: c.name, nit: c.nit, ciudad: c.city, contacto: c.contact, telefono: c.phone,
             ...(s ? { saldo: money(s.open), vencido: money(s.overdue), dias_vencida_max: s.max_days, pedidos_por_despachar: s.pending_orders } : {}),
           };
         }),
@@ -351,14 +282,18 @@ const TOOLS: ToolDef[] = [
   },
 ];
 
+const TOOLS: ToolDef[] = [...BASE, ...OPS];
+
 /** The tool definitions this user may use, in the API's format. The last one carries the cache breakpoint. */
 const isChange = (name: string) => name.startsWith("proponer_");
+const blocked = (name: string, allowChanges: boolean, allowMoney: boolean) => (!allowChanges && isChange(name)) || (!allowMoney && MONEY_TOOLS.includes(name));
 export const TOOL_NAMES = () => TOOLS.map((t) => t.name);
 
-export function toolsFor(u: SofiaUser, allowChanges = true): Anthropic.Beta.Messages.BetaTool[] {
-  const list = TOOLS.filter((t) => t.allowed(u) && (allowChanges || !isChange(t.name)));
+export function toolsFor(u: SofiaUser, allowChanges = true, allowMoney = true): Anthropic.Beta.Messages.BetaTool[] {
+  const list = TOOLS.filter((t) => t.allowed(u) && !blocked(t.name, allowChanges, allowMoney));
   return list.map((t, i) => ({
-    name: t.name, description: t.description, input_schema: t.schema, strict: true,
+    // Strict schemas on the changes (where an argument matters most); lookups validate their own input.
+    name: t.name, description: t.description, input_schema: t.schema, ...(isChange(t.name) ? { strict: true } : {}),
     ...(i === list.length - 1 ? { cache_control: { type: "ephemeral" as const } } : {}),
   }));
 }
@@ -366,7 +301,7 @@ export function toolsFor(u: SofiaUser, allowChanges = true): Anthropic.Beta.Mess
 /** Runs one tool call. Business errors come back as text for the model to explain; anything else is a real failure. */
 export async function runTool(name: string, input: unknown, ctx: ToolCtx): Promise<{ ok: boolean; result: unknown }> {
   const t = TOOLS.find((x) => x.name === name);
-  if (!t || !t.allowed(ctx.user) || (ctx.allowChanges === false && isChange(name))) return { ok: false, result: { error: `La herramienta ${name} no está disponible para este usuario.` } };
+  if (!t || !t.allowed(ctx.user) || blocked(name, ctx.allowChanges !== false, ctx.allowMoney !== false)) return { ok: false, result: { error: `La herramienta ${name} no está disponible para este usuario.` } };
   try {
     return { ok: true, result: await t.run((input ?? {}) as Record<string, unknown>, ctx) };
   } catch (e) {
@@ -383,7 +318,7 @@ export type PendingRow = typeof assistantPending.$inferSelect;
  * Saves a confirmed change, re-checking everything (stock may have moved since it was prepared).
  * In simulator test mode ("modo ensayo") nothing is written. Returns the text for the person.
  */
-export async function executePending(p: PendingRow, user: SofiaUser, allowChanges = true): Promise<{ ok: boolean; text: string }> {
+export async function executePending(p: PendingRow, user: SofiaUser, allowChanges = true, allowMoney = true): Promise<{ ok: boolean; text: string }> {
   const d = p.payload as Record<string, unknown>;
   const finish = async (status: "done" | "failed", text: string) => {
     await db.update(assistantPending).set({ status, result: text, decidedAt: new Date() }).where(eq(assistantPending.id, p.id));
@@ -391,8 +326,11 @@ export async function executePending(p: PendingRow, user: SofiaUser, allowChange
   };
   if (p.userId !== user.id) return finish("failed", "Este cambio lo preparó otra persona.");
   if (!allowChanges) return finish("failed", "Los cambios de inventario por WhatsApp están desactivados en este momento: no se guardó nada.");
+  if (!allowMoney && MONEY_KINDS.includes(p.kind)) return finish("failed", "Los pagos y precios por WhatsApp están desactivados en este momento: no se guardó nada.");
   if (p.dryRun) return finish("done", `Modo ensayo: no se guardó nada. Habría quedado: ${p.summary}`);
   try {
+    const op = OPS_EXEC[p.kind];
+    if (op) return finish("done", await op(d, user, p.summary));
     if (p.kind !== "deshacer" && !isWh(user)) throw new ToolError("Tu rol ya no registra movimientos.");
     if (p.kind === "entrada") {
       checkLoc(user, Number(d.locationId));

@@ -212,7 +212,12 @@ export async function logPage(f: LogFilter) {
 }
 
 export const PROPOSAL_STATUS = { pending: "Esperando «sí»", done: "Guardado", cancelled: "Cancelado", expired: "Vencido", failed: "Falló" } as const;
-export const KIND_LABEL: Record<string, string> = { entrada: "Entrada", ajuste: "Ajuste", traslado: "Traslado", deshacer: "Anulación" };
+export const KIND_LABEL: Record<string, string> = {
+  entrada: "Entrada", ajuste: "Ajuste", traslado: "Traslado", deshacer: "Anulación", pedido: "Pedido", despacho: "Despacho",
+  anular_pedido: "Anular pedido", pago: "Pago", cliente: "Cliente nuevo", precio: "Precio", producto: "Producto nuevo",
+  decidir_ajuste: "Aprobación", recibir_oc: "Recibir OC", devolucion: "Devolución", revisar_devolucion: "Revisar devolución",
+  ubicacion: "Ubicación", cierre: "Cierre del día", contenedor: "Contenedor",
+};
 
 /** The changes Sofía prepared, newest first. */
 export async function proposals(f: { status?: string; kind?: string; ensayo?: boolean; user?: number }) {

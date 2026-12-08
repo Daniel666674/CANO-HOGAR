@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { and, eq, like, sql as q } from "drizzle-orm";
 import { db, sql } from "../src/db";
-import { appSettings, assistantConvs, assistantEvents, assistantNotices, assistantPending, assistantRules, locations, productPacks, products, stockMovements, users } from "../src/db/schema";
+import { appSettings, assistantConvs, assistantEvents, assistantNotices, assistantPending, assistantRules, customerReturns, customers, locations, orders, payments, productBins, productPacks, products, stockMovements, users } from "../src/db/schema";
+import { executePending } from "../src/lib/sofia/tools";
 import { alertKey, buildDigest, deliver, isUrgent, recentKeys, runNotices, takeQueued, type Sender } from "../src/lib/sofia/notices";
 import { cleanRule, RuleError, rulesFor, rulesPrompt } from "../src/lib/sofia/rules";
 import { getAllSettings } from "../src/lib/settings";
@@ -82,8 +83,9 @@ async function main() {
   const names = (u: SofiaUser) => toolsFor(u).map((t) => t.name);
   assert.ok(names(admin).includes("cartera") && names(admin).includes("proponer_entrada"));
   assert.ok(!names(bod).includes("cartera") && !names(bod).includes("buscar_clientes") && names(bod).includes("proponer_ajuste"));
-  assert.ok(!names(ven).some((n) => n.startsWith("proponer_")) && !names(ven).includes("cartera") && !names(ven).includes("importaciones"));
-  assert.ok(toolsFor(admin).every((t) => t.strict === true && (t.input_schema as { additionalProperties?: boolean }).additionalProperties === false));
+  assert.ok(!names(ven).some((n) => ["proponer_entrada", "proponer_ajuste", "proponer_traslado", "proponer_deshacer"].includes(n)) && !names(ven).includes("cartera") && !names(ven).includes("importaciones"));
+  assert.ok(toolsFor(admin).every((t) => (t.input_schema as { additionalProperties?: boolean }).additionalProperties === false));
+  assert.ok(toolsFor(admin).filter((t) => t.strict).length <= 20 && toolsFor(admin).filter((t) => t.name.startsWith("proponer_")).every((t) => t.strict));
   assert.equal((await runTool("proponer_entrada", { producto_id: p.id, bodega_id: loc.id, cantidad: 1, referencia: "", nota: "" }, ctx(ven))).ok, false, "vendedor can't even call it");
   assert.equal((await runTool("cartera", { dias_minimos: 0, cliente: "" }, ctx(bod))).ok, false);
   const other = await runTool("proponer_entrada", { producto_id: p.id, bodega_id: loc2.id, cantidad: 5, referencia: "", nota: "" }, ctx(bod));
@@ -362,6 +364,95 @@ async function main() {
   await db.delete(assistantNotices).where(q`${assistantNotices.userId} in (${admin.id}, ${bod.id})`);
   await db.update(users).set({ phone: null, sofiaDigest: false, sofiaAlerts: false }).where(q`${users.id} in (${admin.id}, ${bod.id})`);
   console.log("notices OK");
+
+  /* ── Everything else: orders, dispatch, payments, customers, products, prices, returns, bins ── */
+  const tn = (u: SofiaUser, money = true) => toolsFor(u, true, money).map((t) => t.name);
+  assert.ok(["proponer_pedido", "proponer_anular_pedido", "proponer_cliente", "ver_pedido"].every((n) => tn(ven).includes(n)));
+  assert.ok(!["proponer_pago", "proponer_despacho", "proponer_precio", "proponer_producto", "proponer_recibir_oc"].some((n) => tn(ven).includes(n)));
+  assert.ok(["proponer_despacho", "proponer_recibir_oc", "proponer_devolucion", "proponer_cierre_dia", "proponer_contenedor"].every((n) => tn(bod).includes(n)));
+  assert.ok(!["proponer_cliente", "proponer_pago", "proponer_precio", "aprobaciones_pendientes"].some((n) => tn(bod).includes(n)));
+  assert.ok(tn(admin).includes("proponer_pago") && !tn(admin, false).includes("proponer_pago") && !tn(admin, false).includes("proponer_precio"));
+  const pend = async (r: { ok: boolean; result: unknown }) => {
+    assert.equal(r.ok, true, JSON.stringify(r.result));
+    const id = (r.result as { propuesta_id: number }).propuesta_id;
+    return (await db.select().from(assistantPending).where(eq(assistantPending.id, id)))[0];
+  };
+  const [cust] = await db.insert(customers).values({ name: "Almacén Sof " + tag, nit: "900" + tag, creditDays: 30 }).returning();
+  const before = await stock();
+  // A salesperson orders 5 at list price; a different price is not hers to set.
+  const badPrice = await runTool("proponer_pedido", { cliente_id: cust.id, bodega_id: loc.id, lineas: [{ producto_id: p.id, cantidad: 5, precio_unitario: 1000 }], referencia_cliente: "", nota: "", autorizar_sobrecupo: false, despachar_de_una: false }, ctx(ven));
+  assert.match(JSON.stringify(badPrice.result), /Solo un administrador/);
+  const po1 = await pend(await runTool("proponer_pedido", { cliente_id: cust.id, bodega_id: loc.id, lineas: [{ producto_id: p.id, cantidad: 5, precio_unitario: 0 }], referencia_cliente: "OC-77", nota: "", autorizar_sobrecupo: false, despachar_de_una: true }, ctx(ven, "ops" + tag)));
+  assert.match(po1.summary, /Pedido para Almacén Sof.*5 und.*\$\s?35\.000/);
+  assert.doesNotMatch(po1.summary, /despachar/, "a salesperson can't dispatch");
+  const ex1 = await executePending(po1, ven);
+  assert.equal(ex1.ok, true, ex1.text);
+  const [ord] = await db.select().from(orders).where(eq(orders.customerId, cust.id));
+  assert.equal(ord.status, "confirmed");
+  assert.equal(ord.createdBy, ven.id);
+  assert.match(ex1.text, new RegExp(`PED-0*${ord.id}`));
+  // Others can't see a salesperson's order; bodega dispatches it.
+  assert.match(JSON.stringify((await runTool("ver_pedido", { pedido: String(ord.id) }, ctx({ ...ven, id: admin.id + 999999 }))).result), /no es tuyo/);
+  const vp = (await runTool("ver_pedido", { pedido: `PED-${ord.id}` }, ctx(bod))).result as { lineas: { linea_id: number; precio?: string }[] };
+  assert.equal(vp.lineas[0].precio, undefined, "bodega: no prices");
+  const dp = await pend(await runTool("proponer_despacho", { pedido: String(ord.id), lineas_parciales: [{ linea_id: vp.lineas[0].linea_id, cantidad: 3 }], factura: "" }, ctx(bod, "ops2" + tag)));
+  const ex2 = await executePending(dp, bod);
+  assert.equal(ex2.ok, true, ex2.text);
+  assert.match(ex2.text, /REM-.*Lo que faltó quedó en PED-/);
+  assert.equal(await stock(), before - 3);
+  // Payment and price: administrators only, and can be switched off.
+  const pay = await pend(await runTool("proponer_pago", { cliente_id: cust.id, valor: 50000, fecha: "", metodo: "transferencia", cuenta_id: 0, referencia: "TR-1", pedido_remision: String(ord.id) }, ctx(admin, "ops3" + tag)));
+  assert.equal((await executePending(pay, admin, true, false)).ok, false, "money off");
+  const pay2 = await pend(await runTool("proponer_pago", { cliente_id: cust.id, valor: 50000, fecha: "", metodo: "transferencia", cuenta_id: 0, referencia: "TR-1", pedido_remision: String(ord.id) }, ctx(admin, "ops3" + tag)));
+  assert.equal((await executePending(pay2, admin)).ok, true);
+  assert.equal((await db.select().from(payments).where(eq(payments.customerId, cust.id)))[0].amountCents, 5_000_000);
+  assert.equal((await runTool("proponer_pago", { cliente_id: cust.id, valor: 1, fecha: "", metodo: "efectivo", cuenta_id: 0, referencia: "", pedido_remision: "" }, ctx(bod))).ok, false);
+  const pr = await pend(await runTool("proponer_precio", { producto_id: p.id, nuevo_precio: 15000 }, ctx(admin, "ops4" + tag)));
+  assert.match(pr.summary, /debajo del costo/);
+  assert.equal((await executePending(pr, admin)).ok, true);
+  assert.equal((await db.select().from(products).where(eq(products.id, p.id)))[0].priceCents, 1_500_000);
+  // New customer (salesperson) and product (admin, unique reference).
+  const nc = await pend(await runTool("proponer_cliente", { nombre: "Cliente Nuevo " + tag, nit: "900" + tag, ciudad: "Cali", contacto: "", telefono: "", direccion: "", correo: "", dias_credito: 90, cupo: 0 }, ctx(ven, "ops5" + tag)));
+  assert.match(nc.summary, /Ya existe «Almacén Sof/);
+  assert.doesNotMatch(nc.summary, /90 días/, "credit days are not a salesperson's call");
+  assert.equal((await executePending(nc, ven)).ok, true);
+  assert.equal((await db.select().from(customers).where(eq(customers.name, "Cliente Nuevo " + tag))).length, 1);
+  assert.match(JSON.stringify((await runTool("proponer_producto", { sku: "sof-" + tag, nombre: "x", unidad: "und", categoria: "", precio: 0, costo: 0, minimo: 0, codigo_barras: "" }, ctx(admin))).result), /Ya existe la referencia/);
+  const np = await pend(await runTool("proponer_producto", { sku: "SOFN-" + tag, nombre: "Toalla nueva " + tag, unidad: "und", categoria: "Toallas", precio: 20000, costo: 9000, minimo: 10, codigo_barras: "" }, ctx(admin, "ops6" + tag)));
+  assert.equal((await executePending(np, admin)).ok, true);
+  assert.equal((await db.select().from(products).where(eq(products.sku, "SOFN-" + tag))).length, 1);
+  // Return: in review, then 2 good and 1 damaged.
+  const rt = await pend(await runTool("proponer_devolucion", { producto_id: p.id, bodega_id: loc.id, cantidad: 3, pedido: String(ord.id), cliente_id: 0, nota: "" }, ctx(bod, "ops7" + tag)));
+  assert.equal((await executePending(rt, bod)).ok, true);
+  const [ret] = await db.select().from(customerReturns).where(eq(customerReturns.orderId, ord.id));
+  assert.equal(ret.status, "pending");
+  assert.match(JSON.stringify((await runTool("proponer_revisar_devolucion", { devolucion_id: ret.id, buenas: 1, danadas: 1, nota: "" }, ctx(bod))).result), /debe dar/);
+  const rv = await pend(await runTool("proponer_revisar_devolucion", { devolucion_id: ret.id, buenas: 2, danadas: 1, nota: "" }, ctx(bod, "ops8" + tag)));
+  assert.equal((await executePending(rv, bod)).ok, true);
+  assert.equal(await stock(), before - 3 + 2);
+  // Bin, and a test-mode order that saves nothing.
+  const bn = await pend(await runTool("proponer_ubicacion", { producto_id: p.id, bodega_id: loc.id, ubicacion: "b-07-1" }, ctx(bod, "ops9" + tag)));
+  assert.equal((await executePending(bn, bod)).ok, true);
+  assert.equal((await db.select().from(productBins).where(and(eq(productBins.productId, p.id), eq(productBins.locationId, loc.id))))[0].bin, "B-07-1");
+  const dry = await pend(await runTool("proponer_pedido", { cliente_id: cust.id, bodega_id: loc.id, lineas: [{ producto_id: p.id, cantidad: 1, precio_unitario: 0 }], referencia_cliente: "", nota: "", autorizar_sobrecupo: false, despachar_de_una: false }, ctx(ven, "ops10" + tag, true)));
+  assert.match((await executePending(dry, ven)).text, /Modo ensayo/);
+  assert.equal((await db.select().from(orders).where(eq(orders.customerId, cust.id))).length, 2, "original + backorder only");
+  // A salesperson cancels her own pending order (the backorder).
+  const [back] = await db.select().from(orders).where(and(eq(orders.customerId, cust.id), eq(orders.status, "confirmed")));
+  const ca = await pend(await runTool("proponer_anular_pedido", { pedido: String(back.id), motivo: "el cliente ya no lo quiere" }, ctx(ven, "ops11" + tag)));
+  assert.equal((await executePending(ca, ven)).ok, true);
+  assert.equal((await db.select().from(orders).where(eq(orders.id, back.id)))[0].status, "cancelled");
+
+  // The whole loop by WhatsApp: the model prepares an order with several lines, the person says «sí».
+  const convO = "order-chat" + tag;
+  const om = script(
+    () => [{ type: "tool_use", name: "proponer_pedido", input: { cliente_id: cust.id, bodega_id: loc.id, lineas: [{ producto_id: p.id, cantidad: 2, precio_unitario: 0 }], referencia_cliente: "", nota: "", autorizar_sobrecupo: false, despachar_de_una: false } }],
+    () => [{ type: "text", text: "Te preparé el pedido. ¿Confirmo?" }],
+  );
+  assert.match((await handleIncoming({ conv: convO, channel: "simulador", user: admin, text: "pedido de 2 cobijas para almacén sof", model: om.model })) ?? "", /Confirmo/);
+  assert.match((await handleIncoming({ conv: convO, channel: "simulador", user: admin, text: "sí" })) ?? "", /PED-.*creado/);
+  assert.equal((await db.select().from(orders).where(and(eq(orders.customerId, cust.id), eq(orders.status, "confirmed")))).length, 1);
+  console.log("orders, payments, customers, products, returns OK");
 
   await sql.end();
 }

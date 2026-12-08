@@ -9,6 +9,13 @@ export const TOOL_LABEL: Record<string, string> = {
   proponer_ajuste: "Preparar ajuste", proponer_traslado: "Preparar traslado", ultimos_movimientos: "Últimos movimientos",
   proponer_deshacer: "Preparar anulación", cartera: "Cartera", pedidos: "Pedidos",
   importaciones: "Contenedores", pendientes_del_dia: "Pendientes del día", buscar_clientes: "Buscar clientes",
+  ver_pedido: "Ver pedido", ordenes_de_compra: "Órdenes de compra", aprobaciones_pendientes: "Aprobaciones pendientes",
+  devoluciones_pendientes: "Devoluciones", ventas_del_mes: "Ventas del mes", cuentas_de_dinero: "Cuentas de dinero",
+  proponer_pedido: "Preparar pedido", proponer_despacho: "Preparar despacho", proponer_anular_pedido: "Preparar anulación de pedido",
+  proponer_pago: "Preparar pago", proponer_cliente: "Preparar cliente", proponer_precio: "Preparar precio", proponer_producto: "Preparar producto",
+  proponer_decidir_ajuste: "Preparar aprobación", proponer_recibir_oc: "Preparar recepción de OC", proponer_devolucion: "Preparar devolución",
+  proponer_revisar_devolucion: "Preparar revisión de devolución", proponer_ubicacion: "Preparar ubicación", proponer_cierre_dia: "Preparar cierre del día",
+  proponer_contenedor: "Preparar contenedor",
 };
 export const TYPE_LABEL: Record<string, string> = {
   in: "Mensaje recibido", out: "Respuesta", think: "Pensó", tool: "Consulta", proposal: "Cambio preparado", confirmed: "Guardado",

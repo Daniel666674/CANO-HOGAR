@@ -44,7 +44,8 @@ export const DEFS = {
   session_days: { group: "seguridad", kind: "int", label: "La sesión se cierra sola después de (días)", help: "Aplica desde el próximo ingreso.", def: 7, min: 1, max: 30 },
 
   sofia_enabled: { group: "sofia", kind: "bool", label: "Sofía responde los mensajes", help: "Apagada, cada mensaje queda en Conversaciones para responderlo a mano y la persona recibe el mensaje de pausa.", def: true },
-  sofia_changes: { group: "sofia", kind: "bool", label: "Permitir cambios de inventario por WhatsApp", help: "Entradas, ajustes, traslados y anulaciones (siempre con «¿Confirmo?»). Apagado, solo responde consultas.", def: true },
+  sofia_changes: { group: "sofia", kind: "bool", label: "Permitir cambios por WhatsApp", help: "Pedidos, despachos, entradas, ajustes, traslados, clientes, devoluciones, aprobaciones… siempre con «¿Confirmo?» y según el rol de cada persona. Apagado, solo responde consultas.", def: true },
+  sofia_money: { group: "sofia", kind: "bool", label: "Permitir pagos y cambios de precio por WhatsApp", help: "Solo administradores, siempre con «¿Confirmo?». Apágalo si prefieres que el dinero se registre solo en la app.", def: true },
   sofia_daily_cap_usd: { group: "sofia", kind: "int", label: "Tope de gasto diario en Claude", help: "Al llegar al tope deja de pensar hasta mañana y avisa que está en mantenimiento. 0 = sin tope.", def: 20, min: 0, max: 1000 },
   sofia_confirm_minutes: { group: "sofia", kind: "int", label: "Un cambio preparado vence a los", help: "Si la persona no responde «sí» en este tiempo, no se guarda.", def: 15, min: 3, max: 120 },
   sofia_notices: { group: "sofia_avisos", kind: "bool", label: "Sofía envía avisos por WhatsApp", help: "Apagado, no sale ningún resumen ni aviso, aunque las personas los tengan activos.", def: true },

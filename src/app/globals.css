@@ -767,3 +767,4 @@ pre.tpl { white-space:pre-wrap; background:var(--surface-2, var(--bg)); border:1
 .rule-example { display:grid; gap:3px; padding:10px 12px; border:1px dashed var(--line); border-radius:10px; text-decoration:none; color:var(--ink); }
 .rule-example:hover { border-color:var(--brand); background:var(--brand-soft); }
 .att-actions { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; }
+.cap-grid { padding:0 0 4px; gap:0 16px; } .cap-yes { color:var(--in); font-weight:700; }
