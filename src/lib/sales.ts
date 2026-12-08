@@ -8,6 +8,7 @@ import {
 } from "@/db/schema";
 import { InventoryError, recordMovementTx, type Tx } from "@/lib/inventory";
 import { allowsDecimals, round3, unitShort } from "@/lib/units";
+import { customerPricer } from "@/lib/price-lists";
 import { todayISO } from "@/lib/format";
 
 export const orderLabel = (id: number) => `PED-${String(id).padStart(5, "0")}`;
@@ -38,6 +39,7 @@ export async function createOrder(input: {
     const [loc] = await tx.select().from(locations).where(eq(locations.id, input.locationId));
     if (!loc || !loc.active) throw new InventoryError("Elige una bodega activa.");
     const prods = new Map((await tx.select().from(products).where(inArray(products.id, lines.map((l) => l.productId)))).map((p) => [p.id, p]));
+    const pricer = await customerPricer(c.id, lines.map((l) => l.productId), tx);
 
     const rows = lines.map((l) => {
       const p = prods.get(l.productId);
@@ -46,7 +48,7 @@ export async function createOrder(input: {
       const q = round3(l.qty);
       if (!Number.isFinite(q) || q <= 0) throw new InventoryError(`Cantidad inválida para «${p.name}».`);
       if (!allowsDecimals(p.unit) && !Number.isInteger(q)) throw new InventoryError(`«${p.name}» se vende por ${unitShort(p.unit)}: usa un número entero.`);
-      const price = input.allowPrices && l.unitPriceCents != null ? Math.round(l.unitPriceCents) : p.priceCents;
+      const price = input.allowPrices && l.unitPriceCents != null ? Math.round(l.unitPriceCents) : pricer.price(p);
       if (!Number.isFinite(price) || price < 0) throw new InventoryError(`Precio inválido para «${p.name}».`);
       return { productId: p.id, qty: q, unitPriceCents: price };
     });

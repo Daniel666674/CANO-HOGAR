@@ -9,6 +9,7 @@ import { dateTime, int, money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { CustomerFields } from "@/components/CustomerFields";
+import { customerFormOptions } from "@/lib/price-lists";
 import { getAllSettings } from "@/lib/settings";
 import { taxIdProblem } from "@/lib/tax-id";
 
@@ -97,7 +98,7 @@ export default async function Customers({ searchParams }: { searchParams: SP }) 
       <div className="card" id="nuevo">
         <h2>Nuevo cliente</h2>
         <form action={createCustomer} className="fields">
-          <CustomerFields finance={fin} defaultCreditDays={(await getAllSettings()).default_credit_days} />
+          <CustomerFields finance={fin} defaultCreditDays={(await getAllSettings()).default_credit_days} {...(fin ? await customerFormOptions() : {})} />
           <button>Crear cliente</button>
         </form>
       </div>

@@ -22,6 +22,20 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#1c140e", width: "device-width", initialScale: 1 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // The customers' online store has its own look, with no app menu and no session.
+  if ((await headers()).get("x-store") === "1") {
+    return (
+      <html lang="es">
+        <head>
+          <link rel="preconnect" href="https://fonts.googleapis.com" />
+          <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+          <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" />
+          <meta name="robots" content="noindex" />
+        </head>
+        <body className="store-body">{children}</body>
+      </html>
+    );
+  }
   const user = await currentUser();
   // A valid cookie for a user who was deactivated or deleted: block the page.
   const stale = !user && !!(await readSession((await cookies()).get(COOKIE)?.value));

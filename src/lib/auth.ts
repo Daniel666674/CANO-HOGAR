@@ -81,8 +81,19 @@ export async function readChallengeToken(token?: string): Promise<Challenge | nu
   return t && t.k === "c" && typeof t.ch === "string" && typeof t.uid === "number" && (t.purpose === "reg" || t.purpose === "auth") ? (t as unknown as Challenge) : null;
 }
 
+/** A customer's link to the online store. The version lets an administrator revoke every link sent before. */
+export interface StoreLink { k: "t"; cid: number; v: number; exp: number }
+const STORE_EXP = 4102444800000; // fixed (year 2100): the same customer and version always give the same link
+export function makeStoreToken(cid: number, v: number) {
+  return makeToken({ k: "t", cid, v, exp: STORE_EXP });
+}
+export async function readStoreToken(token?: string): Promise<StoreLink | null> {
+  const t = await readToken(token);
+  return t && t.k === "t" && typeof t.cid === "number" && typeof t.v === "number" ? (t as unknown as StoreLink) : null;
+}
+
 /** Sections with costs, margins, money reports or user management: administrators only. */
-const ADMIN_ONLY = ["/sofia", "/api/sofia", "/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report", "/payables", "/api/export/payables"];
+const ADMIN_ONLY = ["/sofia", "/price-lists", "/api/sofia", "/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report", "/payables", "/api/export/payables"];
 export const isAdminPath = (path: string) => ADMIN_ONLY.some((p) => path === p || path.startsWith(p + "/"));
 export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", bodega: "Bodega", vendedor: "Vendedor" };
 

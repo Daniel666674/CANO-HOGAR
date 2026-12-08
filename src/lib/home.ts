@@ -260,10 +260,10 @@ const GROUP: Partial<Record<AlertKey, { title: (n: number) => string; href: stri
 const ACTION: Record<Task["key"], string> = {
   orders: "Alistar", returns: "Revisar", close: "Cerrar", "close-today": "Cerrar el día", docs: "Ver documentos", payables: "Ver pagos",
   cartera: "Cobrar", "late-orders": "Ver", reorder: "Pedir", "below-cost": "Revisar", dead: "Ver productos", arriving: "Ver",
-  po: "Recibir", "count-approve": "Aprobar", "adj-approve": "Aprobar", cycle: "Contar", bank: "Conciliar",
+  po: "Recibir", "count-approve": "Aprobar", "adj-approve": "Aprobar", cycle: "Contar", bank: "Conciliar", store: "Aprobar",
 };
 // Order inside the same level: what blocks the warehouse first, then money, then the rest.
-const ORDER: Task["key"][] = ["orders", "adj-approve", "count-approve", "returns", "po", "arriving", "docs", "payables", "cartera",
+const ORDER: Task["key"][] = ["store", "orders", "adj-approve", "count-approve", "returns", "po", "arriving", "docs", "payables", "cartera",
   "reorder", "below-cost", "close", "cycle", "bank", "dead", "close-today", "late-orders"];
 const RANK = { bad: 0, warn: 1, info: 2 };
 

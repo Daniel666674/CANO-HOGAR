@@ -169,6 +169,13 @@
       "when": 1796709920253,
       "tag": "0023_bodega_virtual",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796713904571,
+      "tag": "0024_precios_portal",
+      "breakpoints": true
     }
   ]
 }

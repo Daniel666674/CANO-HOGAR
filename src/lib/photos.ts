@@ -59,7 +59,7 @@ export async function mainPhotos(productIds?: number[]) {
 }
 
 export async function getPhoto(id: number) {
-  const [p] = await db.select({ data: productPhotos.data, mime: productPhotos.mime }).from(productPhotos).where(eq(productPhotos.id, id));
+  const [p] = await db.select({ data: productPhotos.data, mime: productPhotos.mime, productId: productPhotos.productId }).from(productPhotos).where(eq(productPhotos.id, id));
   return p ?? null;
 }
 

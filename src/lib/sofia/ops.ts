@@ -3,6 +3,7 @@
 // (propose) and saved when the person answers "sí" (OPS_EXEC). The same role rules as the app apply,
 // checked when preparing and again when saving.
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { customerPricer } from "@/lib/price-lists";
 import { db } from "@/db";
 import { customers, moneyAccounts, orders, products, purchaseOrders, suppliers } from "@/db/schema";
 import { InventoryError } from "@/lib/inventory";
@@ -152,7 +153,7 @@ export const OPS: ToolDef[] = [
   /* ─────────── Changes (prepared, confirmed with «sí») ─────────── */
   {
     name: "proponer_pedido",
-    description: "Prepara un PEDIDO de cliente (aparta la mercancía). NO guarda nada hasta que confirmen. Precio 0 = precio de lista (solo un administrador puede poner otro precio). Si es de bodega o administrador y dicen que sale ya, marca despachar_de_una.",
+    description: "Prepara un PEDIDO de cliente (aparta la mercancía). NO guarda nada hasta que confirmen. Precio 0 = el precio del cliente según su lista de precios (solo un administrador puede poner otro precio). Si es de bodega o administrador y dicen que sale ya, marca despachar_de_una.",
     schema: obj({
       cliente_id: int("id de buscar_clientes"), bodega_id: int("bodega desde donde sale (listar_bodegas)"),
       lineas: arr(obj({ producto_id: int("id de buscar_productos"), cantidad: num("en la unidad del producto"), precio_unitario: num("pesos por unidad; 0 = precio de lista") }), "Productos del pedido"),
@@ -171,12 +172,14 @@ export const OPS: ToolDef[] = [
       const lines: { productId: number; qty: number; unitPriceCents: number | null }[] = [];
       const desc: string[] = [];
       let total = 0;
+      const pricer = await customerPricer(c.id, raw.map((r) => Number(r.producto_id)).filter((n) => n > 0));
       for (const r of raw) {
         const p = await product(Number(r.producto_id));
         const q = checkQty(r.cantidad, p.unit);
         const custom = isAdmin(u) && Number(r.precio_unitario) > 0 ? pesos(r.precio_unitario, p.name) : null;
-        if (!isAdmin(u) && Number(r.precio_unitario) > 0 && Math.round(Number(r.precio_unitario) * 100) !== p.priceCents) throw new ToolError("Solo un administrador puede poner un precio distinto al de lista.");
-        const price = custom ?? p.priceCents;
+        const base = pricer.price(p);
+        if (!isAdmin(u) && Number(r.precio_unitario) > 0 && Math.round(Number(r.precio_unitario) * 100) !== base) throw new ToolError(`Solo un administrador puede poner un precio distinto al del cliente (${money(base)}${pricer.rule ? `, lista ${pricer.rule.name}` : ""}).`);
+        const price = custom ?? base;
         total += Math.round(q * price);
         lines.push({ productId: p.id, qty: q, unitPriceCents: custom });
         desc.push(`${await amountText(p, q)}${seesPrices(u) ? ` a ${money(price)}` : ""}`);

@@ -10,8 +10,13 @@ import { dateTime, money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { CustomerFields } from "@/components/CustomerFields";
+import { customerFormOptions } from "@/lib/price-lists";
 import { OrderStatusPill, shortDate } from "@/components/sales-ui";
 import { ShareDoc } from "@/components/ShareDoc";
+import { CopyLink } from "@/components/CopyLink";
+import { disableStoreLink, renewStoreLink, storeLink } from "@/lib/portal";
+import { waLink, waPhone } from "@/lib/whatsapp";
+import { priceLists, users } from "@/db/schema";
 import { taxIdProblem } from "@/lib/tax-id";
 import { ago, reminderFor, remindersOf } from "@/lib/reminders";
 
@@ -38,8 +43,20 @@ async function toggleCustomer(formData: FormData) {
   redirect(`/customers/${id}`);
 }
 
+async function storeAction(formData: FormData) {
+  "use server";
+  const me = await requireUser();
+  const id = Number(formData.get("id"));
+  if (me.role === "bodega") redirect(msg(`/customers/${id}`, "error", "La tienda en línea la manejan ventas y administración."));
+  const what = String(formData.get("what"));
+  if (what === "renew") await renewStoreLink(id);
+  else if (what === "off") await disableStoreLink(id);
+  else await storeLink(id);
+  redirect(msg(`/customers/${id}`, "ok", what === "off" ? "Tienda desactivada para este cliente: su enlace ya no abre." : what === "renew" ? "Enlace nuevo creado: el anterior dejó de funcionar." : "Enlace de la tienda creado. Envíaselo por WhatsApp.") + "#tienda");
+}
+
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
-  await requireUser();
+  const me = await requireUser();
   const [{ id: raw }, sp] = await Promise.all([params, searchParams]);
   const id = Number(raw);
   if (!Number.isInteger(id)) notFound();
@@ -149,12 +166,14 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </div>
       )}
 
+      {me.role !== "bodega" && <StoreCard c={c} />}
+
       <div className="card">
         <details className="edit">
           <summary>Editar cliente</summary>
           <form action={updateCustomer} className="fields" style={{ marginTop: 6 }}>
             <input type="hidden" name="id" value={id} />
-            <CustomerFields c={c} finance={fin} />
+            <CustomerFields c={c} finance={fin} {...(fin ? await customerFormOptions() : {})} />
             <button>Guardar cambios</button>
           </form>
         </details>
@@ -165,4 +184,35 @@ export default async function CustomerPage({ params, searchParams }: { params: P
       </div>
     </>
   );
+}
+
+async function StoreCard({ c }: { c: typeof customers.$inferSelect }) {
+  const id = c.id;
+        const url = c.portalVersion != null ? await storeLink(id) : null;
+        const [list] = c.priceListId ? await db.select({ name: priceLists.name }).from(priceLists).where(eq(priceLists.id, c.priceListId)) : [];
+        const [seller] = c.sellerId ? await db.select({ name: users.name }).from(users).where(eq(users.id, c.sellerId)) : [];
+        const text = `Hola${c.contact ? ` ${c.contact.split(" ")[0]}` : ""}, le saludamos de Cano Hogar. Esta es su tienda en línea, con sus precios: puede ver qué hay disponible, hacer pedidos a cualquier hora y consultar su cuenta.\n${url}`;
+        return (
+          <div className="card" id="tienda">
+            <div className="card-head-inline"><h2>Tienda en línea</h2><span className="muted small">{[list ? `Lista ${list.name}` : "Precio de lista", seller ? `Vendedor: ${seller.name}` : null].filter(Boolean).join(" · ")}</span></div>
+            {url ? (
+              <>
+                <p className="small muted">El cliente abre este enlace (sin contraseña) y ve el catálogo con sus precios, hace pedidos y consulta su cuenta. {c.portalLastSeenAt ? `Última visita: ${dateTime(c.portalLastSeenAt)}.` : "Aún no lo ha abierto."}</p>
+                <CopyLink url={url} />
+                <div className="row-actions">
+                  <a className="btn sm" href={waLink(waPhone(c.phone), text)} target="_blank" rel="noreferrer">Enviar por WhatsApp</a>
+                  <a className="btn sm ghost" href={url} target="_blank" rel="noreferrer">Ver como el cliente</a>
+                  <form action={storeAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="what" value="renew" /><button className="btn sm ghost">Cambiar enlace</button></form>
+                  <form action={storeAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="what" value="off" /><button className="btn sm danger">Desactivar</button></form>
+                </div>
+              </>
+            ) : (
+              <form action={storeAction} className="row-actions">
+                <p className="small muted">Dale a este cliente su propia tienda: ve el catálogo con sus precios y lo que hay disponible, pide a cualquier hora y consulta su cuenta. Los pedidos llegan a «Pedidos de la tienda» para aprobarlos.</p>
+                <input type="hidden" name="id" value={id} /><input type="hidden" name="what" value="make" />
+                <button className="btn sm">Crear enlace de la tienda</button>
+              </form>
+            )}
+          </div>
+        );
 }

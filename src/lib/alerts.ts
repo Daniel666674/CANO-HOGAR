@@ -15,6 +15,7 @@ import { todayISO, shortDay } from "@/lib/format";
 import { money, fmtQty } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 import { getAllSettings } from "@/lib/settings";
+import { pendingRequests } from "@/lib/portal";
 import { listReturns, returnLabel, unclosedDays } from "@/lib/warehouse";
 
 export interface Alert {
@@ -30,7 +31,7 @@ export interface Alert {
 }
 
 export type AlertKey = "returns" | "close" | "docs" | "payables" | "cartera" | "late-orders" | "reorder" | "below-cost" | "dead"
-  | "arriving" | "po" | "count-approve" | "adj-approve" | "cycle" | "bank";
+  | "arriving" | "po" | "count-approve" | "adj-approve" | "cycle" | "bank" | "store";
 
 const RANK = { bad: 0, warn: 1, info: 2 };
 
@@ -62,8 +63,11 @@ export async function alerts(finance: boolean): Promise<Alert[]> {
       where status = 'transit' and eta is not null and eta <= ${today}::date + 7 order by eta`),
     poDue(today),
   ]);
-  const [returns, unclosed] = await Promise.all([listReturns({ status: "pending", limit: 50 }), unclosedDays()]);
+  const [returns, unclosed, store] = await Promise.all([listReturns({ status: "pending", limit: 50 }), unclosedDays(), pendingRequests()]);
   const out: Alert[] = [];
+  if (store) {
+    out.push({ key: "store", level: "warn", area: "Despachos", title: `${store === 1 ? "Un pedido" : `${store} pedidos`} de la tienda en línea por revisar`, detail: "Los clientes esperan la confirmación: apruébalos para apartar la mercancía", href: "/orders/tienda" });
+  }
   for (const r of returns) {
     const days = Math.floor((Date.now() - new Date(r.createdAt).getTime()) / 864e5);
     out.push({

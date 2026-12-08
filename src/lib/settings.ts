@@ -13,6 +13,7 @@ export const GROUPS = {
   seguridad: { title: "Seguridad", sub: "Cómo entra la gente y cuánto dura una sesión." },
   sofia: { title: "Sofía", sub: "Cómo trabaja la asistente por WhatsApp." },
   sofia_avisos: { title: "Avisos de Sofía", sub: "El resumen de la mañana y los avisos urgentes que Sofía envía por WhatsApp." },
+  tienda: { title: "Tienda en línea para clientes", sub: "El catálogo con precios de cada cliente, donde hacen pedidos y ven su cuenta a cualquier hora." },
 } as const;
 export type GroupKey = keyof typeof GROUPS;
 
@@ -51,6 +52,12 @@ export const DEFS = {
   sofia_notices: { group: "sofia_avisos", kind: "bool", label: "Sofía envía avisos por WhatsApp", help: "Apagado, no sale ningún resumen ni aviso, aunque las personas los tengan activos.", def: true },
   sofia_template: { group: "sofia_avisos", kind: "text", label: "Nombre de la plantilla aprobada en Meta", help: "Para escribirle a alguien que no ha hablado con Sofía en las últimas 24 horas. Vacío = solo escribe a quien habló hace poco.", def: "sofia_aviso", maxLen: 60, placeholder: "sofia_aviso" },
   sofia_template_lang: { group: "sofia_avisos", kind: "text", label: "Idioma de la plantilla", help: "El código que eligieron al crearla en Meta (es, es_CO, es_ES…).", def: "es", required: true, maxLen: 10 },
+  store_enabled: { group: "tienda", kind: "bool", label: "Tienda en línea activa", help: "Apagada, los enlaces enviados a los clientes muestran un aviso y no reciben pedidos.", def: true },
+  store_show_qty: { group: "tienda", kind: "bool", label: "Mostrar cantidades exactas", help: "Apagado, el cliente solo ve «Disponible», «Pocas unidades», «En camino» o «Agotado».", def: false },
+  store_show_out: { group: "tienda", kind: "bool", label: "Mostrar productos agotados", help: "Encendido, aparecen como «Agotado» (o «En camino» si viene en un contenedor) y no se pueden pedir.", def: true },
+  store_low_qty: { group: "tienda", kind: "int", label: "«Pocas unidades» desde", help: "Con esta cantidad disponible o menos, el producto aparece con «Pocas unidades».", def: 10, min: 1, max: 100000 },
+  store_min_order: { group: "tienda", kind: "money", label: "Pedido mínimo (pesos)", help: "0 = sin mínimo.", def: 0, min: 0, max: 1000000000 },
+  store_welcome: { group: "tienda", kind: "longtext", label: "Mensaje de bienvenida", def: "Bienvenido a la tienda de Cano Hogar. Estos son tus precios. Arma tu pedido y lo confirmamos enseguida.", required: true, maxLen: 300 },
   sofia_pause_message: { group: "sofia", kind: "longtext", label: "Mensaje mientras está en pausa", def: "Sofía está en pausa en este momento. Un administrador te responde pronto 🙏", required: true, maxLen: 300 },
 } as const satisfies Record<string, Def>;
 

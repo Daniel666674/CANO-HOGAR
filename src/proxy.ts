@@ -3,12 +3,18 @@ import { CHANGE_PASSWORD_PATH, COOKIE, canAccess, readSession } from "@/lib/auth
 
 // Files the browser must fetch without a session: brand, PWA manifest, icons, service worker, offline page.
 // /api/cron checks its own secret (CRON_SECRET). /api/whatsapp checks Meta's signature (WHATSAPP_APP_SECRET). /d/<token> serves a document shared with a customer: the signed token is the key.
-const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png", "/api/cron", "/d", "/api/whatsapp"];
+const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png", "/api/cron", "/d", "/api/whatsapp", "/tienda"];
 
 // First gate (fast, no database): is there a valid signed session? Pages and actions then re-check the user
 // against the database (active, same role, same session version) through requireUser / requireAdmin.
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
+  if (path === "/tienda" || path.startsWith("/tienda/")) {
+    // The customer's online store: the signed link is the key. The layout draws it without the app's menu.
+    const headers = new Headers(req.headers);
+    headers.set("x-store", "1");
+    return NextResponse.next({ request: { headers } });
+  }
   if (PUBLIC.some((p) => path === p || path.startsWith(p + "/"))) return NextResponse.next();
   if (path === "/login") {
     // Lets the layout show the login form (not the "session ended" screen) to someone with a revoked cookie.
@@ -35,6 +41,7 @@ export async function proxy(req: NextRequest) {
   // Never trust this header from the browser: only the proxy sets it, for /login.
   const headers = new Headers(req.headers);
   headers.delete("x-login-page");
+  headers.delete("x-store");
   headers.set("x-path", path); // lets the layout know which page is open
   return NextResponse.next({ request: { headers } });
 }

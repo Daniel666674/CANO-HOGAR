@@ -212,7 +212,50 @@ export const customers = pgTable("customers", {
   notes: text("notes"),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  /** Price list for this customer (null = list prices). */
+  priceListId: integer("price_list_id").references((): AnyPgColumn => priceLists.id),
+  /** Salesperson in charge of this customer. */
+  sellerId: integer("seller_id").references(() => users.id),
+  /** Online store link: bump to revoke every link sent before. Null = no link made yet. */
+  portalVersion: integer("portal_version"),
+  portalLastSeenAt: timestamp("portal_last_seen_at"),
 }, (t) => [index("customers_nit").on(t.nit)]);
+
+/** Price lists ("Distribuidor", "Mayorista"…): a % over list prices plus fixed prices for some products. */
+export const priceLists = pgTable("price_lists", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  /** -12 = 12% below the list price; 5 = 5% above. */
+  adjustPct: numeric("adjust_pct", { precision: 6, scale: 2, mode: "number" }).notNull().default(0),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const priceListItems = pgTable("price_list_items", {
+  listId: integer("list_id").notNull().references(() => priceLists.id, { onDelete: "cascade" }),
+  productId: integer("product_id").notNull().references(() => products.id),
+  priceCents: integer("price_cents").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("price_list_items_pk").on(t.listId, t.productId), check("price_list_item_positive", sql`${t.priceCents} >= 0`)]);
+
+/** An order a customer sent from the online store: the team reviews it and turns it into a real order. */
+export const portalRequests = pgTable("portal_requests", {
+  id: serial("id").primaryKey(),
+  customerId: integer("customer_id").notNull().references(() => customers.id),
+  /** [{ productId, qty, unitPriceCents }] as the customer saw it. */
+  lines: jsonb("lines").notNull(),
+  totalCents: cents("total_cents").notNull().default(0),
+  customerRef: text("customer_ref"),
+  note: text("note"),
+  status: text("status").notNull().default("nueva"), // nueva | aprobada | rechazada
+  orderId: integer("order_id").references(() => orders.id),
+  decidedBy: integer("decided_by").references(() => users.id),
+  decidedAt: timestamp("decided_at"),
+  reason: text("reason"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("portal_requests_status").on(t.status, t.createdAt), index("portal_requests_customer").on(t.customerId)]);
 
 // confirmed: stock is reserved. dispatched: goods left, a receivable exists. cancelled: nothing pending.
 export const orderStatus = pgEnum("order_status", ["confirmed", "dispatched", "cancelled"]);

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { pendingRequests } from "@/lib/portal";
 import { isWarehouse, seesFinance, seesPrices, requireUser } from "@/lib/session";
 import { listOrders, orderLabel, remisionLabel } from "@/lib/sales";
 import { dateTime, money } from "@/lib/format";
@@ -12,6 +13,7 @@ const TABS = [["confirmed", "Por despachar"], ["dispatched", "Despachados"], ["c
 
 export default async function Orders({ searchParams }: { searchParams: SP }) {
   const me = await requireUser();
+  const storeN = await pendingRequests();
   const sp = await searchParams;
   const fin = seesFinance(me), prices = seesPrices(me), wh = isWarehouse(me);
   const tab = TABS.find(([k]) => k === one(sp.s))?.[0] ?? "confirmed";
@@ -23,9 +25,11 @@ export default async function Orders({ searchParams }: { searchParams: SP }) {
   return (
     <>
       <PageHead title="Pedidos" sub="Un pedido aparta la mercancía. Al despacharlo sale de la bodega, se numera la remisión y empieza a correr el plazo de pago.">
+        <Link className="btn ghost" href="/orders/tienda">Tienda en línea{storeN ? ` (${storeN})` : ""}</Link>
         <Link className="btn" href="/orders/new">Nuevo pedido</Link>
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
+      {storeN > 0 && <Link className="flash ok store-alert" href="/orders/tienda">🛒 {storeN} pedido{storeN === 1 ? "" : "s"} de la tienda en línea por revisar →</Link>}
       <div className="chips">
         {TABS.map(([k, label]) => <Link key={k} className={"chip" + (tab === k ? " on" : "")} href={`/orders?s=${k}${q ? `&q=${encodeURIComponent(q)}` : ""}`}>{label}</Link>)}
       </div>

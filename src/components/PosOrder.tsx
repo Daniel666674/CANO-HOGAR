@@ -4,12 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createBurstDetector } from "@/components/Scanner";
 import { CameraScan } from "@/components/CameraScan";
+import { pctText, unitPrice, type PriceRule } from "@/lib/price-rule";
 
 export interface PosProduct {
   id: number; sku: string; name: string; barcode: string | null; unit: string; category: string | null;
   priceCents: number; avail: Record<number, number>;
 }
-export interface PosCustomer { id: number; name: string; city: string | null; overdue: boolean }
+export interface PosCustomer { id: number; name: string; city: string | null; overdue: boolean; list?: number | null }
 export interface PosLocation { id: number; name: string }
 
 const UNIT: Record<string, string> = { m2: "m²", und: "und" };
@@ -24,8 +25,8 @@ type Line = { id: number; qty: string; price: string };
 
 export interface PosPack { code: string; productId: number; qty: number; label: string }
 
-export function PosOrder({ products, packs = [], customers, locations, defaultLocation, finance, prices = finance, canDispatch = true, initialCustomer, initialCode, restore }: {
-  products: PosProduct[]; packs?: PosPack[]; customers: PosCustomer[]; locations: PosLocation[]; defaultLocation: number;
+export function PosOrder({ products, packs = [], rules = {}, customers, locations, defaultLocation, finance, prices = finance, canDispatch = true, initialCustomer, initialCode, restore }: {
+  products: PosProduct[]; packs?: PosPack[]; rules?: Record<number, PriceRule>; customers: PosCustomer[]; locations: PosLocation[]; defaultLocation: number;
   finance: boolean; /** sees list prices and totals (salespeople) */ prices?: boolean; canDispatch?: boolean; initialCustomer?: number; initialCode?: string; restore?: boolean;
 }) {
   const [lines, setLines] = useState<Line[]>([]);
@@ -49,6 +50,8 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
   }, [products, packs]);
   const customer = customers.find((c) => custLabel(c).toLowerCase() === custText.trim().toLowerCase())
     ?? customers.find((c) => c.name.toLowerCase() === custText.trim().toLowerCase());
+  const rule = customer?.list ? rules[customer.list] : undefined;
+  const priceOf = (p: PosProduct) => (p.priceCents > 0 ? unitPrice(rule, p) : 0);
   const categories = useMemo(() => [...new Set(products.map((p) => p.category || "Sin categoría"))].sort((a, b) => a.localeCompare(b, "es")), [products]);
   const shown = useMemo(() => {
     const words = fold(q).split(/\s+/).filter(Boolean);
@@ -118,7 +121,7 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
   const rows = lines.map((l) => {
     const p = byId.get(l.id)!;
     const qty = parse(l.qty);
-    const price = finance && l.price.trim() !== "" ? Math.round(parse(l.price) * 100) : p.priceCents;
+    const price = finance && l.price.trim() !== "" ? Math.round(parse(l.price) * 100) : priceOf(p);
     const sub = qty > 0 ? Math.round(qty * price) : 0;
     total += sub; units += qty > 0 ? qty : 0;
     const avail = p.avail[loc] ?? 0;
@@ -159,7 +162,7 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
                 <span className="pos-name">{p.name}</span>
                 <span className="pos-meta">
                   <span className={a <= 0 ? "out" : ""}>{a <= 0 ? "Agotado" : `${fmt(a)} ${UNIT[p.unit] ?? p.unit}`}</span>
-                  {prices && p.priceCents > 0 && <b>{cop(p.priceCents)}</b>}
+                  {prices && p.priceCents > 0 && <b>{cop(priceOf(p))}</b>}
                 </span>
               </button>
             );
@@ -176,6 +179,7 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
           <datalist id="pos-customers">{customers.map((c) => <option key={c.id} value={custLabel(c)}>{finance && c.overdue ? "Tiene vencidos" : ""}</option>)}</datalist>
           <input type="hidden" name="customerId" value={customer?.id ?? ""} />
           {finance && customer?.overdue && <div className="pos-warn">Este cliente tiene facturas vencidas.</div>}
+          {prices && rule && <div className="pos-list small">Lista <b>{rule.name}</b> · {pctText(rule.adjustPct)}{Object.keys(rule.items).length ? ` y ${Object.keys(rule.items).length} precios especiales` : ""}</div>}
           {locations.length > 1 ? (
             <label>Despachar desde
               <select name="locationId" value={loc} onChange={(e) => setLoc(Number(e.target.value))}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
@@ -206,11 +210,11 @@ export function PosOrder({ products, packs = [], customers, locations, defaultLo
                 <span className="muted small">{UNIT[p.unit] ?? p.unit}</span>
                 {finance && (
                   <label className="pos-price">Precio
-                    <input name="line_price" data-line={l.id} data-field="price" inputMode="decimal" value={l.price} placeholder={String(p.priceCents / 100)}
+                    <input name="line_price" data-line={l.id} data-field="price" inputMode="decimal" value={l.price} placeholder={String(priceOf(p) / 100)}
                       onChange={(e) => setLine(l.id, { price: e.target.value })} />
                   </label>
                 )}
-                {!finance && prices && <span className="muted small">{cop(p.priceCents)}</span>}
+                {!finance && prices && <span className="muted small">{cop(priceOf(p))}</span>}
                 {prices && <span className="pos-sub">{sub ? cop(sub) : "—"}</span>}
               </div>
               <div className={"small" + (short ? " out" : " muted")}>{short ? `No alcanza: hay ${fmt(avail)} disponibles` : `Disponible ${fmt(avail)}`}</div>

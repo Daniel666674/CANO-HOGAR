@@ -8,6 +8,7 @@ import { parseAmount } from "@/lib/csv";
 import { msg, numParam, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { PosOrder, type PosProduct } from "@/components/PosOrder";
+import { allRules } from "@/lib/price-lists";
 
 import { assertLocation } from "@/lib/scope";
 
@@ -49,7 +50,7 @@ export default async function NewOrder({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const me = await requireUser();
   const fin = seesFinance(me);
-  const [custs, allLocs, stock, avail, sums, defLoc0, packs] = await Promise.all([listCustomers(), listLocations(), listStock(), availability(), customerSummaries(), defaultLocationId(), activePacks()]);
+  const [custs, allLocs, stock, avail, sums, defLoc0, packs, rules] = await Promise.all([listCustomers(), listLocations(), listStock(), availability(), customerSummaries(), defaultLocationId(), activePacks(), seesPrices(me) ? allRules() : Promise.resolve({})]);
   const locs = myLocations(me, allLocs), defLoc = me.locationId ?? defLoc0;
   const products: PosProduct[] = stock.filter((p) => p.active).map((p) => ({
     id: p.id, sku: p.sku, name: p.name, barcode: p.barcode, unit: p.unit, category: p.category,
@@ -66,9 +67,9 @@ export default async function NewOrder({ searchParams }: { searchParams: SP }) {
         <div className="card"><p>Primero crea un cliente.</p><Link className="btn" href="/customers#nuevo">Crear cliente</Link></div>
       ) : (
         <form action={saveOrder}>
-          <PosOrder products={products} finance={fin} prices={seesPrices(me)} canDispatch={isWarehouse(me)}
+          <PosOrder products={products} rules={rules} finance={fin} prices={seesPrices(me)} canDispatch={isWarehouse(me)}
             packs={packs.map((k) => ({ code: k.barcode, productId: k.productId, qty: k.qty, label: packLabel(k, stock.find((p) => p.id === k.productId)?.unit ?? "und") }))} defaultLocation={defLoc}
-            customers={custs.map((c) => ({ id: c.id, name: c.name, city: c.city, overdue: !!sums.get(c.id)?.overdue }))}
+            customers={custs.map((c) => ({ id: c.id, name: c.name, city: c.city, overdue: !!sums.get(c.id)?.overdue, list: c.priceListId }))}
             locations={locs.map((l) => ({ id: l.id, name: l.name }))}
             initialCustomer={numParam(sp.customer)} initialCode={one(sp.add)} restore={!!one(sp.error)} />
         </form>
