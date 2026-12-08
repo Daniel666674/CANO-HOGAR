@@ -14,6 +14,9 @@ import { getPurchaseOrder, poLabel, receivePurchaseOrder } from "@/lib/purchase-
 import { closeDay, decideReturn, getClose, listReturns, registerReturn, returnLabel, setBin } from "@/lib/warehouse";
 import { markArrived, updateShipment } from "@/lib/imports";
 import { monthPace } from "@/lib/home";
+import { convertQuote, createQuote, getQuote, listQuotes, QUOTE_LABEL, quoteLabel, quoteUrl } from "@/lib/quotes";
+import { ACTIVITY_KINDS, followUps, logActivity, portfolio } from "@/lib/crm";
+import { getAllSettings } from "@/lib/settings";
 import { money, todayISO } from "@/lib/format";
 import { UNITS, round3, unitShort } from "@/lib/units";
 import {
@@ -150,7 +153,105 @@ export const OPS: ToolDef[] = [
     },
   },
 
+  {
+    name: "cotizaciones",
+    description: "Cotizaciones activas (enviadas sin vencer y aceptadas por el cliente) con cotizacion_id, si el cliente ya la abrió, y su enlace. Vendedores ven las suyas. Para un cliente puntual, pasa cliente_id.",
+    schema: obj({ cliente_id: int("0 = todas"), ver: enm(["activas", "aceptada", "vencida", "ganada", "perdida"], "Cuáles; por defecto activas") }),
+    allowed: seesPrices,
+    async run(i, { user }) {
+      const rows = await listQuotes({ view: (String(i.ver || "activas")) as "activas", sellerId: user.role === "vendedor" ? user.id : undefined, customerId: Number(i.cliente_id) || undefined, limit: 15 });
+      return { cotizaciones: await Promise.all(rows.map(async (q) => ({ cotizacion_id: q.id, codigo: quoteLabel(q.id), cliente: q.customer, total: money(q.totalCents), estado: QUOTE_LABEL[q.view],
+        vence: q.validUntil, vista_por_el_cliente: q.viewedAt ? q.viewedAt.toISOString().slice(0, 16).replace("T", " ") : "no", vendedor: q.seller, enlace_cliente: await quoteUrl(q.id) }))) };
+    },
+  },
+  {
+    name: "seguimiento_clientes",
+    description: "Para vender más: los seguimientos pendientes para hoy (llamadas, visitas) y los clientes que dejaron de comprar (más tiempo del que suelen tardar), ordenados por lo que compran al año. Vendedores: sus clientes.",
+    schema: obj({}),
+    allowed: seesPrices,
+    async run(_i, { user }) {
+      const mine = user.role === "vendedor" ? user.id : undefined;
+      const [tasks, rows] = await Promise.all([followUps(mine), portfolio(mine)]);
+      const dormant = rows.filter((r) => r.dormant && r.orders > 0).sort((a, b) => b.sales365 - a.sales365).slice(0, 10);
+      return {
+        para_hoy: tasks.slice(0, 15).map((t) => ({ cliente: t.customer, cliente_id: t.customerId, proximo_paso: t.nextStep, fecha: t.dueOn, nota: t.note })),
+        dejaron_de_comprar: dormant.map((r) => ({ cliente: r.name, cliente_id: r.id, ultima_compra_hace_dias: r.daysSince, suele_comprar_cada_dias: r.avgGap, compras_12_meses: money(r.sales365), telefono: r.phone })),
+      };
+    },
+  },
+
   /* ─────────── Changes (prepared, confirmed with «sí») ─────────── */
+  {
+    name: "proponer_cotizacion",
+    description: "Prepara una COTIZACIÓN para un cliente (no aparta mercancía). Precio 0 = el precio del cliente según su lista (solo un administrador pone otro). Al guardarla devuelve el enlace para enviárselo al cliente, que puede aceptarla desde su celular. NO guarda hasta confirmar.",
+    schema: obj({
+      cliente_id: int("id de buscar_clientes"),
+      lineas: arr(obj({ producto_id: int("id de buscar_productos"), cantidad: num("en la unidad del producto"), precio_unitario: num("pesos; 0 = precio del cliente") }), "Productos"),
+      dias_validez: int("0 = el valor por defecto"), nota: str("Nota para el cliente; vacío si no hay"),
+    }),
+    allowed: seesPrices,
+    async run(i, ctx) {
+      const u = ctx.user;
+      if (!seesPrices(u)) throw new ToolError("Tu rol no hace cotizaciones.");
+      const c = await customer(Number(i.cliente_id));
+      const raw = (i.lineas as { producto_id: number; cantidad: number; precio_unitario: number }[]) ?? [];
+      if (!raw.length) throw new ToolError("Dime qué productos y cuántos.");
+      if (raw.length > 30) throw new ToolError("Máximo 30 productos por cotización.");
+      const pricer = await customerPricer(c.id, raw.map((r) => Number(r.producto_id)).filter((n) => n > 0));
+      const lines: { productId: number; qty: number; unitPriceCents: number | null }[] = [];
+      const desc: string[] = [];
+      let total = 0;
+      for (const r of raw) {
+        const p = await product(Number(r.producto_id));
+        const q = checkQty(r.cantidad, p.unit);
+        const base = pricer.price(p);
+        if (!isAdmin(u) && Number(r.precio_unitario) > 0 && Math.round(Number(r.precio_unitario) * 100) !== base) throw new ToolError(`Solo un administrador puede cotizar un precio distinto al del cliente (${money(base)}).`);
+        const custom = isAdmin(u) && Number(r.precio_unitario) > 0 ? pesos(r.precio_unitario, p.name) : null;
+        const price = custom ?? base;
+        total += Math.round(q * price);
+        lines.push({ productId: p.id, qty: q, unitPriceCents: custom });
+        desc.push(`${await amountText(p, q)} a ${money(price)}`);
+      }
+      const days = Number(i.dias_validez) > 0 ? Math.min(180, Math.round(Number(i.dias_validez))) : (await getAllSettings()).quote_valid_days;
+      return propose(ctx, "cotizacion", { customerId: c.id, lines, validDays: days, notes: txt(i.nota) },
+        `Cotización para ${c.name}: ${desc.join("; ")} · total ${money(total)} · válida ${days} días`);
+    },
+  },
+  {
+    name: "proponer_convertir_cotizacion",
+    description: "Prepara convertir una cotización en PEDIDO con los precios cotizados (aparta la mercancía). NO guarda hasta confirmar.",
+    schema: obj({ cotizacion: str("Número, ej. 'COT-00012' o '12'"), bodega_id: int("bodega desde donde sale (listar_bodegas)") }),
+    allowed: seesPrices,
+    async run(i, ctx) {
+      const id = Number(String(i.cotizacion ?? "").replace(/\D/g, ""));
+      const q = id ? await getQuote(id) : null;
+      if (!q) throw new ToolError("No encontré esa cotización. Míralas con cotizaciones.");
+      if (q.status === "ganada" || q.status === "perdida") throw new ToolError(`Esa cotización ya está ${QUOTE_LABEL[q.view].toLowerCase()}.`);
+      const l = await location(Number(i.bodega_id));
+      if (ctx.user.role !== "vendedor") checkLoc(ctx.user, l.id);
+      return propose(ctx, "convertir_cotizacion", { quoteId: q.id, locationId: l.id }, `Convertir ${quoteLabel(q.id)} de ${q.customer.name} (${money(q.totalCents)}) en pedido desde ${l.name}`);
+    },
+  },
+  {
+    name: "proponer_contacto",
+    description: "Registra un CONTACTO con un cliente (llamada, visita, WhatsApp…) y, si lo dicen, el próximo paso con fecha para recordarlo. NO guarda hasta confirmar.",
+    schema: obj({
+      cliente_id: int("id de buscar_clientes"), tipo: enm(Object.keys(ACTIVITY_KINDS), "Tipo de contacto"), que_paso: str("Lo que pasó, en una línea"),
+      proximo_paso: str("Qué hacer después; vacío si nada"), fecha_proximo: str("AAAA-MM-DD; vacío si no hay próximo paso"),
+    }),
+    allowed: seesPrices,
+    async run(i, ctx) {
+      const c = await customer(Number(i.cliente_id));
+      const note = txt(i.que_paso, 1000);
+      if (!note) throw new ToolError("¿Qué pasó con el cliente?");
+      const next = txt(i.proximo_paso), due = txt(i.fecha_proximo, 10);
+      if (due && (!/^\d{4}-\d{2}-\d{2}$/.test(due) || due < todayISO())) throw new ToolError("La fecha del próximo paso va como AAAA-MM-DD y no puede ser pasada.");
+      if (next && !due) throw new ToolError("¿Para qué fecha es el próximo paso?");
+      const kind = String(i.tipo || "nota");
+      return propose(ctx, "contacto", { customerId: c.id, kind, note, nextStep: next, dueOn: due },
+        `${ACTIVITY_KINDS[kind as keyof typeof ACTIVITY_KINDS] ?? "Nota"} con ${c.name}: ${note}${next ? ` · próximo: ${next} el ${due}` : ""}`);
+    },
+  },
   {
     name: "proponer_pedido",
     description: "Prepara un PEDIDO de cliente (aparta la mercancía). NO guarda nada hasta que confirmen. Precio 0 = el precio del cliente según su lista de precios (solo un administrador puede poner otro precio). Si es de bodega o administrador y dicen que sale ya, marca despachar_de_una.",
@@ -540,6 +641,22 @@ export const OPS_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser,
   async cierre(d, u, summary) {
     if (!isWh(u)) throw new ToolError("Tu rol no cierra el día.");
     await closeDay(String(d.day), u.locationId, u.id, (d.note as string) ?? "Cerrado por WhatsApp (Sofía)");
+    return OK(summary);
+  },
+  async cotizacion(d, u, summary) {
+    if (!seesPrices(u)) throw new ToolError("Tu rol no hace cotizaciones.");
+    const id = await createQuote({ customerId: Number(d.customerId), lines: d.lines as { productId: number; qty: number; unitPriceCents: number | null }[],
+      validDays: Number(d.validDays), notes: (d.notes as string) ?? null, userId: u.id, allowPrices: isAdmin(u) });
+    return `Listo ✅ ${quoteLabel(id)} creada. Envíale este enlace al cliente (la ve en el celular y puede aceptarla): ${await quoteUrl(id)}`;
+  },
+  async convertir_cotizacion(d, u) {
+    if (!seesPrices(u)) throw new ToolError("Tu rol no convierte cotizaciones.");
+    const oid = await convertQuote(Number(d.quoteId), u, Number(d.locationId));
+    return `Listo ✅ ${quoteLabel(Number(d.quoteId))} ganada: quedó como ${orderLabel(oid)} con la mercancía apartada.`;
+  },
+  async contacto(d, u, summary) {
+    if (!seesPrices(u)) throw new ToolError("Tu rol no registra contactos con clientes.");
+    await logActivity({ customerId: Number(d.customerId), userId: u.id, kind: String(d.kind), note: String(d.note), nextStep: (d.nextStep as string) ?? null, dueOn: (d.dueOn as string) ?? null, closeOpen: true });
     return OK(summary);
   },
   async contenedor(d, u, summary) {

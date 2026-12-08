@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { followUpsDue } from "@/lib/crm";
+import { todayISO } from "@/lib/format";
+import { acceptedWaiting, quoteStats } from "@/lib/quotes";
+import { commissionReport } from "@/lib/commissions";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { unitShort } from "@/lib/units";
@@ -308,12 +312,21 @@ async function SellerHome({ id, name, ok, error }: { id: number; name: string; o
     monthPace(goals.byUser.get(id) ?? null, id), listOrders({ createdBy: id, limit: 8 }), quietCustomers(id), customersToCall(id), sellerProducts(id),
   ]);
   const waiting = mine.filter((o) => o.status === "confirmed").length;
+  const [due, accepted, qs, com] = await Promise.all([followUpsDue(id), acceptedWaiting(id), quoteStats(90, id), commissionReport(todayISO().slice(0, 7), id)]);
+  const myCom = com.rows[0];
   return (
     <>
       <PageHead title={`Hola, ${name.split(" ")[0]}`} sub={longDay().replace(/^./, (c) => c.toUpperCase())}>
+        <Link className="btn ghost" href="/quotes/new">Cotizar</Link>
         <Link className="btn" href="/orders/new">Nuevo pedido</Link>
       </PageHead>
       <Flash ok={ok} error={error} />
+      <div className="stats">
+        <Link className="stat" href="/crm"><span>Seguimientos para hoy</span><b>{due}</b><small>{due ? "Llamadas y visitas pendientes" : "Al día"}</small></Link>
+        <Link className="stat" href="/quotes?ver=aceptada"><span>Cotizaciones aceptadas</span><b>{accepted}</b><small>{accepted ? "Conviértelas en pedido" : `${money(qs.open_total)} en juego`}</small></Link>
+        <Link className="stat" href="/quotes"><span>Tasa de cierre</span><b>{qs.winRate == null ? "—" : `${Math.round(qs.winRate * 100)} %`}</b><small>últimos 90 días</small></Link>
+        {myCom && myCom.pct > 0 && <Link className="stat" href="/commissions"><span>Tu comisión este mes</span><b>{money(myCom.commission)}</b><small>{myCom.pct} % sobre lo {com.onPaid ? "recaudado" : "despachado"}</small></Link>}
+      </div>
       <MonthCard pace={pace} title={`Tus ventas del ${span(pace.w.start, pace.w.today)}`} mine />
       {waiting > 0 && <p className="flash ok">{waiting} {waiting === 1 ? "pedido tuyo espera" : "pedidos tuyos esperan"} que bodega los despache.</p>}
       <div className="grid2">

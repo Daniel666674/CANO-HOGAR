@@ -85,6 +85,9 @@ const TOOL_DOING: Record<string, [string, ZoneRole]> = {
   proponer_recibir_oc: ["Preparando recepción de OC", "recepcion"], devoluciones_pendientes: ["Revisando devoluciones", "devoluciones"],
   proponer_devolucion: ["Preparando una devolución", "devoluciones"], proponer_revisar_devolucion: ["Revisando una devolución", "devoluciones"],
   proponer_ubicacion: ["Cambiando una ubicación", "oficina"], proponer_cierre_dia: ["Preparando el cierre del día", "oficina"],
+  cotizaciones: ["Revisando cotizaciones", "oficina"], seguimiento_clientes: ["Revisando clientes por llamar", "oficina"],
+  proponer_cotizacion: ["Preparando una cotización", "oficina"], proponer_convertir_cotizacion: ["Convirtiendo una cotización en pedido", "oficina"],
+  proponer_contacto: ["Registrando un contacto con un cliente", "oficina"],
 };
 
 const initialsOf = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "?";

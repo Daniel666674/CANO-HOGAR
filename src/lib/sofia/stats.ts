@@ -217,6 +217,7 @@ export const KIND_LABEL: Record<string, string> = {
   anular_pedido: "Anular pedido", pago: "Pago", cliente: "Cliente nuevo", precio: "Precio", producto: "Producto nuevo",
   decidir_ajuste: "Aprobación", recibir_oc: "Recibir OC", devolucion: "Devolución", revisar_devolucion: "Revisar devolución",
   ubicacion: "Ubicación", cierre: "Cierre del día", contenedor: "Contenedor",
+  cotizacion: "Cotización", convertir_cotizacion: "Cotización a pedido", contacto: "Contacto con cliente",
 };
 
 /** The changes Sofía prepared, newest first. */

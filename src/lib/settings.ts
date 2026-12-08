@@ -13,6 +13,7 @@ export const GROUPS = {
   seguridad: { title: "Seguridad", sub: "Cómo entra la gente y cuánto dura una sesión." },
   sofia: { title: "Sofía", sub: "Cómo trabaja la asistente por WhatsApp." },
   sofia_avisos: { title: "Avisos de Sofía", sub: "El resumen de la mañana y los avisos urgentes que Sofía envía por WhatsApp." },
+  vendedores: { title: "Cotizaciones, comisiones y seguimiento", sub: "Cuánto dura una cotización, cómo se calcula la comisión de los vendedores y cuándo un cliente se considera dormido." },
   tienda: { title: "Tienda en línea para clientes", sub: "El catálogo con precios de cada cliente, donde hacen pedidos y ven su cuenta a cualquier hora." },
 } as const;
 export type GroupKey = keyof typeof GROUPS;
@@ -52,6 +53,10 @@ export const DEFS = {
   sofia_notices: { group: "sofia_avisos", kind: "bool", label: "Sofía envía avisos por WhatsApp", help: "Apagado, no sale ningún resumen ni aviso, aunque las personas los tengan activos.", def: true },
   sofia_template: { group: "sofia_avisos", kind: "text", label: "Nombre de la plantilla aprobada en Meta", help: "Para escribirle a alguien que no ha hablado con Sofía en las últimas 24 horas. Vacío = solo escribe a quien habló hace poco.", def: "sofia_aviso", maxLen: 60, placeholder: "sofia_aviso" },
   sofia_template_lang: { group: "sofia_avisos", kind: "text", label: "Idioma de la plantilla", help: "El código que eligieron al crearla en Meta (es, es_CO, es_ES…).", def: "es", required: true, maxLen: 10 },
+  quote_valid_days: { group: "vendedores", kind: "int", label: "Validez de una cotización (días)", help: "Cada cotización se puede cambiar al crearla.", def: 15, min: 1, max: 180 },
+  commission_pct: { group: "vendedores", kind: "pct", label: "Comisión de los vendedores", help: "0 = no se calculan comisiones. Cada vendedor puede tener su propio % en Usuarios.", def: 0, min: 0, max: 50 },
+  commission_on_paid: { group: "vendedores", kind: "bool", label: "Comisión sobre lo recaudado", help: "Encendido: se paga cuando el cliente paga. Apagado: sobre lo despachado en el mes.", def: true },
+  crm_dormant_days: { group: "vendedores", kind: "int", label: "Cliente dormido después de", help: "Días sin comprar (o el doble de lo que suele tardar entre compras) para avisar al vendedor.", def: 45, min: 7, max: 365 },
   store_enabled: { group: "tienda", kind: "bool", label: "Tienda en línea activa", help: "Apagada, los enlaces enviados a los clientes muestran un aviso y no reciben pedidos.", def: true },
   store_show_qty: { group: "tienda", kind: "bool", label: "Mostrar cantidades exactas", help: "Apagado, el cliente solo ve «Disponible», «Pocas unidades», «En camino» o «Agotado».", def: false },
   store_show_out: { group: "tienda", kind: "bool", label: "Mostrar productos agotados", help: "Encendido, aparecen como «Agotado» (o «En camino» si viene en un contenedor) y no se pueden pedir.", def: true },

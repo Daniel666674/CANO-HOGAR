@@ -945,3 +945,22 @@ a.store-alert { display:block; text-decoration:none; font-weight:600; }
 .store-zoom { position:fixed; inset:0; background:rgba(15,10,6,.88); z-index:50; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; cursor:zoom-out; }
 .store-zoom img { max-width:100%; max-height:80vh; border-radius:12px; } .store-zoom p { color:#f3e9d7; margin-top:12px; text-align:center; }
 .store-foot { text-align:center; font-size:12px; color:#a1958a; padding:20px 16px; }
+/* Cotización que ve el cliente */
+.quote-pub { max-width:640px; margin:0 auto; }
+.quote-pub h1 { font-family:"Cormorant Garamond", Georgia, serif; font-size:30px; margin:6px 0 4px; line-height:1.15; }
+.quote-banner { border-radius:12px; padding:12px 14px; margin-bottom:12px; font-size:15px; }
+.quote-banner.good { background:#e2f1e3; color:#235c2f; }
+.quote-save { color:#8a6418; font-weight:700; margin:2px 4px 10px; }
+.quote-pub .store-lines s { color:#a99a86; }
+.quote-pdf { display:block; text-align:center; text-decoration:none; width:100%; box-sizing:border-box; }
+tr.sel td { background:var(--gold-soft, rgba(184,134,46,.08)); }
+.fields.inline.tight { gap:6px; flex-wrap:nowrap; align-items:center; }
+.fields.inline.tight input { min-height:34px; padding:6px 8px; }
+/* Seguimiento de clientes */
+.crm-tasks { list-style:none; margin:0; padding:0; }
+.crm-tasks li { display:flex; gap:10px; align-items:center; padding:12px 18px; border-top:1px solid var(--line); flex-wrap:wrap; }
+.crm-tasks li .grow { flex:1 1 240px; min-width:0; }
+.crm-tasks li.late { box-shadow:inset 3px 0 0 var(--bad, #b23a2a); }
+.crm-timeline { list-style:none; margin:0; padding:0; }
+.crm-timeline li { padding:10px 0; border-top:1px solid var(--line); }
+.crm-timeline li:first-child { border-top:0; }

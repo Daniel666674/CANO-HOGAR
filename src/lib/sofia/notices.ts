@@ -2,6 +2,8 @@
 // WhatsApp only lets a business write freely to someone who wrote in the last 24 hours. Outside that
 // window she sends the approved template ("Sofía tiene N novedades, responde *ver*") and keeps the full
 // text queued; it goes out as soon as the person answers.
+import { followUps } from "@/lib/crm";
+import { acceptedWaiting } from "@/lib/quotes";
 import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantEvents, assistantNotices, users } from "@/db/schema";
@@ -73,6 +75,13 @@ async function yesterday(u: NoticeUser): Promise<string[]> {
     if (call.length) {
       out.push("", "*Clientes para cobrar*");
       for (const c of call) out.push(`- ${c.name}: *${money(c.total)}* · vencida hace ${c.days} días`);
+    }
+    const [tasks, accepted] = await Promise.all([followUps(u.id), acceptedWaiting(u.id)]);
+    if (accepted) out.push("", `- 🎉 ${plural(accepted, "cotización aceptada", "cotizaciones aceptadas")} por el cliente: conviértelas en pedido`);
+    if (tasks.length) {
+      out.push("", "*Para hoy*");
+      for (const t of tasks.slice(0, 5)) out.push(`- ${t.customer}: ${t.nextStep}`);
+      if (tasks.length > 5) out.push(`- … y ${tasks.length - 5} más`);
     }
     return out;
   }

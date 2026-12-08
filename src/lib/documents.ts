@@ -8,6 +8,7 @@ import { customerSummaries, getOrder, listPayments, openReceivables, orderLabel,
 import { daysAgoISO, todayISO } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 import { company } from "@/lib/settings";
+import { getQuote, quoteLabel } from "@/lib/quotes";
 
 const GOLD = rgb(0.72, 0.53, 0.17), INK = rgb(0.14, 0.1, 0.07), MUTED = rgb(0.46, 0.41, 0.35), LINE = rgb(0.85, 0.81, 0.75), BAND = rgb(0.96, 0.94, 0.9), RED = rgb(0.7, 0.15, 0.12);
 const W = 612, H = 792, M = 42;
@@ -188,6 +189,41 @@ async function buildOrder(o: OrderDetail, kind: "rem" | "ped", prices: boolean) 
   }
   d.footer(kind === "rem" ? d.co.docFooter : "Confirmación de pedido. Los precios y la disponibilidad se confirman al despachar.");
   return { bytes: await d.bytes(), name: `${kind === "rem" ? remisionLabel(o.remisionNumber) : orderLabel(o.id)}.pdf`, title };
+}
+
+/** Quote for the customer: prices, the discount over list price and until when they hold. */
+export async function quotePdf(id: number) {
+  const q = await getQuote(id);
+  if (!q) return null;
+  const c = q.customer, title = `Cotización ${quoteLabel(q.id)}`;
+  const d = await Doc.create(title);
+  d.header(title, [`Fecha ${dayTime(q.createdAt)}`, `Válida hasta ${day(q.validUntil)}`]);
+  if (q.view === "vencida") { d.text("COTIZACIÓN VENCIDA: pide una actualizada", M, d.y, { size: 12, font: d.bold, color: RED }); d.y -= 22; }
+  if (q.status === "perdida") { d.text("COTIZACIÓN CERRADA", M, d.y, { size: 12, font: d.bold, color: RED }); d.y -= 22; }
+  d.parties([
+    { label: "Cliente", lines: [c.name, c.nit ? `NIT ${c.nit}` : "", [c.contact, c.phone].filter(Boolean).join(" · "), c.city ?? ""] },
+    { label: "Asesor comercial", lines: q.seller ? [q.seller.name, q.seller.phone ?? ""] : [d.co.name] },
+    { label: "Condiciones", lines: [c.creditDays === 0 ? "Contado" : `Crédito ${c.creditDays} días`, `Válida hasta ${day(q.validUntil)}`] },
+  ]);
+  const disc = q.lines.some((l) => l.listPriceCents > l.unitPriceCents);
+  const cols: Col[] = [{ title: "#", w: 22 }, { title: "Código", w: 76 }, { title: "Descripción", w: disc ? 170 : 220 }, { title: "Cant.", w: 50, align: "right" }, { title: "Und", w: 34 }];
+  if (disc) cols.push({ title: "Precio lista", w: 66, align: "right" }, { title: "Dcto", w: 40, align: "right" });
+  cols.push({ title: "Su precio", w: 66, align: "right" }, { title: "Subtotal", w: 76, align: "right" });
+  const rows = q.lines.map((l, i) => {
+    const r = [String(i + 1), l.sku, l.name, qty(l.qty), unitShort(l.unit)];
+    if (disc) r.push(l.listPriceCents > l.unitPriceCents ? money(l.listPriceCents) : "", l.listPriceCents > l.unitPriceCents ? `${Math.round((1 - l.unitPriceCents / l.listPriceCents) * 100)}%` : "");
+    r.push(money(l.unitPriceCents), money(Math.round(l.qty * l.unitPriceCents)));
+    return r;
+  });
+  const list = q.lines.reduce((s, l) => s + Math.round(l.qty * Math.max(l.listPriceCents, l.unitPriceCents)), 0);
+  const foot = cols.map(() => "");
+  foot[2] = `${q.lines.length} ${q.lines.length === 1 ? "producto" : "productos"}`; foot[cols.length - 2] = "Total"; foot[cols.length - 1] = money(q.totalCents);
+  d.table(cols, rows, { foot: [foot] });
+  if (list > q.totalCents) { d.para(`Ahorro frente a precio de lista: ${money(list - q.totalCents)}.`, M, W - 2 * M, { font: d.bold, color: GOLD }); d.y -= 2; }
+  if (q.notes) { d.y -= 4; d.para(`Notas: ${q.notes}`, M, W - 2 * M); }
+  if (d.co.paymentInfo) { d.y -= 4; d.para(`Datos para pago: ${d.co.paymentInfo}`, M, W - 2 * M); }
+  d.footer(`Precios válidos hasta ${day(q.validUntil)}. La disponibilidad se confirma al hacer el pedido.`);
+  return { bytes: await d.bytes(), name: `${quoteLabel(q.id)}.pdf`, title };
 }
 
 /** Account statement: what the customer owes, document by document, and recent payments. */

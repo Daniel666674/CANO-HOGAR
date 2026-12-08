@@ -19,6 +19,10 @@ import { waLink, waPhone } from "@/lib/whatsapp";
 import { priceLists, users } from "@/db/schema";
 import { taxIdProblem } from "@/lib/tax-id";
 import { ago, reminderFor, remindersOf } from "@/lib/reminders";
+import { ACTIVITY_KINDS, activitiesFor, completeFollowUp, logActivity } from "@/lib/crm";
+import { addDays, listQuotes, QUOTE_LABEL, QUOTE_TONE, quoteLabel } from "@/lib/quotes";
+import { shortDay, todayISO } from "@/lib/format";
+import { InventoryError } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +57,26 @@ async function storeAction(formData: FormData) {
   else if (what === "off") await disableStoreLink(id);
   else await storeLink(id);
   redirect(msg(`/customers/${id}`, "ok", what === "off" ? "Tienda desactivada para este cliente: su enlace ya no abre." : what === "renew" ? "Enlace nuevo creado: el anterior dejó de funcionar." : "Enlace de la tienda creado. Envíaselo por WhatsApp.") + "#tienda");
+}
+
+async function logContact(formData: FormData) {
+  "use server";
+  const me = await requireUser();
+  const id = Number(formData.get("customerId"));
+  const back = `/customers/${id}#seguimiento`;
+  if (me.role === "bodega") redirect(back);
+  try {
+    await logActivity({ customerId: id, userId: me.id, kind: String(formData.get("kind") ?? "nota"), note: String(formData.get("note") ?? ""),
+      nextStep: String(formData.get("nextStep") ?? ""), dueOn: String(formData.get("dueOn") ?? "") || null, closeOpen: formData.get("closeOpen") === "1" });
+  } catch (e) { if (e instanceof InventoryError) redirect(msg(`/customers/${id}`, "error", e.message)); throw e; }
+  redirect(msg(`/customers/${id}`, "ok", "Contacto registrado."));
+}
+
+async function closeFollowUp(formData: FormData) {
+  "use server";
+  await requireUser();
+  await completeFollowUp(Number(formData.get("id")));
+  redirect(msg(`/customers/${Number(formData.get("customerId"))}`, "ok", "Seguimiento cerrado."));
 }
 
 export default async function CustomerPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SP }) {
@@ -166,6 +190,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
         </div>
       )}
 
+      {me.role !== "bodega" && <SalesCard id={c.id} />}
       {me.role !== "bodega" && <StoreCard c={c} />}
 
       <div className="card">
@@ -215,4 +240,53 @@ async function StoreCard({ c }: { c: typeof customers.$inferSelect }) {
             )}
           </div>
         );
+}
+
+/** Quotes and the follow-up history with this customer (salespeople and administrators). */
+async function SalesCard({ id }: { id: number }) {
+  const [quotes, acts] = await Promise.all([listQuotes({ customerId: id, limit: 10 }), activitiesFor(id)]);
+  const today = todayISO();
+  return (
+    <>
+      <div className="card flush">
+        <div className="card-head"><h2>Cotizaciones</h2><Link className="btn ghost small" href={`/quotes/new?customer=${id}`}>+ Cotizar</Link></div>
+        {quotes.length === 0 ? <div className="pad muted small">Aún no hay cotizaciones para este cliente.</div> : (
+          <div className="table-wrap"><table>
+            <tbody>{quotes.map((q) => (
+              <tr key={q.id}>
+                <td><Link className="row" href={`/quotes/${q.id}`}><b>{quoteLabel(q.id)}</b></Link><div className="muted small">{dateTime(q.createdAt)} · vence {shortDay(q.validUntil)}</div></td>
+                <td><span className={"pill " + QUOTE_TONE[q.view]}>{QUOTE_LABEL[q.view]}</span>{q.viewedAt && q.view === "abierta" ? <div className="muted small">👁 vista</div> : null}</td>
+                <td className="num">{money(q.totalCents)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+      <div className="card" id="seguimiento">
+        <h2>Seguimiento</h2>
+        <form action={logContact} className="fields">
+          <input type="hidden" name="customerId" value={id} />
+          <label>Tipo<select name="kind">{Object.entries(ACTIVITY_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label className="grow">Qué pasó<input name="note" required maxLength={1000} placeholder="Ej. Llamé, quiere precio por 50 cobijas king" /></label>
+          <label className="grow">Próximo paso (opcional)<input name="nextStep" maxLength={200} placeholder="Ej. Enviar cotización" /></label>
+          <label>Para el<input type="date" name="dueOn" min={today} defaultValue={addDays(today, 3)} /></label>
+          <label className="check"><input type="checkbox" name="closeOpen" value="1" defaultChecked /> Cerrar lo pendiente</label>
+          <button>Registrar</button>
+        </form>
+        {acts.length > 0 && (
+          <ul className="crm-timeline" style={{ marginTop: 14 }}>{acts.map((a) => (
+            <li key={a.id}>
+              <div><b>{ACTIVITY_KINDS[a.kind as keyof typeof ACTIVITY_KINDS] ?? a.kind}</b> · {a.note}</div>
+              <div className="muted small">{dateTime(a.createdAt)}{a.user ? ` · ${a.user}` : ""}
+                {a.dueOn && (a.doneAt ? <> · ✓ {a.nextStep}</> : <> · <span className={a.dueOn < today ? "out" : ""}>Próximo: {a.nextStep} ({shortDay(a.dueOn)})</span></>)}
+              </div>
+              {a.dueOn && !a.doneAt && (
+                <form action={closeFollowUp} style={{ marginTop: 6 }}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="customerId" value={id} /><button className="ghost small">✓ Hecho</button></form>
+              )}
+            </li>
+          ))}</ul>
+        )}
+      </div>
+    </>
+  );
 }

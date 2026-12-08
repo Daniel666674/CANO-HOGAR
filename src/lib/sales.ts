@@ -30,6 +30,8 @@ export async function createOrder(input: {
   allowPrices: boolean;
   /** An administrator authorises going over the customer's credit limit. */
   overrideCredit?: boolean;
+  /** Quote this order comes from: its prices were already approved when it was quoted. */
+  quoteId?: number;
 }) {
   const lines = input.lines.filter((l) => l.productId && l.qty);
   if (lines.length === 0) throw new InventoryError("Agrega al menos un producto con su cantidad.");
@@ -67,9 +69,12 @@ export async function createOrder(input: {
           : `Este pedido supera el cupo de crédito de ${c.name}. Un administrador debe crearlo o autorizarlo.`);
       }
     }
+    // Commission goes to the customer's salesperson, or to the salesperson who took the order.
+    const [maker] = await tx.select({ role: users.role }).from(users).where(eq(users.id, input.userId));
+    const sellerId = c.sellerId ?? (maker?.role === "vendedor" ? input.userId : null);
     const [o] = await tx.insert(orders).values({
       customerId: c.id, locationId: loc.id, totalCents: total, customerRef: input.customerRef || null,
-      notes: input.notes || null, createdBy: input.userId,
+      notes: input.notes || null, createdBy: input.userId, sellerId, quoteId: input.quoteId ?? null,
     }).returning({ id: orders.id });
     await tx.insert(orderLines).values(rows.map((r) => ({ ...r, orderId: o.id })));
     return o.id;
@@ -114,7 +119,7 @@ export async function dispatchOrder(input: {
     if (partial) {
       const rest = plan.filter((p) => p.rest > 0);
       const [b] = await tx.insert(orders).values({
-        customerId: o.customerId, locationId: o.locationId, customerRef: o.customerRef, createdBy: o.createdBy,
+        customerId: o.customerId, locationId: o.locationId, customerRef: o.customerRef, createdBy: o.createdBy, sellerId: o.sellerId, quoteId: o.quoteId,
         notes: [`Saldo de ${orderLabel(o.id)}`, o.notes].filter(Boolean).join(" · "), parentOrderId: o.id,
         totalCents: rest.reduce((s, p) => s + Math.round(p.rest * p.line.unitPriceCents), 0),
       }).returning({ id: orders.id });

@@ -38,13 +38,16 @@ const I = {
   list: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
   lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4",
   gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  quote: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4",
+  target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01",
+  medal: "M8 3h8l-2 6h-4zM12 21a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 13v4",
   cube: "M12 2l9 5v10l-9 5-9-5V7l9-5zM3 7l9 5 9-5M12 12v10",
   help: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
 };
 type NavItem = [string, string, keyof typeof I];
 const GROUPS: { title?: string; links: NavItem[] }[] = [
   { links: [["/", "Resumen", "home"], ["/alerts", "Alertas", "bell"], ["/scan", "Escáner", "scan"]] },
-  { title: "Ventas", links: [["/orders", "Pedidos", "doc"], ["/customers", "Clientes", "people"], ["/receivables", "Cartera", "wallet"], ["/payments", "Pagos", "coins"], ["/reconcile", "Conciliación", "bank"], ["/price-lists", "Listas de precios", "percent"]] },
+  { title: "Ventas", links: [["/orders", "Pedidos", "doc"], ["/quotes", "Cotizaciones", "quote"], ["/customers", "Clientes", "people"], ["/crm", "Seguimiento", "target"], ["/commissions", "Comisiones", "medal"], ["/receivables", "Cartera", "wallet"], ["/payments", "Pagos", "coins"], ["/reconcile", "Conciliación", "bank"], ["/price-lists", "Listas de precios", "percent"]] },
   { title: "Inventario", links: [["/products", "Productos", "box"], ["/categories", "Categorías", "layers"], ["/stock", "Existencias por bodega", "grid"], ["/labels", "Etiquetas", "barcode"]] },
   { title: "Operaciones", links: [["/bodega-virtual", "Bodega virtual", "cube"], ["/picking", "Alistamiento", "list"], ["/movements", "Movimientos", "swap"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"], ["/close", "Cierre del día", "lock"]] },
   { title: "Abastecimiento", links: [["/imports", "Importaciones", "ship"], ["/payables", "Cuentas por pagar", "invoice"], ["/reorder", "Por reponer", "alert"], ["/purchase-orders", "Órdenes de compra", "cart"], ["/suppliers", "Proveedores", "truck"]] },

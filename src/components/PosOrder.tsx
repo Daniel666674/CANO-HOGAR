@@ -25,10 +25,13 @@ type Line = { id: number; qty: string; price: string };
 
 export interface PosPack { code: string; productId: number; qty: number; label: string }
 
-export function PosOrder({ products, packs = [], rules = {}, customers, locations, defaultLocation, finance, prices = finance, canDispatch = true, initialCustomer, initialCode, restore }: {
+export function PosOrder({ products, packs = [], rules = {}, customers, locations, defaultLocation, finance, prices = finance, canDispatch = true, initialCustomer, initialCode, restore, mode = "order", validDays = 15 }: {
   products: PosProduct[]; packs?: PosPack[]; rules?: Record<number, PriceRule>; customers: PosCustomer[]; locations: PosLocation[]; defaultLocation: number;
   finance: boolean; /** sees list prices and totals (salespeople) */ prices?: boolean; canDispatch?: boolean; initialCustomer?: number; initialCode?: string; restore?: boolean;
+  /** "quote": saves a cotización instead of an order (nothing is reserved). */
+  mode?: "order" | "quote"; validDays?: number;
 }) {
+  const quote = mode === "quote";
   const [lines, setLines] = useState<Line[]>([]);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string | null>(null);
@@ -181,7 +184,7 @@ export function PosOrder({ products, packs = [], rules = {}, customers, location
           {finance && customer?.overdue && <div className="pos-warn">Este cliente tiene facturas vencidas.</div>}
           {prices && rule && <div className="pos-list small">Lista <b>{rule.name}</b> · {pctText(rule.adjustPct)}{Object.keys(rule.items).length ? ` y ${Object.keys(rule.items).length} precios especiales` : ""}</div>}
           {locations.length > 1 ? (
-            <label>Despachar desde
+            <label>{quote ? "Ver disponibilidad en" : "Despachar desde"}
               <select name="locationId" value={loc} onChange={(e) => setLoc(Number(e.target.value))}>{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
             </label>
           ) : <input type="hidden" name="locationId" value={loc} />}
@@ -222,14 +225,20 @@ export function PosOrder({ products, packs = [], rules = {}, customers, location
           ))}
         </div>
 
-        {lines.length > 0 && (
+        {lines.length > 0 && (quote ? (
+          <details className="pos-more" open>
+            <summary>Validez y notas para el cliente</summary>
+            <label>Válida por (días)<input name="validDays" type="number" min={1} max={180} defaultValue={validDays} inputMode="numeric" /></label>
+            <label>Notas para el cliente<input name="notes" placeholder="Ej. incluye transporte a Medellín" /></label>
+          </details>
+        ) : (
           <details className="pos-more">
             <summary>Orden de compra y notas</summary>
             <label>Orden de compra del cliente<input name="customerRef" placeholder="Opcional" /></label>
             <label>Notas para bodega<input name="notes" placeholder="Ej. entregar en portería 2" /></label>
             {finance && <label className="row-check"><input type="checkbox" name="overrideCredit" value="1" /> Autorizar sobrecupo</label>}
           </details>
-        )}
+        ))}
 
         <div className="pos-total">
           <span>{lines.length} {lines.length === 1 ? "producto" : "productos"} · {fmt(units)} unidades</span>
@@ -237,14 +246,16 @@ export function PosOrder({ products, packs = [], rules = {}, customers, location
         </div>
         {error && <div className="flash error" role="alert" style={{ margin: "0 0 10px" }}>{error}</div>}
         <div className="pos-actions">
+          {quote ? <button name="go" value="quote" className="pos-main" onClick={check}>Guardar cotización</button> : <>
           {canDispatch && <button name="go" value="dispatch" className="pos-main" onClick={check}>Crear y despachar</button>}
           <button name="go" value="order" className={canDispatch ? "ghost" : "pos-main"} onClick={check}>{canDispatch ? "Solo apartar (despachar después)" : "Crear pedido (bodega lo despacha)"}</button>
+          </>}
         </div>
       </aside>
 
       {lines.length > 0 && (
         <a href="#pos-cart" className="pos-bar">
-          <span>Ver pedido · {lines.length} {lines.length === 1 ? "producto" : "productos"}</span>
+          <span>{quote ? "Ver cotización" : "Ver pedido"} · {lines.length} {lines.length === 1 ? "producto" : "productos"}</span>
           {prices ? <b>{cop(total)}</b> : <b>{fmt(units)} und</b>}
         </a>
       )}

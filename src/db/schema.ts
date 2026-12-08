@@ -36,6 +36,8 @@ export const users = pgTable("users", {
   sofiaEnabled: boolean("sofia_enabled").notNull().default(true), // can write to Sofía by WhatsApp // WhatsApp number (digits with country code, e.g. 573001234567): lets Sofía recognize the person
   sofiaDigest: boolean("sofia_digest").notNull().default(false), // gets Sofía's morning summary by WhatsApp
   sofiaAlerts: boolean("sofia_alerts").notNull().default(false), // gets urgent alerts by WhatsApp during the day
+  /** Salesperson's commission % (null = the company default in Configuración). */
+  commissionPct: numeric("commission_pct", { precision: 5, scale: 2, mode: "number" }),
 }, (t) => [uniqueIndex("users_phone_unique").on(t.phone)]);
 
 /**
@@ -289,7 +291,54 @@ export const orders = pgTable("orders", {
   parentOrderId: integer("parent_order_id").references((): AnyPgColumn => orders.id), // backorder: what was left of this order
   verifiedAt: timestamp("verified_at"), // every product was checked with the scanner before dispatch
   verifiedBy: integer("verified_by").references(() => users.id),
-}, (t) => [index("orders_customer_idx").on(t.customerId), index("orders_status_idx").on(t.status)]);
+  /** Salesperson credited with this sale (commissions): the customer's salesperson, or the salesperson who took it. */
+  sellerId: integer("seller_id").references(() => users.id),
+  quoteId: integer("quote_id").references((): AnyPgColumn => quotes.id),
+}, (t) => [index("orders_customer_idx").on(t.customerId), index("orders_status_idx").on(t.status), index("orders_seller_idx").on(t.sellerId)]);
+
+/** A quote (cotización): prices offered to a customer, valid until a date; it can become an order. */
+export const quotes = pgTable("quotes", {
+  id: serial("id").primaryKey(),
+  customerId: integer("customer_id").notNull().references(() => customers.id),
+  sellerId: integer("seller_id").references(() => users.id),
+  createdBy: integer("created_by").references(() => users.id),
+  /** abierta (sent, waiting) | aceptada (the customer accepted online) | ganada (became an order) | perdida */
+  status: text("status").notNull().default("abierta"),
+  validUntil: date("valid_until", { mode: "string" }).notNull(),
+  notes: text("notes"),
+  totalCents: cents("total_cents").notNull().default(0),
+  orderId: integer("order_id").references((): AnyPgColumn => orders.id),
+  viewedAt: timestamp("viewed_at"),
+  acceptedAt: timestamp("accepted_at"),
+  decidedAt: timestamp("decided_at"),
+  decidedBy: integer("decided_by").references(() => users.id),
+  lostReason: text("lost_reason"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("quotes_status").on(t.status, t.createdAt), index("quotes_customer").on(t.customerId), index("quotes_seller").on(t.sellerId)]);
+
+export const quoteLines = pgTable("quote_lines", {
+  id: serial("id").primaryKey(),
+  quoteId: integer("quote_id").notNull().references(() => quotes.id, { onDelete: "cascade" }),
+  productId: integer("product_id").notNull().references(() => products.id),
+  qty: qty("qty").notNull(),
+  unitPriceCents: integer("unit_price_cents").notNull(),
+  /** The product's list price when quoted, to show the discount. */
+  listPriceCents: integer("list_price_cents").notNull().default(0),
+}, (t) => [index("quote_lines_quote").on(t.quoteId), check("quote_line_qty_positive", sql`${t.qty} > 0`)]);
+
+/** Salesperson follow-up with a customer: a call, a visit, a note, and optionally the next thing to do and when. */
+export const customerActivities = pgTable("customer_activities", {
+  id: serial("id").primaryKey(),
+  customerId: integer("customer_id").notNull().references(() => customers.id),
+  userId: integer("user_id").references(() => users.id),
+  kind: text("kind").notNull().default("nota"), // llamada | visita | whatsapp | correo | nota
+  note: text("note").notNull(),
+  /** Next step ("llamar para cerrar cotización") and the day it is due. */
+  nextStep: text("next_step"),
+  dueOn: date("due_on", { mode: "string" }),
+  doneAt: timestamp("done_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("activities_customer").on(t.customerId, t.createdAt), index("activities_due").on(t.userId, t.dueOn)]);
 
 export const orderLines = pgTable("order_lines", {
   id: serial("id").primaryKey(),

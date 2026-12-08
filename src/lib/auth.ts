@@ -92,13 +92,24 @@ export async function readStoreToken(token?: string): Promise<StoreLink | null> 
   return t && t.k === "t" && typeof t.cid === "number" && typeof t.v === "number" ? (t as unknown as StoreLink) : null;
 }
 
+/** A quote the customer opens without signing in (valid a year: the page itself says when the offer expires). */
+export interface QuoteLink { k: "q"; id: number; exp: number }
+export function makeQuoteToken(id: number) {
+  return makeToken({ k: "q", id, exp: Date.now() + 365 * 864e5 });
+}
+export async function readQuoteToken(token?: string): Promise<QuoteLink | null> {
+  const t = await readToken(token);
+  return t && t.k === "q" && typeof t.id === "number" ? (t as unknown as QuoteLink) : null;
+}
+
 /** Sections with costs, margins, money reports or user management: administrators only. */
 const ADMIN_ONLY = ["/sofia", "/price-lists", "/api/sofia", "/users", "/receivables", "/payments", "/reconcile", "/reports", "/abc", "/pricing", "/data", "/products/import", "/api/export/products", "/api/export/movements", "/api/export/reorder", "/api/export/report", "/payables", "/api/export/payables"];
 export const isAdminPath = (path: string) => ADMIN_ONLY.some((p) => path === p || path.startsWith(p + "/"));
 export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", bodega: "Bodega", vendedor: "Vendedor" };
 
 /** What a salesperson can open: selling, customers, the catalog with availability. Nothing that moves stock. */
-const SELLER = ["/orders", "/customers", "/products", "/stock", "/categories", "/scan", "/help", "/account", "/settings", "/api/lookup", "/api/photos"];
+const SELLER = ["/quotes", "/crm", "/commissions", "/orders", "/customers", "/products", "/stock", "/categories", "/scan", "/help", "/account", "/settings", "/api/lookup", "/api/photos"];
+const SALES_ONLY = ["/quotes", "/crm", "/commissions"];
 const SELLER_NO = ["/products/new", "/products/import"];
 
 /** Can this role open this path? (The first gate; pages and actions check again.) */
@@ -110,6 +121,8 @@ export function canAccess(role: Role, path: string) {
     if (SELLER_NO.some((p) => path === p || path.startsWith(p + "/"))) return false;
     return SELLER.some((p) => path === p || path.startsWith(p + "/"));
   }
+  // Warehouse staff do not see prices: no quotes, follow-up or commissions.
+  if (SALES_ONLY.some((p) => path === p || path.startsWith(p + "/"))) return false;
   return true;
 }
 
@@ -117,7 +130,7 @@ export function canAccess(role: Role, path: string) {
 export const CHANGE_PASSWORD_PATH = "/account/password";
 
 /** Link to a document a customer can open without signing in (remisión, order or account statement). */
-export interface DocLink { k: "d"; t: "rem" | "ped" | "est"; id: number; p: 0 | 1; exp: number }
+export interface DocLink { k: "d"; t: "rem" | "ped" | "est" | "cot"; id: number; p: 0 | 1; exp: number }
 export const DOC_DAYS = 90;
 
 export function makeDocToken(d: Omit<DocLink, "exp" | "k">) {
@@ -126,5 +139,5 @@ export function makeDocToken(d: Omit<DocLink, "exp" | "k">) {
 
 export async function readDocToken(token?: string): Promise<DocLink | null> {
   const t = await readToken(token);
-  return t && t.k === "d" && (t.t === "rem" || t.t === "ped" || t.t === "est") && typeof t.id === "number" && (t.p === 0 || t.p === 1) ? (t as unknown as DocLink) : null;
+  return t && t.k === "d" && (t.t === "rem" || t.t === "ped" || t.t === "est" || t.t === "cot") && typeof t.id === "number" && (t.p === 0 || t.p === 1) ? (t as unknown as DocLink) : null;
 }
