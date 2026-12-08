@@ -32,7 +32,8 @@ export const users = pgTable("users", {
   totpEnabled: boolean("totp_enabled").notNull().default(false),
   totpLastStep: bigint("totp_last_step", { mode: "number" }), // last code used, so a code works only once
   locationId: integer("location_id").references((): AnyPgColumn => locations.id), // works only in this warehouse (null = all)
-  phone: text("phone"), // WhatsApp number (digits with country code, e.g. 573001234567): lets Sofía recognize the person
+  phone: text("phone"),
+  sofiaEnabled: boolean("sofia_enabled").notNull().default(true), // can write to Sofía by WhatsApp // WhatsApp number (digits with country code, e.g. 573001234567): lets Sofía recognize the person
 }, (t) => [uniqueIndex("users_phone_unique").on(t.phone)]);
 
 /**
@@ -588,8 +589,12 @@ export const assistantEvents = pgTable("assistant_events", {
   outputTokens: integer("output_tokens").notNull().default(0),
   cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
   cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+  /** An administrator's grade of a reply: 1 = good, -1 = bad. */
+  rating: integer("rating"),
+  ratingNote: text("rating_note"),
+  ratedBy: integer("rated_by").references(() => users.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-}, (t) => [uniqueIndex("assistant_events_wa_id").on(t.waId), index("assistant_events_conv").on(t.conv, t.id), index("assistant_events_run").on(t.runId)]);
+}, (t) => [index("assistant_events_created").on(t.createdAt), uniqueIndex("assistant_events_wa_id").on(t.waId), index("assistant_events_conv").on(t.conv, t.id), index("assistant_events_run").on(t.runId)]);
 
 /** A change Sofía prepared and is waiting for the person to confirm ("¿Confirmo?"). Nothing is saved before. */
 export const assistantPending = pgTable("assistant_pending", {
@@ -606,6 +611,15 @@ export const assistantPending = pgTable("assistant_pending", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   decidedAt: timestamp("decided_at"),
 }, (t) => [index("assistant_pending_conv").on(t.conv, t.status)]);
+
+/** Per conversation: an administrator can take it over (Sofía stays quiet and the person is answered by hand). */
+export const assistantConvs = pgTable("assistant_convs", {
+  conv: text("conv").primaryKey(),
+  human: boolean("human").notNull().default(false),
+  takenBy: integer("taken_by").references(() => users.id),
+  takenAt: timestamp("taken_at"),
+  note: text("note"),
+});
 
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;

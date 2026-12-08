@@ -31,14 +31,14 @@ export async function POST(req: Request) {
       for (const m of messages) {
         if (!m.id || !m.from) continue;
         const user = await userByPhone(m.from);
-        if (user) await markRead(m.id);
+        if (user && user.enabled) await markRead(m.id);
         const text = m.text?.trim()
           || (m.type === "audio" ? "[nota de voz]" : m.type === "image" ? "[foto]" : `[${m.type || "mensaje"}]`);
         const unsupported = !m.text?.trim();
         const send = (t: string) => sendText(m.from, t);
         // v1 reads text only: say so instead of guessing what an audio or photo says.
         await handleIncoming({
-          conv: m.from, channel: "whatsapp", user, text, waId: m.id, send,
+          conv: m.from, channel: "whatsapp", user, text, waId: m.id, send, profileName: m.name,
           fixedReply: unsupported ? "Por ahora solo leo mensajes de texto ✍️ ¿Me lo escribes?" : undefined,
         });
       }

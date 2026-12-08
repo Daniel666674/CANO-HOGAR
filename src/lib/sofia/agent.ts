@@ -1,22 +1,14 @@
 // Sofía: handles one incoming message from start to finish and records every step,
 // so the "oficina virtual" (/sofia) can show what she is doing live.
 import Anthropic from "@anthropic-ai/sdk";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assistantEvents, assistantPending, locations } from "@/db/schema";
+import { assistantConvs, assistantEvents, assistantPending, locations, users } from "@/db/schema";
 import { executePending, runTool, toolsFor, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
+import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, type Tokens } from "@/lib/sofia/pricing";
+import { getAllSettings } from "@/lib/settings";
 
-export const SOFIA_MODEL = () => process.env.SOFIA_MODEL || "claude-opus-5-5";
-export const claudeConfigured = () => !!process.env.ANTHROPIC_API_KEY;
-
-/** USD per million tokens. Unknown models are priced like Opus 5.5 (an estimate, shown as approximate). */
-const PRICES: Record<string, { in: number; out: number; read: number; write: number }> = {
-  "claude-opus-5-5": { in: 4, out: 20, read: 0.2, write: 5 },
-};
-export function costUsd(model: string, t: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }) {
-  const p = PRICES[model] ?? PRICES["claude-opus-5-5"];
-  return (t.inputTokens * p.in + t.outputTokens * p.out + t.cacheReadTokens * p.read + t.cacheWriteTokens * p.write) / 1e6;
-}
+export { SOFIA_MODEL, claudeConfigured, costUsd } from "@/lib/sofia/pricing";
 
 type Params = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
 type Msg = Anthropic.Beta.Messages.BetaMessage;
@@ -29,7 +21,6 @@ const realModel: ModelClient = (params) => {
   return client.beta.messages.create(params);
 };
 
-const PENDING_MINUTES = 15;
 const YES = /^\s*(s[ií]+|sip|dale|ok(ay)?|okey|confirm[oa]|confirmado|listo|de una|h[aá]gale|h[aá]gal[oa]|correcto|claro|va|vale|perfecto|👍|✅)([\s,]+(s[ií]|se[ñn]or[a]?|por favor|gracias|confirmo|dale|hazlo))*[\s!.👍✅]*$/i;
 const NO = /^\s*(no|nop|nel|cancel[ao]|cancelar|olv[ií]dalo|mejor no|d[eé]jalo|espera|❌)\b/i;
 
@@ -66,20 +57,22 @@ export interface Incoming {
   model?: ModelClient;
   /** Answer this without thinking (e.g. audio or photos, which v1 does not read). */
   fixedReply?: string;
+  /** The name the person has in WhatsApp (helps recognize unknown numbers). */
+  profileName?: string | null;
 }
 
-interface Tokens { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 const zero = (): Tokens => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 
 /** Handles one message. Returns the reply, or null when the message was a duplicate (WhatsApp retries). */
 export async function handleIncoming(m: Incoming): Promise<string | null> {
   const runId = crypto.randomUUID();
+  const started = Date.now();
   const base = { runId, conv: m.conv, userId: m.user?.id ?? null, channel: m.channel };
   const log = (type: string, text: string | null, data?: unknown, t: Tokens = zero()) =>
     db.insert(assistantEvents).values({ ...base, type, text, data: data ?? null, ...t });
 
   const [first] = await db.insert(assistantEvents)
-    .values({ ...base, type: "in", text: m.text.slice(0, 4000), waId: m.waId ?? null, data: m.dryRun ? { ensayo: true } : null })
+    .values({ ...base, type: "in", text: m.text.slice(0, 4000), waId: m.waId ?? null, data: m.dryRun || m.profileName ? { ensayo: m.dryRun || undefined, perfil: m.profileName || undefined } : null })
     .onConflictDoNothing().returning({ id: assistantEvents.id });
   if (!first) return null;
 
@@ -88,20 +81,45 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     if (m.send) {
       try { await m.send(text); } catch (e) { await log("error", `No se pudo enviar por WhatsApp: ${(e as Error).message}`.slice(0, 500)); }
     }
-    await log("done", null);
+    await log("done", null, { ms: Date.now() - started });
     return text;
   };
+  /** Ends the run without answering (taken over by a person, or already told). */
+  const quiet = async (why: string, data?: unknown) => {
+    await log("held", why, data);
+    await log("done", null, { ms: Date.now() - started });
+    return "";
+  };
+  const recently = async (type: string, ms: number, motivo?: string) => (await db.select({ id: assistantEvents.id }).from(assistantEvents)
+    .where(and(eq(assistantEvents.conv, m.conv), eq(assistantEvents.type, type), gte(assistantEvents.createdAt, new Date(Date.now() - ms)),
+      motivo ? sql`${assistantEvents.data}->>'motivo' = ${motivo}` : undefined)).limit(1)).length > 0;
 
   if (!m.user) {
     // Unknown number: one polite answer per day, then silence (avoids loops with bots or spam).
-    const recent = await db.select({ id: assistantEvents.id }).from(assistantEvents)
-      .where(and(eq(assistantEvents.conv, m.conv), eq(assistantEvents.type, "rejected"), gte(assistantEvents.createdAt, new Date(Date.now() - 864e5)))).limit(1);
-    await log("rejected", "Número no autorizado");
-    if (recent.length) { await log("done", null); return ""; }
+    const told = await recently("rejected", 864e5);
+    await log("rejected", "Número no autorizado", m.profileName ? { perfil: m.profileName } : undefined);
+    if (told) { await log("done", null, { ms: Date.now() - started }); return ""; }
     return reply("Hola 👋 Este WhatsApp de Cano Hogar es solo para el equipo. Si trabajas con nosotros, pide a un administrador que registre tu número en la app.");
   }
   const user = m.user;
+  const settings = await getAllSettings();
+
+  // An administrator answering this conversation by hand: Sofía stays quiet.
+  const [cv] = await db.select({ human: assistantConvs.human, by: users.name }).from(assistantConvs)
+    .leftJoin(users, eq(users.id, assistantConvs.takenBy)).where(eq(assistantConvs.conv, m.conv));
+  if (cv?.human) return quiet(`Conversación atendida por ${cv.by ?? "un administrador"}: espera respuesta a mano`, { motivo: "tomada" });
+  if (user.enabled === false) {
+    if (await recently("held", 864e5, "usuario")) return quiet("Acceso a Sofía pausado para esta persona", { motivo: "usuario" });
+    await log("held", "Acceso a Sofía pausado para esta persona", { motivo: "usuario" });
+    return reply("Tu acceso a Sofía está pausado por ahora. Si lo necesitas, habla con un administrador.");
+  }
+  if (!settings.sofia_enabled) {
+    if (await recently("held", 3600e3, "pausa")) return quiet("Sofía en pausa: espera respuesta a mano", { motivo: "pausa" });
+    await log("held", "Sofía en pausa: espera respuesta a mano", { motivo: "pausa" });
+    return reply(settings.sofia_pause_message);
+  }
   if (m.fixedReply) return reply(m.fixedReply);
+  const PENDING_MINUTES = settings.sofia_confirm_minutes;
 
   // A change waiting for "¿Confirmo?"
   const pending = await db.select().from(assistantPending)
@@ -113,7 +131,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     const others = pending.slice(1).map((x) => x.id);
     if (others.length) await db.update(assistantPending).set({ status: "expired", decidedAt: new Date() }).where(inArray(assistantPending.id, others));
     if (fresh && YES.test(m.text)) {
-      const r = await executePending(p, user);
+      const r = await executePending(p, user, settings.sofia_changes);
       await log(r.ok ? "confirmed" : "error", r.text, { propuesta: p.id, tipo: p.kind, ensayo: p.dryRun });
       return reply(r.text);
     }
@@ -135,8 +153,14 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     return reply("Estoy en mantenimiento por un momento 🛠️ Ya casi vuelvo.");
   }
 
+  const cap = settings.sofia_daily_cap_usd;
+  if (cap > 0 && !m.model && (await spentSince(dayStart())) >= cap) {
+    await log("error", `Se alcanzó el tope de gasto de hoy (US$ ${cap})`);
+    return reply("Estoy en mantenimiento por hoy 🛠️ Mañana vuelvo. Si es urgente, escríbele a un administrador.");
+  }
+
   try {
-    return await think(m, user, runId, dropped, log, reply);
+    return await think(m, user, runId, dropped, settings.sofia_changes, log, reply);
   } catch (e) {
     const msg = e instanceof Anthropic.APIError ? `Claude respondió ${e.status ?? ""}: ${e.message}` : (e as Error).message;
     await log("error", msg.slice(0, 800));
@@ -161,13 +185,13 @@ async function history(conv: string, beforeId: number) {
 }
 
 async function think(
-  m: Incoming, user: SofiaUser, runId: string, dropped: string | null,
+  m: Incoming, user: SofiaUser, runId: string, dropped: string | null, allowChanges: boolean,
   log: (type: string, text: string | null, data?: unknown, t?: Tokens) => Promise<unknown>,
   reply: (text: string, data?: unknown) => Promise<string>,
 ) {
   const call = m.model ?? realModel;
   const model = SOFIA_MODEL();
-  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun };
+  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges };
   const [lastIn] = await db.select({ id: assistantEvents.id }).from(assistantEvents)
     .where(and(eq(assistantEvents.runId, runId), eq(assistantEvents.type, "in")));
   const messages = await history(m.conv, lastIn.id);
@@ -182,10 +206,11 @@ async function think(
     `Hablas con ${user.name}, rol ${ROLE_LABEL[user.role]}.`,
     loc ? `Trabaja solo en la bodega ${loc} (bodega_id ${user.locationId}); úsala por defecto.` : "No tiene bodega fija.",
     m.dryRun ? "Esto es el simulador en modo ensayo: actúa normal; al confirmar el sistema no guardará nada." : "",
+    allowChanges ? "" : "Hoy los cambios de inventario por WhatsApp están desactivados: si piden uno, explica que se hace en la app.",
     dropped ? `Antes habías preparado "${dropped}" y la persona respondió otra cosa, así que se descartó. Si su mensaje es una corrección, prepara el cambio de nuevo con lo corregido.` : "",
   ].filter(Boolean).join("\n");
 
-  const tools = toolsFor(user);
+  const tools = toolsFor(user, allowChanges);
   const system: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
     { type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } },
     { type: "text", text: dynamic },

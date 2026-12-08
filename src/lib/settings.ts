@@ -11,6 +11,7 @@ export const GROUPS = {
   ventas: { title: "Ventas y cartera", sub: "Valores por defecto para clientes nuevos y cuándo la cartera se vuelve urgente." },
   inventario: { title: "Inventario y compras", sub: "Aprobaciones, reconteos y cuánto stock mantener." },
   seguridad: { title: "Seguridad", sub: "Cómo entra la gente y cuánto dura una sesión." },
+  sofia: { title: "Sofía", sub: "Cómo trabaja la asistente por WhatsApp." },
 } as const;
 export type GroupKey = keyof typeof GROUPS;
 
@@ -40,6 +41,12 @@ export const DEFS = {
   passkeys_enabled: { group: "seguridad", kind: "bool", label: "Permitir entrar con huella o Face ID", help: "Cada persona lo activa en Mi cuenta, en su propio celular o computador.", def: true },
   require_2fa_admin: { group: "seguridad", kind: "bool", label: "Exigir verificación fuerte a los administradores", help: "Los administradores deben tener huella/Face ID o código de verificación para usar la herramienta.", def: false },
   session_days: { group: "seguridad", kind: "int", label: "La sesión se cierra sola después de (días)", help: "Aplica desde el próximo ingreso.", def: 7, min: 1, max: 30 },
+
+  sofia_enabled: { group: "sofia", kind: "bool", label: "Sofía responde los mensajes", help: "Apagada, cada mensaje queda en Conversaciones para responderlo a mano y la persona recibe el mensaje de pausa.", def: true },
+  sofia_changes: { group: "sofia", kind: "bool", label: "Permitir cambios de inventario por WhatsApp", help: "Entradas, ajustes, traslados y anulaciones (siempre con «¿Confirmo?»). Apagado, solo responde consultas.", def: true },
+  sofia_daily_cap_usd: { group: "sofia", kind: "int", label: "Tope de gasto diario en Claude", help: "Al llegar al tope deja de pensar hasta mañana y avisa que está en mantenimiento. 0 = sin tope.", def: 20, min: 0, max: 1000 },
+  sofia_confirm_minutes: { group: "sofia", kind: "int", label: "Un cambio preparado vence a los", help: "Si la persona no responde «sí» en este tiempo, no se guarda.", def: 15, min: 3, max: 120 },
+  sofia_pause_message: { group: "sofia", kind: "longtext", label: "Mensaje mientras está en pausa", def: "Sofía está en pausa en este momento. Un administrador te responde pronto 🙏", required: true, maxLen: 300 },
 } as const satisfies Record<string, Def>;
 
 export type SettingKey = keyof typeof DEFS;

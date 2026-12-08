@@ -16,8 +16,8 @@ import { MOVEMENT_LABEL, money, qty as fq } from "@/lib/format";
 import { round3, unitShort, allowsDecimals } from "@/lib/units";
 import type { Role } from "@/db/schema";
 
-export interface SofiaUser { id: number; name: string; role: Role; locationId: number | null }
-export interface ToolCtx { user: SofiaUser; conv: string; runId: string; dryRun: boolean }
+export interface SofiaUser { id: number; name: string; role: Role; locationId: number | null; enabled?: boolean }
+export interface ToolCtx { user: SofiaUser; conv: string; runId: string; dryRun: boolean; allowChanges?: boolean }
 
 const isAdmin = (u: SofiaUser) => u.role === "admin";
 const isWh = (u: SofiaUser) => u.role === "admin" || u.role === "bodega";
@@ -352,8 +352,11 @@ const TOOLS: ToolDef[] = [
 ];
 
 /** The tool definitions this user may use, in the API's format. The last one carries the cache breakpoint. */
-export function toolsFor(u: SofiaUser): Anthropic.Beta.Messages.BetaTool[] {
-  const list = TOOLS.filter((t) => t.allowed(u));
+const isChange = (name: string) => name.startsWith("proponer_");
+export const TOOL_NAMES = () => TOOLS.map((t) => t.name);
+
+export function toolsFor(u: SofiaUser, allowChanges = true): Anthropic.Beta.Messages.BetaTool[] {
+  const list = TOOLS.filter((t) => t.allowed(u) && (allowChanges || !isChange(t.name)));
   return list.map((t, i) => ({
     name: t.name, description: t.description, input_schema: t.schema, strict: true,
     ...(i === list.length - 1 ? { cache_control: { type: "ephemeral" as const } } : {}),
@@ -363,7 +366,7 @@ export function toolsFor(u: SofiaUser): Anthropic.Beta.Messages.BetaTool[] {
 /** Runs one tool call. Business errors come back as text for the model to explain; anything else is a real failure. */
 export async function runTool(name: string, input: unknown, ctx: ToolCtx): Promise<{ ok: boolean; result: unknown }> {
   const t = TOOLS.find((x) => x.name === name);
-  if (!t || !t.allowed(ctx.user)) return { ok: false, result: { error: `La herramienta ${name} no está disponible para este usuario.` } };
+  if (!t || !t.allowed(ctx.user) || (ctx.allowChanges === false && isChange(name))) return { ok: false, result: { error: `La herramienta ${name} no está disponible para este usuario.` } };
   try {
     return { ok: true, result: await t.run((input ?? {}) as Record<string, unknown>, ctx) };
   } catch (e) {
@@ -380,13 +383,14 @@ export type PendingRow = typeof assistantPending.$inferSelect;
  * Saves a confirmed change, re-checking everything (stock may have moved since it was prepared).
  * In simulator test mode ("modo ensayo") nothing is written. Returns the text for the person.
  */
-export async function executePending(p: PendingRow, user: SofiaUser): Promise<{ ok: boolean; text: string }> {
+export async function executePending(p: PendingRow, user: SofiaUser, allowChanges = true): Promise<{ ok: boolean; text: string }> {
   const d = p.payload as Record<string, unknown>;
   const finish = async (status: "done" | "failed", text: string) => {
     await db.update(assistantPending).set({ status, result: text, decidedAt: new Date() }).where(eq(assistantPending.id, p.id));
     return { ok: status === "done", text };
   };
   if (p.userId !== user.id) return finish("failed", "Este cambio lo preparó otra persona.");
+  if (!allowChanges) return finish("failed", "Los cambios de inventario por WhatsApp están desactivados en este momento: no se guardó nada.");
   if (p.dryRun) return finish("done", `Modo ensayo: no se guardó nada. Habría quedado: ${p.summary}`);
   try {
     if (p.kind !== "deshacer" && !isWh(user)) throw new ToolError("Tu rol ya no registra movimientos.");

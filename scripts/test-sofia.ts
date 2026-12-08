@@ -2,9 +2,11 @@
 // It checks the plumbing (permissions, prepare → "¿Confirmo?" → save, test mode, duplicates, unknown numbers), not the model's answers.
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { and, eq, sql as q } from "drizzle-orm";
+import { and, eq, like, sql as q } from "drizzle-orm";
 import { db, sql } from "../src/db";
-import { assistantEvents, assistantPending, locations, productPacks, products, stockMovements, users } from "../src/db/schema";
+import { appSettings, assistantConvs, assistantEvents, assistantPending, locations, productPacks, products, stockMovements, users } from "../src/db/schema";
+import { saveSettings } from "../src/lib/settings";
+import { attention, byPerson, daily, hours, inbox, logPage, proposals, run, summary, toolUsage, unknownNumbers } from "../src/lib/sofia/stats";
 import { listStock, recordMovement } from "../src/lib/inventory";
 import { handleIncoming, type ModelClient } from "../src/lib/sofia/agent";
 import { runTool, toolsFor, type SofiaUser } from "../src/lib/sofia/tools";
@@ -58,6 +60,7 @@ async function main() {
   console.log("phone, signature, webhook OK");
 
   /* ── Setup ── */
+  await db.delete(appSettings).where(like(appSettings.key, "sofia_%")); // defaults: on, changes allowed
   const tag = Date.now().toString().slice(-8);
   const [loc] = await db.insert(locations).values({ name: "SOF" + tag }).returning();
   const [loc2] = await db.insert(locations).values({ name: "SOF2" + tag }).returning();
@@ -204,6 +207,65 @@ async function main() {
   // Every run ends with "done" (the office uses it to know she is free again).
   const runs = await db.execute<{ run_id: string; done: number }>(q`select run_id, count(*) filter (where type = 'done')::int as done from assistant_events where conv in (${conv}, ${sim}) group by run_id`);
   assert.ok(runs.length > 5 && runs.every((r) => r.done === 1));
+
+  /* ── Control center rules: taken over, paused, per-person access, changes off, spending cap ── */
+  const c2 = "57311" + tag.slice(-7);
+  const never: ModelClient = async () => { throw new Error("must not think"); };
+  await db.insert(assistantConvs).values({ conv: c2, human: true, takenBy: admin.id, takenAt: new Date() });
+  assert.equal(await handleIncoming({ conv: c2, channel: "whatsapp", user: bod, text: "hola", waId: "x1" + tag, model: never }), "", "taken over: quiet");
+  const [held] = await db.select().from(assistantEvents).where(and(eq(assistantEvents.conv, c2), eq(assistantEvents.type, "held")));
+  assert.match(held.text ?? "", /atendida por admin SOF/);
+  const box = await inbox({ f: "atencion" });
+  assert.ok(box.some((r) => r.conv === c2 && r.waiting === 1 && r.human), "shows up as waiting for a person");
+  await db.update(assistantConvs).set({ human: false }).where(eq(assistantConvs.conv, c2));
+
+  await saveSettings({ sofia_enabled: false, sofia_pause_message: "Pausa de prueba" }, admin.id);
+  const out1: string[] = [];
+  assert.equal(await handleIncoming({ conv: c2, channel: "whatsapp", user: bod, text: "hola", waId: "x2" + tag, model: never, send: async (t) => { out1.push(t); } }), "Pausa de prueba");
+  assert.equal(await handleIncoming({ conv: c2, channel: "whatsapp", user: bod, text: "¿?", waId: "x3" + tag, model: never, send: async (t) => { out1.push(t); } }), "", "pause message once per hour");
+  assert.equal(out1.length, 1);
+  await saveSettings({ sofia_enabled: true }, admin.id);
+
+  const off = { ...bod, enabled: false };
+  assert.match((await handleIncoming({ conv: "57322" + tag.slice(-7), channel: "whatsapp", user: off, text: "hola", waId: "x4" + tag, model: never })) ?? "", /acceso a Sofía está pausado/);
+
+  await saveSettings({ sofia_changes: false }, admin.id);
+  assert.ok(!toolsFor(bod, false).some((t) => t.name.startsWith("proponer_")));
+  assert.equal((await runTool("proponer_entrada", { producto_id: p.id, bodega_id: loc.id, cantidad: 1, referencia: "", nota: "" }, { ...ctx(bod), allowChanges: false })).ok, false);
+  const ro = script((req) => {
+    assert.ok(!(req.tools ?? []).some((t) => (t as { name: string }).name.startsWith("proponer_")), "no change tools offered");
+    assert.match(JSON.stringify(req.system), /desactivados/);
+    return [{ type: "text", text: "Eso se hace en la app." }];
+  });
+  await handleIncoming({ conv: c2, channel: "whatsapp", user: bod, text: "entraron 5", waId: "x5" + tag, model: ro.model });
+  await saveSettings({ sofia_changes: true }, admin.id);
+
+  // Spending cap: with a real-model call path (no fake model) and spend above the cap she stops thinking.
+  process.env.ANTHROPIC_API_KEY = "test-not-used";
+  await saveSettings({ sofia_daily_cap_usd: 1 }, admin.id);
+  await db.insert(assistantEvents).values({ runId: "cap" + tag, conv: "cap" + tag, channel: "simulador", type: "think", outputTokens: 60_000 }); // US$ 1,20
+  assert.match((await handleIncoming({ conv: c2, channel: "whatsapp", user: bod, text: "hola", waId: "x6" + tag })) ?? "", /mantenimiento por hoy/);
+  delete process.env.ANTHROPIC_API_KEY;
+  await db.delete(assistantEvents).where(eq(assistantEvents.conv, "cap" + tag));
+  await db.delete(appSettings).where(like(appSettings.key, "sofia_%"));
+
+  // Stats queries run and agree with what happened.
+  const sum = await summary(new Date(Date.now() - 3600e3));
+  assert.ok(sum.msgs > 10 && sum.saved >= 2 && sum.held >= 2 && sum.avgMs != null);
+  const days = await daily(7);
+  assert.equal(days.length, 7);
+  assert.ok(days[6].msgs >= sum.msgs - 1);
+  const r = await run((await db.select().from(assistantEvents).where(and(eq(assistantEvents.conv, conv), eq(assistantEvents.type, "proposal"))).limit(1))[0].runId);
+  assert.ok(r && r.events[0].type === "in" && r.events.some((e) => e.type === "tool") && r.ms != null);
+  assert.ok((await logPage({ type: "tool", q: "buscar" })).total >= 1);
+  assert.ok((await proposals({ status: "done" })).rows.some((x) => x.userId === bod.id));
+  assert.ok((await unknownNumbers()).some((n) => n.conv === stranger));
+  const att = await attention();
+  assert.ok(att.errors.length >= 1 && Array.isArray(att.held));
+  assert.equal((await hours(new Date(Date.now() - 3600e3))).reduce((a, b) => a + b, 0) >= 10, true);
+  assert.ok((await toolUsage(new Date(Date.now() - 3600e3))).some((t) => t.name === "buscar_productos"));
+  assert.ok((await byPerson(new Date(Date.now() - 3600e3))).get(bod.id)!.msgs > 5);
+  console.log("control center rules and stats OK");
 
   await sql.end();
 }

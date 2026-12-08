@@ -43,7 +43,7 @@ export async function markRead(messageId: string) {
 
 /** The active user whose phone is this WhatsApp number (digits with country code), or null. */
 export async function userByPhone(phone: string): Promise<SofiaUser | null> {
-  const [u] = await db.select({ id: users.id, name: users.name, role: users.role, locationId: users.locationId })
+  const [u] = await db.select({ id: users.id, name: users.name, role: users.role, locationId: users.locationId, enabled: users.sofiaEnabled })
     .from(users).where(and(eq(users.phone, phone), eq(users.active, true)));
   return u ?? null;
 }
