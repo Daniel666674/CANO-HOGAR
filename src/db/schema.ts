@@ -1,5 +1,5 @@
 import {
-  customType, pgTable, type AnyPgColumn, serial, text, integer, boolean, timestamp, pgEnum, index, uniqueIndex, check, numeric, bigint, date, pgSequence,
+  customType, pgTable, type AnyPgColumn, serial, text, integer, boolean, timestamp, pgEnum, index, uniqueIndex, check, numeric, bigint, date, pgSequence, jsonb,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -32,7 +32,8 @@ export const users = pgTable("users", {
   totpEnabled: boolean("totp_enabled").notNull().default(false),
   totpLastStep: bigint("totp_last_step", { mode: "number" }), // last code used, so a code works only once
   locationId: integer("location_id").references((): AnyPgColumn => locations.id), // works only in this warehouse (null = all)
-});
+  phone: text("phone"), // WhatsApp number (digits with country code, e.g. 573001234567): lets Sofía recognize the person
+}, (t) => [uniqueIndex("users_phone_unique").on(t.phone)]);
 
 /**
  * Fingerprint / Face ID sign-in (WebAuthn passkeys). The phone or computer keeps the private key and only
@@ -568,6 +569,43 @@ export const dailyCloses = pgTable("daily_closes", {
   closedBy: integer("closed_by").references(() => users.id),
   closedAt: timestamp("closed_at").notNull().defaultNow(),
 }, (t) => [uniqueIndex("daily_closes_unique").on(t.day, t.locationId)]);
+
+/**
+ * Sofía (WhatsApp assistant): everything she receives, thinks with (tool calls), proposes and answers.
+ * conv = the WhatsApp number, or "sim:<userId>" for the simulator. One run = one incoming message handled.
+ */
+export const assistantEvents = pgTable("assistant_events", {
+  id: serial("id").primaryKey(),
+  runId: text("run_id").notNull(),
+  conv: text("conv").notNull(),
+  userId: integer("user_id").references(() => users.id),
+  channel: text("channel").notNull().default("whatsapp"), // whatsapp | simulador
+  type: text("type").notNull(), // in, out, tool, proposal, confirmed, cancelled, error, rejected, done
+  text: text("text"),
+  data: jsonb("data"),
+  waId: text("wa_id"), // WhatsApp message id: the same message is never handled twice
+  inputTokens: integer("input_tokens").notNull().default(0),
+  outputTokens: integer("output_tokens").notNull().default(0),
+  cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+  cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("assistant_events_wa_id").on(t.waId), index("assistant_events_conv").on(t.conv, t.id), index("assistant_events_run").on(t.runId)]);
+
+/** A change Sofía prepared and is waiting for the person to confirm ("¿Confirmo?"). Nothing is saved before. */
+export const assistantPending = pgTable("assistant_pending", {
+  id: serial("id").primaryKey(),
+  conv: text("conv").notNull(),
+  userId: integer("user_id").notNull().references(() => users.id),
+  runId: text("run_id").notNull(),
+  kind: text("kind").notNull(), // entrada | ajuste | traslado | deshacer
+  payload: jsonb("payload").notNull(),
+  summary: text("summary").notNull(),
+  status: text("status").notNull().default("pending"), // pending | done | cancelled | expired | failed
+  result: text("result"),
+  dryRun: boolean("dry_run").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  decidedAt: timestamp("decided_at"),
+}, (t) => [index("assistant_pending_conv").on(t.conv, t.status)]);
 
 export type Role = (typeof userRole.enumValues)[number];
 export type Product = typeof products.$inferSelect;

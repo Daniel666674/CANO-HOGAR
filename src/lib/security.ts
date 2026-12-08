@@ -16,7 +16,7 @@ export const EVENT_LABEL: Record<string, string> = {
   inactive: "Usuario inactivo", logout: "Salió", password_changed: "Cambió su contraseña", password_reset: "Un administrador le asignó contraseña",
   totp_on: "Activó verificación en dos pasos", totp_off: "Desactivó verificación en dos pasos", totp_reset: "Un administrador quitó su verificación en dos pasos",
   ok_passkey: "Ingresó con huella / Face ID", bad_passkey: "Huella / Face ID no reconocida", passkey_added: "Activó huella / Face ID en un dispositivo",
-  passkey_removed: "Quitó huella / Face ID de un dispositivo", passkey_reset: "Un administrador quitó sus huellas / Face ID",
+  passkey_removed: "Quitó huella / Face ID de un dispositivo", phone_set: "Se registró su celular para Sofía", phone_removed: "Se quitó su celular de Sofía", passkey_reset: "Un administrador quitó sus huellas / Face ID",
   sessions_revoked: "Cerró sesión en todos los dispositivos", unlocked: "Un administrador lo desbloqueó", role_changed: "Cambio de rol", deactivated: "Acceso desactivado",
 };
 

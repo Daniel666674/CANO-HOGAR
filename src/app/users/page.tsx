@@ -14,13 +14,24 @@ import { dateTime } from "@/lib/format";
 import { Flash, PageHead } from "@/components/ui";
 import { EventPill } from "@/components/security-ui";
 import { PasswordField } from "@/components/PasswordField";
+import { formatPhone, normalizePhone } from "@/lib/sofia/phone";
 
 export const dynamic = "force-dynamic";
 
 const back = "/users";
 const role = z.enum(["admin", "bodega", "vendedor"]);
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,30}$/, "El usuario debe tener 3 a 30 letras o números, sin espacios ni tildes");
-const newUser = z.object({ name: z.string().trim().min(1, "Escribe el nombre").max(80), username, password: z.string(), role, locationId: z.string().optional() });
+const newUser = z.object({ name: z.string().trim().min(1, "Escribe el nombre").max(80), username, password: z.string(), role, locationId: z.string().optional(), phone: z.string().optional() });
+
+/** The WhatsApp number Sofía recognizes: valid and not used by someone else. Returns the error or the value. */
+async function phoneFor(raw: string | undefined | null, id?: number): Promise<{ error: string } | { phone: string | null }> {
+  if (!String(raw ?? "").trim()) return { phone: null };
+  const phone = normalizePhone(raw);
+  if (!phone) return { error: "El celular no parece válido. Escríbelo así: 300 123 4567." };
+  const [other] = await db.select({ name: users.name }).from(users).where(id ? and(eq(users.phone, phone), ne(users.id, id)) : eq(users.phone, phone));
+  if (other) return { error: `Ese celular ya está registrado para ${other.name}.` };
+  return { phone };
+}
 /** Administrators always see every warehouse. */
 const locFor = (r: string, v: FormDataEntryValue | string | null | undefined) => (r === "admin" ? null : Number(v) || null);
 
@@ -39,7 +50,9 @@ async function createUser(formData: FormData) {
   if (problem) redirect(msg(back, "error", problem));
   const exists = await db.select({ id: users.id }).from(users).where(eq(users.username, p.data.username));
   if (exists.length) redirect(msg(back, "error", `Ya existe el usuario «${p.data.username}».`));
-  await db.insert(users).values({ name: p.data.name, username: p.data.username, role: p.data.role, locationId: locFor(p.data.role, p.data.locationId), passwordHash: hashPassword(p.data.password), mustChangePassword: true });
+  const ph = await phoneFor(p.data.phone);
+  if ("error" in ph) redirect(msg(back, "error", ph.error));
+  await db.insert(users).values({ phone: ph.phone, name: p.data.name, username: p.data.username, role: p.data.role, locationId: locFor(p.data.role, p.data.locationId), passwordHash: hashPassword(p.data.password), mustChangePassword: true });
   revalidatePath(back);
   redirect(msg(back, "ok", `Usuario «${p.data.username}» creado. Entrégale la contraseña temporal en persona o por un canal privado: al entrar deberá crear la suya.`));
 }
@@ -70,7 +83,10 @@ async function updateUser(formData: FormData) {
     if (!un.success) redirect(msg(back, "error", un.error.issues[0].message));
     const [dup] = await db.select({ id: users.id }).from(users).where(and(eq(users.username, un.data), ne(users.id, id)));
     if (dup) redirect(msg(back, "error", `Ya existe el usuario «${un.data}».`));
-    await db.update(users).set({ name: name.slice(0, 80), username: un.data }).where(eq(users.id, id));
+    const ph = await phoneFor(String(formData.get("phone") ?? ""), id);
+    if ("error" in ph) redirect(msg(back, "error", ph.error));
+    if (ph.phone !== u.phone) await audit(ph.phone ? "phone_set" : "phone_removed");
+    await db.update(users).set({ name: name.slice(0, 80), username: un.data, phone: ph.phone }).where(eq(users.id, id));
     if (un.data !== u.username) await bumpSessions(id);
   }
   if (op === "role") {
@@ -158,6 +174,7 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
                       <input type="hidden" name="id" value={u.id} /><input type="hidden" name="op" value="profile" />
                       <label>Nombre<input name="name" defaultValue={u.name} required /></label>
                       <label>Usuario<input name="username" defaultValue={u.username} required autoCapitalize="none" /></label>
+                      <label>Celular de WhatsApp (Sofía)<input name="phone" type="tel" inputMode="tel" defaultValue={u.phone ? formatPhone(u.phone) : ""} placeholder="300 123 4567" /></label>
                       <button className="ghost sm">Guardar</button>
                     </form>
                     <form action={updateUser} className="fields">
@@ -192,6 +209,7 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
                 {pkCount.get(u.id) ? <span className="pill in">Huella / Face ID ({pkCount.get(u.id)})</span> : null}
                 {u.totpEnabled ? <span className="pill in">2 pasos</span> : !pkCount.get(u.id) ? <span className="pill">Solo contraseña</span> : null}
                 {u.mustChangePassword && <span className="pill low">Contraseña temporal</span>}
+                {u.phone && <span className="pill in" title={formatPhone(u.phone)}>Sofía: {formatPhone(u.phone)}</span>}
               </div></td>
               <td className="hide-sm small">{u.lastLoginAt ? dateTime(u.lastLoginAt) : <span className="muted">Nunca</span>}</td>
             </tr>
@@ -205,6 +223,7 @@ export default async function Users({ searchParams }: { searchParams: SP }) {
           <label>Nombre completo<input name="name" required placeholder="Jesús Coy" /></label>
           <label>Usuario<input name="username" required placeholder="jesus" autoCapitalize="none" autoComplete="off" /></label>
           <PasswordField name="password" label="Contraseña temporal" />
+          <label>Celular de WhatsApp (opcional)<input name="phone" type="tel" inputMode="tel" placeholder="300 123 4567" /></label>
           <label>Rol<select name="role" defaultValue="bodega">{role.options.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></label>
           {locs.length > 1 && <label>Bodega{locSelect(null, "Bodega")}</label>}
           <button>Crear usuario</button>

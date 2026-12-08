@@ -1,0 +1,211 @@
+// Sofía (WhatsApp assistant) against a real local database, with a SCRIPTED fake model: no Claude calls are made.
+// It checks the plumbing (permissions, prepare → "¿Confirmo?" → save, test mode, duplicates, unknown numbers), not the model's answers.
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { and, eq, sql as q } from "drizzle-orm";
+import { db, sql } from "../src/db";
+import { assistantEvents, assistantPending, locations, productPacks, products, stockMovements, users } from "../src/db/schema";
+import { listStock, recordMovement } from "../src/lib/inventory";
+import { handleIncoming, type ModelClient } from "../src/lib/sofia/agent";
+import { runTool, toolsFor, type SofiaUser } from "../src/lib/sofia/tools";
+import { normalizePhone, formatPhone } from "../src/lib/sofia/phone";
+import { parseWebhook, verifySignature } from "../src/lib/sofia/whatsapp";
+import { hashPassword } from "../src/lib/password";
+import type Anthropic from "@anthropic-ai/sdk";
+
+type Block = { type: "text"; text: string } | { type: "tool_use"; name: string; input: Record<string, unknown> };
+const msg = (blocks: Block[]): Anthropic.Beta.Messages.BetaMessage => ({ diagnostics: null, stop_details: null,
+  id: "fake", type: "message", role: "assistant", model: "fake-model", container: null, context_management: null, stop_sequence: null,
+  stop_reason: blocks.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn",
+  usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as never,
+  content: blocks.map((b, i) => b.type === "text" ? { type: "text", text: b.text, citations: null } : { type: "tool_use", id: `tu_${i}_${Math.random()}`, name: b.name, input: b.input }) as never,
+});
+/** Plays back the given answers in order and keeps every request it received. */
+function script(...steps: ((req: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming) => Block[])[]) {
+  const seen: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming[] = [];
+  const model: ModelClient = async (req) => {
+    seen.push(structuredClone(req));
+    const step = steps[seen.length - 1];
+    if (!step) throw new Error("fake model: no more steps");
+    return msg(step(req));
+  };
+  return { model, seen };
+}
+/** The JSON the last tool returned to the model. */
+const lastResult = (req: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming) => {
+  const m = req.messages[req.messages.length - 1];
+  const c = (m.content as { type: string; content: string }[]).find((b) => b.type === "tool_result")!;
+  return JSON.parse(c.content);
+};
+
+async function main() {
+  delete process.env.ANTHROPIC_API_KEY;
+
+  /* ── Phone numbers, signature, webhook payload ── */
+  assert.equal(normalizePhone("300 123 4567"), "573001234567");
+  assert.equal(normalizePhone("+57 300-123-4567"), "573001234567");
+  assert.equal(normalizePhone("604 444"), null);
+  assert.equal(formatPhone("573001234567"), "+57 300 123 4567");
+  const raw = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ wa_id: "573001112233", profile: { name: "Jesús" } }], messages: [{ id: "wamid.1", from: "573001112233", type: "text", text: { body: "hola" } }, { id: "wamid.2", from: "573001112233", type: "audio" }] } }] }] });
+  const sig = "sha256=" + createHmac("sha256", "s3cret").update(raw).digest("hex");
+  assert.equal(verifySignature(raw, sig, "s3cret"), true);
+  assert.equal(verifySignature(raw + " ", sig, "s3cret"), false);
+  assert.equal(verifySignature(raw, null, "s3cret"), false);
+  assert.equal(verifySignature(raw, sig, undefined), false);
+  const parsed = parseWebhook(JSON.parse(raw));
+  assert.deepEqual(parsed.map((m) => [m.id, m.type, m.text, m.name]), [["wamid.1", "text", "hola", "Jesús"], ["wamid.2", "audio", null, "Jesús"]]);
+  assert.deepEqual(parseWebhook({ entry: [{ changes: [{ value: { statuses: [{ id: "x" }] } }] }] }), []);
+  console.log("phone, signature, webhook OK");
+
+  /* ── Setup ── */
+  const tag = Date.now().toString().slice(-8);
+  const [loc] = await db.insert(locations).values({ name: "SOF" + tag }).returning();
+  const [loc2] = await db.insert(locations).values({ name: "SOF2" + tag }).returning();
+  const mk = async (role: "admin" | "bodega" | "vendedor", locationId: number | null) => {
+    const [u] = await db.insert(users).values({ name: `${role} SOF`, username: role.slice(0, 2) + "s" + tag, role, locationId, passwordHash: hashPassword("x12345678") }).returning();
+    return { id: u.id, name: u.name, role: u.role, locationId: u.locationId } as SofiaUser;
+  };
+  const admin = await mk("admin", null), bod = await mk("bodega", loc.id), ven = await mk("vendedor", null);
+  const [p] = await db.insert(products).values({ sku: "SOF-" + tag, name: "Cobija Burbuja Sof" + tag, unit: "und", costCents: 2_000_000, priceCents: 3_500_000 }).returning();
+  await db.insert(productPacks).values({ productId: p.id, name: "Bulto", qty: 80, barcode: "SOFB" + tag });
+  await recordMovement({ productId: p.id, locationId: loc.id, type: "purchase", quantity: 100, unitCostCents: 2_000_000 });
+  const stock = async (l = loc.id) => (await listStock(l)).find((x) => x.id === p.id)!.qty;
+  const ctx = (u: SofiaUser, conv = "t:" + u.id + tag, dryRun = false) => ({ user: u, conv, runId: "r", dryRun });
+
+  /* ── Permissions per role ── */
+  const names = (u: SofiaUser) => toolsFor(u).map((t) => t.name);
+  assert.ok(names(admin).includes("cartera") && names(admin).includes("proponer_entrada"));
+  assert.ok(!names(bod).includes("cartera") && !names(bod).includes("buscar_clientes") && names(bod).includes("proponer_ajuste"));
+  assert.ok(!names(ven).some((n) => n.startsWith("proponer_")) && !names(ven).includes("cartera") && !names(ven).includes("importaciones"));
+  assert.ok(toolsFor(admin).every((t) => t.strict === true && (t.input_schema as { additionalProperties?: boolean }).additionalProperties === false));
+  assert.equal((await runTool("proponer_entrada", { producto_id: p.id, bodega_id: loc.id, cantidad: 1, referencia: "", nota: "" }, ctx(ven))).ok, false, "vendedor can't even call it");
+  assert.equal((await runTool("cartera", { dias_minimos: 0, cliente: "" }, ctx(bod))).ok, false);
+  const other = await runTool("proponer_entrada", { producto_id: p.id, bodega_id: loc2.id, cantidad: 5, referencia: "", nota: "" }, ctx(bod));
+  assert.equal(other.ok, false);
+  assert.match(JSON.stringify(other.result), /otra bodega/);
+  const bodSearch = await runTool("buscar_productos", { texto: "burbuja sof" + tag }, ctx(bod));
+  const found = (bodSearch.result as { resultados: Record<string, unknown>[] }).resultados;
+  assert.equal(found.length, 1);
+  assert.equal(found[0].precio, undefined, "bodega sees no prices");
+  assert.equal(found[0].costo, undefined);
+  assert.deepEqual(found[0].presentaciones, ["Bulto de 80 und"]);
+  const venSearch = (await runTool("buscar_productos", { texto: "SOF-" + tag }, ctx(ven))).result as { resultados: Record<string, unknown>[] };
+  assert.ok(venSearch.resultados[0].precio && venSearch.resultados[0].costo === undefined, "vendedor: price yes, cost no");
+  const tooMuch = await runTool("proponer_ajuste", { producto_id: p.id, bodega_id: loc.id, direccion: "restar", cantidad: 500, motivo: "dano", nota: "" }, ctx(bod));
+  assert.match(JSON.stringify(tooMuch.result), /solo hay/);
+  const wrongReason = await runTool("proponer_ajuste", { producto_id: p.id, bodega_id: loc.id, direccion: "sumar", cantidad: 1, motivo: "dano", nota: "" }, ctx(bod));
+  assert.match(JSON.stringify(wrongReason.result), /solo sirve para restar/);
+  await db.update(assistantPending).set({ status: "expired" }).where(eq(assistantPending.userId, bod.id));
+  console.log("permissions OK");
+
+  /* ── Unknown number and duplicates ── */
+  const stranger = "57399" + tag.slice(-7);
+  const sent: string[] = [];
+  const r1 = await handleIncoming({ conv: stranger, channel: "whatsapp", user: null, text: "hola", waId: "w1" + tag, send: async (t) => { sent.push(t); } });
+  assert.match(r1 ?? "", /solo para el equipo/);
+  assert.equal(sent.length, 1);
+  assert.equal(await handleIncoming({ conv: stranger, channel: "whatsapp", user: null, text: "hola", waId: "w1" + tag }), null, "same WhatsApp id = ignored");
+  assert.equal(await handleIncoming({ conv: stranger, channel: "whatsapp", user: null, text: "??", waId: "w2" + tag, send: async (t) => { sent.push(t); } }), "");
+  assert.equal(sent.length, 1, "only one polite answer per day");
+  console.log("unknown numbers and duplicates OK");
+
+  /* ── No Claude key: polite answer, logged error ── */
+  const conv0 = "nokey" + tag;
+  assert.match((await handleIncoming({ conv: conv0, channel: "simulador", user: admin, text: "hola" })) ?? "", /mantenimiento/);
+  const [err] = await db.select().from(assistantEvents).where(and(eq(assistantEvents.conv, conv0), eq(assistantEvents.type, "error")));
+  assert.match(err.text ?? "", /ANTHROPIC_API_KEY/);
+
+  /* ── Entry: prepare, nothing saved, "sí" saves ── */
+  const conv = "57300" + tag.slice(-7);
+  const a = script(
+    () => [{ type: "tool_use", name: "buscar_productos", input: { texto: "cobija burbuja sof" + tag } }],
+    (req) => {
+      const r = lastResult(req);
+      return [{ type: "tool_use", name: "proponer_entrada", input: { producto_id: r.resultados.find((x: { producto_id: number }) => x.producto_id === p.id)?.producto_id, bodega_id: loc.id, cantidad: 240, referencia: "FAC-9", nota: "" } }];
+    },
+    (req) => [{ type: "text", text: `Listo para registrar: ${lastResult(req).resumen}. ¿Confirmo?` }],
+  );
+  const reply = await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "Entraron 3 bultos de 80 de cobija burbuja, factura FAC-9", waId: "w3" + tag, model: a.model });
+  assert.match(reply ?? "", /Entrada: 240 und de Cobija Burbuja Sof\d+ \(3 bultos de 80\) en SOF\d+ · ref\. FAC-9/);
+  assert.match(reply ?? "", /¿Confirmo\?/);
+  assert.equal(await stock(), 100, "nothing saved before the yes");
+  // What the model was given: only bodega tools, who is writing, strict alternation, caching, low effort, fallbacks.
+  const req0 = a.seen[0];
+  assert.ok(!(req0.tools ?? []).some((t) => (t as { name: string }).name === "cartera"));
+  assert.match(JSON.stringify(req0.system), /bodega SOF/);
+  assert.equal(req0.messages.at(-1)?.role, "user");
+  assert.deepEqual([req0.output_config?.effort, req0.fallbacks], ["low", "default"]);
+  assert.equal(a.seen[2].messages.length, 5, "user, tool call, result, tool call, result");
+  const yes = await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "Sí, dale", waId: "w4" + tag });
+  assert.match(yes ?? "", /^Listo ✅ Entrada: 240 und/);
+  assert.equal(await stock(), 340);
+  const [mv] = await db.select().from(stockMovements).where(eq(stockMovements.productId, p.id)).orderBy(stockMovements.id).then((r) => r.slice(-1));
+  assert.deepEqual([mv.type, mv.qtyChange, mv.userId, mv.reference], ["purchase", 240, bod.id, "FAC-9"]);
+  assert.equal(await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "Sí, dale", waId: "w4" + tag }), null, "a WhatsApp retry of the yes saves nothing twice");
+  assert.equal(await stock(), 340);
+  console.log("entry with confirmation OK");
+
+  /* ── Conversation memory: the next message carries the earlier ones ── */
+  const b = script(() => [{ type: "text", text: "Hay 340." }]);
+  await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "¿y cuántas quedan?", waId: "w5" + tag, model: b.model });
+  const hist = b.seen[0].messages;
+  assert.equal(hist[0].role, "user");
+  assert.ok(hist.length >= 3 && hist.every((m, i) => m.role === (i % 2 ? "assistant" : "user")), "alternating history");
+
+  /* ── Undo by WhatsApp ── */
+  const c = script(
+    () => [{ type: "tool_use", name: "proponer_deshacer", input: { movimiento_id: mv.id, motivo: "Eran 24, no 240" } }],
+    () => [{ type: "text", text: "Voy a anular ese movimiento." }],
+  );
+  const undo = await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "Me equivoqué, anula esa entrada", waId: "w6" + tag, model: c.model });
+  assert.match(undo ?? "", /Anular MOV-\d+/, "the summary is always shown, even if the model forgot it");
+  assert.match(undo ?? "", /¿Confirmo\?/);
+  await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "si", waId: "w7" + tag });
+  assert.equal(await stock(), 100);
+  console.log("undo OK");
+
+  /* ── "No" cancels; another message drops the proposal; expired proposals are not saved ── */
+  const tr = () => script(
+    () => [{ type: "tool_use", name: "proponer_traslado", input: { producto_id: p.id, desde_bodega_id: loc.id, hacia_bodega_id: loc2.id, cantidad: 10, nota: "" } }],
+    () => [{ type: "text", text: "¿Confirmo?" }],
+  );
+  await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "pasa 10 a la otra bodega", waId: "w8" + tag, model: tr().model });
+  assert.match((await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "no, cancela", waId: "w9" + tag })) ?? "", /no guardé nada/);
+  assert.equal(await stock(loc2.id), 0);
+  await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "pasa 10 a la otra bodega", waId: "w10" + tag, model: tr().model });
+  const d = script(() => [{ type: "text", text: "Ok, ¿cuántas entonces?" }]);
+  await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "mejor pregunto otra cosa", waId: "w11" + tag, model: d.model });
+  assert.match(JSON.stringify(d.seen[0].system), /se descartó/);
+  assert.equal((await db.select().from(assistantPending).where(and(eq(assistantPending.conv, conv), eq(assistantPending.status, "pending")))).length, 0);
+  await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "pasa 10 a la otra bodega", waId: "w12" + tag, model: tr().model });
+  await db.update(assistantPending).set({ createdAt: new Date(Date.now() - 20 * 60e3) }).where(and(eq(assistantPending.conv, conv), eq(assistantPending.status, "pending")));
+  assert.match((await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "sí", waId: "w13" + tag })) ?? "", /ya venció/);
+  assert.equal(await stock(loc2.id), 0);
+  console.log("cancel, drop and expiry OK");
+
+  /* ── Simulator test mode: the whole flow runs, nothing is written ── */
+  const sim = "sim:" + admin.id + tag;
+  const e = script(
+    () => [{ type: "tool_use", name: "proponer_ajuste", input: { producto_id: p.id, bodega_id: loc.id, direccion: "restar", cantidad: 5, motivo: "dano", nota: "mojadas" } }],
+    () => [{ type: "text", text: "Ajuste listo. ¿Confirmo?" }],
+  );
+  await handleIncoming({ conv: sim, channel: "simulador", user: admin, text: "se dañaron 5", dryRun: true, model: e.model });
+  assert.match((await handleIncoming({ conv: sim, channel: "simulador", user: admin, text: "ok", dryRun: true })) ?? "", /Modo ensayo: no se guardó nada/);
+  assert.equal(await stock(), 100);
+
+  /* ── Unsupported message (audio) and refusal ── */
+  assert.match((await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "[nota de voz]", waId: "w14" + tag, fixedReply: "Por ahora solo leo mensajes de texto" })) ?? "", /solo leo/);
+  const refuse: ModelClient = async () => ({ ...msg([{ type: "text", text: "" }]), stop_reason: "refusal" });
+  assert.match((await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "x", waId: "w15" + tag, model: refuse })) ?? "", /no lo puedo hacer/);
+  const boom: ModelClient = async () => { throw new Error("red caída"); };
+  assert.match((await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "y", waId: "w16" + tag, model: boom })) ?? "", /problema técnico/);
+  console.log("test mode, audio, refusal, errors OK");
+
+  // Every run ends with "done" (the office uses it to know she is free again).
+  const runs = await db.execute<{ run_id: string; done: number }>(q`select run_id, count(*) filter (where type = 'done')::int as done from assistant_events where conv in (${conv}, ${sim}) group by run_id`);
+  assert.ok(runs.length > 5 && runs.every((r) => r.done === 1));
+
+  await sql.end();
+}
+
+main().catch(async (e) => { console.error(e); await sql.end(); process.exit(1); });
