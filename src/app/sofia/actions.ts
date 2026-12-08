@@ -4,11 +4,14 @@ import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { assistantConvs, assistantEvents, assistantPending, users } from "@/db/schema";
+import { assistantConvs, assistantEvents, assistantPending, assistantRules, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
 import { handleIncoming } from "@/lib/sofia/agent";
 import { sendText, whatsappConfigured } from "@/lib/sofia/whatsapp";
-import { saveGroup, saveSettings, SettingError } from "@/lib/settings";
+import { getAllSettings, saveGroup, saveSettings, SettingError } from "@/lib/settings";
+import { baseUrl } from "@/lib/whatsapp";
+import { buildDigest, buildUrgent, deliver } from "@/lib/sofia/notices";
+import { activeSize, cleanRule, RuleError, TOTAL_MAX } from "@/lib/sofia/rules";
 import { msg } from "@/lib/params";
 
 /** Only paths inside the Sofía page are valid places to come back to. */
@@ -141,4 +144,90 @@ export async function setPaused(formData: FormData) {
   await saveSettings({ sofia_enabled: on }, me.id);
   revalidatePath("/", "layout");
   redirect(msg(backOf(formData), "ok", on ? "Sofía volvió a responder." : "Sofía en pausa: los mensajes quedan en Conversaciones para responderlos a mano."));
+}
+
+/* ───────────── Avisos ───────────── */
+
+export async function saveNoticeSettings(formData: FormData) {
+  const me = await requireAdmin();
+  let n = 0;
+  try { n = await saveGroup("sofia_avisos", formData, me.id); }
+  catch (e) { if (e instanceof SettingError) redirect(msg("/sofia?tab=avisos", "error", e.message)); throw e; }
+  revalidatePath("/sofia");
+  redirect(msg("/sofia?tab=avisos", "ok", n === 0 ? "No había cambios para guardar." : `${n} ${n === 1 ? "ajuste guardado" : "ajustes guardados"}.`));
+}
+
+/** Morning summary / urgent alerts on or off for one person. */
+export async function toggleNotice(formData: FormData) {
+  await requireAdmin();
+  const id = Number(formData.get("id"));
+  const on = formData.get("on") === "1";
+  const field = formData.get("field") === "alerts" ? { sofiaAlerts: on } : { sofiaDigest: on };
+  await db.update(users).set(field).where(eq(users.id, id));
+  revalidatePath("/sofia");
+  redirect(backOf(formData, "/sofia?tab=avisos"));
+}
+
+/** Sends the summary (or the pending urgent alerts) to one person right now, for real. */
+export async function sendNoticeNow(formData: FormData) {
+  await requireAdmin();
+  const id = Number(formData.get("id"));
+  const kind = formData.get("kind") === "alerta" ? "alerta" : "resumen";
+  const back = backOf(formData, "/sofia?tab=avisos");
+  if (!whatsappConfigured()) redirect(msg(back, "error", "WhatsApp aún no está conectado: puedes ver la vista previa, pero no enviar."));
+  const [u] = await db.select({ id: users.id, name: users.name, role: users.role, phone: users.phone, locationId: users.locationId, active: users.active }).from(users).where(eq(users.id, id));
+  if (!u?.active || !u.phone) redirect(msg(back, "error", "Esa persona no tiene número de WhatsApp registrado."));
+  const base = await baseUrl();
+  const b = kind === "resumen" ? await buildDigest(u, { base }) : await buildUrgent(u, { base, already: new Set() });
+  if (!b) redirect(msg(back, "ok", "No hay avisos urgentes para esa persona en este momento."));
+  const o = await deliver(u, kind === "resumen" ? "manual" : "alerta", kind === "resumen" ? { ...b, keys: [] } : b, await getAllSettings(), undefined, true);
+  revalidatePath("/sofia");
+  redirect(o.status === "sent" ? msg(back, "ok", `Enviado a ${u.name}.`)
+    : o.status === "queued" ? msg(back, "ok", `${u.name} no ha escrito en 24 horas: le llegó la plantilla y el texto sale cuando responda.`)
+    : msg(back, "error", `No se pudo enviar: ${o.error ?? "error desconocido"}`));
+}
+
+/* ───────────── Lo que Sofía sabe ───────────── */
+
+export async function saveRule(formData: FormData) {
+  const me = await requireAdmin();
+  const id = Number(formData.get("id")) || null;
+  const back = id ? `/sofia?tab=saber&edit=${id}` : "/sofia?tab=saber&nuevo=1";
+  let r;
+  try {
+    r = cleanRule({
+      title: String(formData.get("title") ?? ""), body: String(formData.get("body") ?? ""),
+      topic: String(formData.get("topic") ?? ""), audience: String(formData.get("audience") ?? ""), active: formData.get("active") === "on",
+    });
+    if (r.active && (await activeSize(id ?? undefined)) + r.title.length + r.body.length > TOTAL_MAX) {
+      throw new RuleError(`Entre todas las reglas activas no deben pasar de ${new Intl.NumberFormat("es-CO").format(TOTAL_MAX)} caracteres. Acorta o desactiva alguna.`);
+    }
+  } catch (e) {
+    if (e instanceof RuleError) redirect(msg(back, "error", e.message));
+    throw e;
+  }
+  if (id) await db.update(assistantRules).set({ ...r, updatedBy: me.id, updatedAt: new Date() }).where(eq(assistantRules.id, id));
+  else await db.insert(assistantRules).values({ ...r, createdBy: me.id, updatedBy: me.id });
+  revalidatePath("/sofia");
+  redirect(msg("/sofia?tab=saber", "ok", id ? "Regla actualizada. Sofía la usa desde el próximo mensaje." : "Regla creada. Sofía la usa desde el próximo mensaje."));
+}
+
+export async function toggleRule(formData: FormData) {
+  const me = await requireAdmin();
+  const id = Number(formData.get("id"));
+  const on = formData.get("on") === "1";
+  if (on) {
+    const [r] = await db.select({ title: assistantRules.title, body: assistantRules.body }).from(assistantRules).where(eq(assistantRules.id, id));
+    if (r && (await activeSize(id)) + r.title.length + r.body.length > TOTAL_MAX) redirect(msg("/sofia?tab=saber", "error", "Con esta regla se pasa del límite total. Acorta o desactiva otra primero."));
+  }
+  await db.update(assistantRules).set({ active: on, updatedBy: me.id, updatedAt: new Date() }).where(eq(assistantRules.id, id));
+  revalidatePath("/sofia");
+  redirect(msg("/sofia?tab=saber", "ok", on ? "Regla activada." : "Regla desactivada: Sofía ya no la tiene en cuenta."));
+}
+
+export async function deleteRule(formData: FormData) {
+  await requireAdmin();
+  await db.delete(assistantRules).where(eq(assistantRules.id, Number(formData.get("id"))));
+  revalidatePath("/sofia");
+  redirect(msg("/sofia?tab=saber", "ok", "Regla eliminada."));
 }

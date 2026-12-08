@@ -134,9 +134,10 @@ export function ChatThread({ events, names, back, runHref, trace = false }: { ev
         if (e.type === "out") return [sep, (
           <div key={e.id} className={"bubble her" + (d.humano ? " human" : "") + (e.rating === -1 ? " rated-bad" : e.rating === 1 ? " rated-good" : "")}>
             {d.humano ? <b className="who">👤 {String(d.humano)}</b> : null}
+            {d.aviso && d.aviso !== "pedido" ? <b className="who">📣 {d.aviso === "alerta" ? "Aviso urgente" : d.aviso === "entregado" ? "Aviso entregado al responder" : "Aviso automático"}</b> : null}
             <p><WaText text={e.text} /></p>
             <small>{time(e.createdAt)}</small>
-            {!d.humano && (
+            {!d.humano && !(d.aviso && d.aviso !== "pedido") && (
               <div className="bubble-tools">
                 <form action={rate}><input type="hidden" name="id" value={e.id} /><input type="hidden" name="back" value={back} /><input type="hidden" name="v" value={e.rating === 1 ? 0 : 1} />
                   <button className={"chip" + (e.rating === 1 ? " on" : "")} title="Buena respuesta" aria-label="Buena respuesta">👍</button></form>
@@ -151,7 +152,7 @@ export function ChatThread({ events, names, back, runHref, trace = false }: { ev
                 <Link href={runHref(e.runId)} className="chip">Cómo lo pensó</Link>
               </div>
             )}
-            {e.rating === -1 && e.ratingNote && <div className="rating-note">👎 {e.ratingNote}</div>}
+            {e.rating === -1 && <div className="rating-note">👎 {e.ratingNote ?? "Marcada como mala"} · <Link href={`/sofia?tab=saber&de=${e.id}`}>Enseñarle una regla</Link></div>}
           </div>
         )];
         if (!trace && e.type === "tool") return [sep, <Link key={e.id} href={runHref(e.runId)} className="chat-step tool">🔎 {TOOL_LABEL[e.text ?? ""] ?? e.text}{d.ok === false ? " — no se pudo" : ""}</Link>];

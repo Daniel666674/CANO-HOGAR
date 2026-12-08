@@ -34,6 +34,18 @@ export async function sendText(to: string, text: string) {
   }
 }
 
+/**
+ * An approved template: the only way to write first to someone outside WhatsApp's 24-hour window.
+ * Parameters cannot have line breaks or tabs, so they are flattened.
+ */
+export async function sendTemplate(to: string, name: string, lang: string, params: string[]) {
+  const clean = params.map((p) => p.replace(/[\n\t]+/g, " ").replace(/ {4,}/g, "   ").trim().slice(0, 200) || "-");
+  await graph({
+    messaging_product: "whatsapp", to, type: "template",
+    template: { name, language: { code: lang }, components: clean.length ? [{ type: "body", parameters: clean.map((text) => ({ type: "text", text })) }] : [] },
+  });
+}
+
 /** Blue ticks + "escribiendo…" while Sofía thinks. Best effort. */
 export async function markRead(messageId: string) {
   try {

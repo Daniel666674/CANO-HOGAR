@@ -34,6 +34,8 @@ export const users = pgTable("users", {
   locationId: integer("location_id").references((): AnyPgColumn => locations.id), // works only in this warehouse (null = all)
   phone: text("phone"),
   sofiaEnabled: boolean("sofia_enabled").notNull().default(true), // can write to Sofía by WhatsApp // WhatsApp number (digits with country code, e.g. 573001234567): lets Sofía recognize the person
+  sofiaDigest: boolean("sofia_digest").notNull().default(false), // gets Sofía's morning summary by WhatsApp
+  sofiaAlerts: boolean("sofia_alerts").notNull().default(false), // gets urgent alerts by WhatsApp during the day
 }, (t) => [uniqueIndex("users_phone_unique").on(t.phone)]);
 
 /**
@@ -619,6 +621,38 @@ export const assistantConvs = pgTable("assistant_convs", {
   takenBy: integer("taken_by").references(() => users.id),
   takenAt: timestamp("taken_at"),
   note: text("note"),
+});
+
+/**
+ * Messages Sofía sends on her own: the morning summary and urgent alerts. One row per person and message.
+ * Outside WhatsApp's 24-hour window she can only send an approved template; the full text waits here
+ * (status "queued") until the person answers, and then goes out.
+ */
+export const assistantNotices = pgTable("assistant_notices", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(), // resumen | alerta | prueba
+  keys: jsonb("keys").$type<string[]>().notNull().default([]), // which alerts it carried (no repeats for a week)
+  body: text("body").notNull(),
+  status: text("status").notNull(), // sent | queued | delivered | failed
+  via: text("via"), // texto | plantilla
+  error: text("error"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  deliveredAt: timestamp("delivered_at"),
+}, (t) => [index("assistant_notices_user").on(t.userId, t.createdAt)]);
+
+/** "Lo que Sofía sabe": business rules written by an administrator, added to what Sofía reads before answering. */
+export const assistantRules = pgTable("assistant_rules", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  topic: text("topic").notNull().default("otro"),
+  audience: text("audience").notNull().default("todos"), // todos | admin | bodega | vendedor
+  active: boolean("active").notNull().default(true),
+  createdBy: integer("created_by").references(() => users.id),
+  updatedBy: integer("updated_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
 export type Role = (typeof userRole.enumValues)[number];

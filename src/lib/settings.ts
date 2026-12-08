@@ -12,6 +12,7 @@ export const GROUPS = {
   inventario: { title: "Inventario y compras", sub: "Aprobaciones, reconteos y cuánto stock mantener." },
   seguridad: { title: "Seguridad", sub: "Cómo entra la gente y cuánto dura una sesión." },
   sofia: { title: "Sofía", sub: "Cómo trabaja la asistente por WhatsApp." },
+  sofia_avisos: { title: "Avisos de Sofía", sub: "El resumen de la mañana y los avisos urgentes que Sofía envía por WhatsApp." },
 } as const;
 export type GroupKey = keyof typeof GROUPS;
 
@@ -46,6 +47,9 @@ export const DEFS = {
   sofia_changes: { group: "sofia", kind: "bool", label: "Permitir cambios de inventario por WhatsApp", help: "Entradas, ajustes, traslados y anulaciones (siempre con «¿Confirmo?»). Apagado, solo responde consultas.", def: true },
   sofia_daily_cap_usd: { group: "sofia", kind: "int", label: "Tope de gasto diario en Claude", help: "Al llegar al tope deja de pensar hasta mañana y avisa que está en mantenimiento. 0 = sin tope.", def: 20, min: 0, max: 1000 },
   sofia_confirm_minutes: { group: "sofia", kind: "int", label: "Un cambio preparado vence a los", help: "Si la persona no responde «sí» en este tiempo, no se guarda.", def: 15, min: 3, max: 120 },
+  sofia_notices: { group: "sofia_avisos", kind: "bool", label: "Sofía envía avisos por WhatsApp", help: "Apagado, no sale ningún resumen ni aviso, aunque las personas los tengan activos.", def: true },
+  sofia_template: { group: "sofia_avisos", kind: "text", label: "Nombre de la plantilla aprobada en Meta", help: "Para escribirle a alguien que no ha hablado con Sofía en las últimas 24 horas. Vacío = solo escribe a quien habló hace poco.", def: "sofia_aviso", maxLen: 60, placeholder: "sofia_aviso" },
+  sofia_template_lang: { group: "sofia_avisos", kind: "text", label: "Idioma de la plantilla", help: "El código que eligieron al crearla en Meta (es, es_CO, es_ES…).", def: "es", required: true, maxLen: 10 },
   sofia_pause_message: { group: "sofia", kind: "longtext", label: "Mensaje mientras está en pausa", def: "Sofía está en pausa en este momento. Un administrador te responde pronto 🙏", required: true, maxLen: 300 },
 } as const satisfies Record<string, Def>;
 

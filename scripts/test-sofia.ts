@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { and, eq, like, sql as q } from "drizzle-orm";
 import { db, sql } from "../src/db";
-import { appSettings, assistantConvs, assistantEvents, assistantPending, locations, productPacks, products, stockMovements, users } from "../src/db/schema";
+import { appSettings, assistantConvs, assistantEvents, assistantNotices, assistantPending, assistantRules, locations, productPacks, products, stockMovements, users } from "../src/db/schema";
+import { alertKey, buildDigest, deliver, isUrgent, recentKeys, runNotices, takeQueued, type Sender } from "../src/lib/sofia/notices";
+import { cleanRule, RuleError, rulesFor, rulesPrompt } from "../src/lib/sofia/rules";
+import { getAllSettings } from "../src/lib/settings";
 import { saveSettings } from "../src/lib/settings";
 import { attention, byPerson, daily, hours, inbox, logPage, proposals, run, summary, toolUsage, unknownNumbers } from "../src/lib/sofia/stats";
 import { listStock, recordMovement } from "../src/lib/inventory";
@@ -266,6 +269,99 @@ async function main() {
   assert.ok((await toolUsage(new Date(Date.now() - 3600e3))).some((t) => t.name === "buscar_productos"));
   assert.ok((await byPerson(new Date(Date.now() - 3600e3))).get(bod.id)!.msgs > 5);
   console.log("control center rules and stats OK");
+
+  /* ── Lo que Sofía sabe: rules by role, in the instructions ── */
+  assert.throws(() => cleanRule({ title: "", body: "x", topic: "precios", audience: "todos", active: true }), RuleError);
+  assert.throws(() => cleanRule({ title: "t", body: "x".repeat(1501), topic: "precios", audience: "todos", active: true }), RuleError);
+  assert.deepEqual(cleanRule({ title: "  Desc  uentos ", body: "a\r\n\n\n\nb", topic: "raro", audience: "nadie", active: true }),
+    { title: "Desc uentos", body: "a\n\nb", topic: "otro", audience: "todos", active: true });
+  const ruleRows = await db.insert(assistantRules).values([
+    { title: "Regla todos " + tag, body: "Descuentos solo los autoriza la administración.", topic: "precios", audience: "todos" },
+    { title: "Regla bodega " + tag, body: "Fotos antes de descargar mercancía averiada.", topic: "bodega", audience: "bodega" },
+    { title: "Regla vendedor " + tag, body: "Mayorista desde 12 unidades.", topic: "precios", audience: "vendedor" },
+    { title: "Regla apagada " + tag, body: "No debe aparecer.", topic: "otro", audience: "todos", active: false },
+  ]).returning({ id: assistantRules.id });
+  const forBod = (await rulesFor("bodega")).map((r) => r.title);
+  assert.ok(forBod.includes("Regla todos " + tag) && forBod.includes("Regla bodega " + tag));
+  assert.ok(!forBod.includes("Regla vendedor " + tag) && !forBod.includes("Regla apagada " + tag));
+  assert.match(rulesPrompt(await rulesFor("vendedor")) ?? "", /Mayorista desde 12/);
+  assert.equal(rulesPrompt([]), null);
+  const rs = script(() => [{ type: "text", text: "Listo" }]);
+  await handleIncoming({ conv: "rules" + tag, channel: "simulador", user: bod, text: "¿qué hago con mercancía dañada?", model: rs.model });
+  const sys = rs.seen[0].system as { text: string; cache_control?: unknown }[];
+  assert.equal(sys.length, 3, "instructions, rules, today");
+  assert.match(sys[1].text, /Fotos antes de descargar/);
+  assert.doesNotMatch(sys[1].text, /Mayorista|No debe aparecer/);
+  assert.ok(sys[1].cache_control && !sys[0].cache_control, "cache point after the rules");
+  const [thinkEv] = await db.select().from(assistantEvents).where(and(eq(assistantEvents.conv, "rules" + tag), eq(assistantEvents.type, "think")));
+  assert.ok(((thinkEv.data as { reglas?: number }).reglas ?? 0) >= 2);
+  await db.delete(assistantRules).where(q`${assistantRules.id} in (${q.join(ruleRows.map((r) => q`${r.id}`), q`, `)})`);
+  console.log("rules OK");
+
+  /* ── Avisos: summary, template outside the window, queued text on reply ── */
+  const phA = "57301" + tag.slice(-7), phB = "57302" + tag.slice(-7);
+  await db.update(users).set({ phone: phA, sofiaDigest: true }).where(eq(users.id, admin.id));
+  await db.update(users).set({ phone: phB, sofiaAlerts: true }).where(eq(users.id, bod.id));
+  const outbox: { to: string; kind: string; body?: string; params?: string[] }[] = [];
+  let breakTemplate = false;
+  const fake: Sender = {
+    text: async (to, body) => { outbox.push({ to, kind: "texto", body }); },
+    template: async (to, name, lang, params) => { if (breakTemplate) throw new Error("WhatsApp 400: template not approved"); outbox.push({ to, kind: `plantilla:${name}:${lang}`, params }); },
+  };
+  const uA = { ...admin, phone: phA }, uB = { ...bod, phone: phB };
+  const dg = await buildDigest(uA, { base: "https://x.test" });
+  assert.match(dg.body, /Buenos días, admin/);
+  assert.match(dg.body, /\*Ayer\*/);
+  assert.match(dg.body, /https:\/\/x\.test\/alerts/);
+  const dgV = await buildDigest({ ...ven, phone: null }, {});
+  assert.doesNotMatch(dgV.body, /Urgente|Cobrado/, "vendedor: no company-wide alerts, no collections");
+  assert.equal(alertKey({ key: "cartera", level: "bad", area: "Cartera", title: "X debe $ 1.200.000", detail: "", href: "/customers/1" }),
+    alertKey({ key: "cartera", level: "bad", area: "Cartera", title: "X debe $ 900.000", detail: "", href: "/customers/1" }), "same alert when the amount changes");
+  assert.equal(isUrgent({ key: "reorder", level: "warn", area: "Inventario", title: "", detail: "", href: "" }), true);
+  assert.equal(isUrgent({ key: "cycle", level: "info", area: "Inventario", title: "", detail: "", href: "" }), false);
+
+  const s0 = await getAllSettings();
+  const quiet = await deliver(uB, "resumen", { body: "nada", keys: [], count: 0 }, s0, fake);
+  assert.equal(quiet.status, "skipped", "nothing to say outside the window = no paid template");
+  const q1 = await deliver(uB, "alerta", { body: "⚠️ *Aviso de Sofía*\n- Contenedor X atrasado", keys: ["k1" + tag], count: 1 }, s0, fake);
+  assert.equal(q1.status, "queued");
+  assert.deepEqual(outbox.pop(), { to: phB, kind: "plantilla:sofia_aviso:es", params: ["bodega", "1"] });
+  assert.ok((await recentKeys(bod.id)).has("k1" + tag));
+  const got: string[] = [];
+  const seeReply = await handleIncoming({ conv: phB, channel: "whatsapp", user: { ...bod, enabled: true }, text: "Ver", waId: "see" + tag, send: async (t) => { got.push(t); } });
+  assert.match(seeReply ?? "", /Contenedor X atrasado/);
+  assert.equal(got.length, 1);
+  const [delivered] = await db.select().from(assistantNotices).where(eq(assistantNotices.id, q1.id!));
+  assert.equal(delivered.status, "delivered");
+  assert.deepEqual(await takeQueued(bod.id), [], "delivered only once");
+  const inside = await deliver(uB, "alerta", { body: "otro aviso", keys: ["k2" + tag], count: 1 }, s0, fake);
+  assert.equal(inside.status, "sent", "she wrote a minute ago: free text");
+  assert.deepEqual(outbox.pop(), { to: phB, kind: "texto", body: "otro aviso" });
+  const [outEv] = await db.select().from(assistantEvents).where(and(eq(assistantEvents.conv, phB), eq(assistantEvents.text, "otro aviso")));
+  assert.equal((outEv.data as { aviso: string }).aviso, "alerta", "shows up in the conversation");
+  breakTemplate = true;
+  const bad = await deliver(uA, "resumen", dg, s0, fake, true);
+  assert.equal(bad.status, "failed");
+  assert.match(bad.error ?? "", /template not approved/);
+  breakTemplate = false;
+  await saveSettings({ sofia_template: "" }, admin.id);
+  const noTpl = await deliver(uA, "resumen", dg, await getAllSettings(), fake, true);
+  assert.match(noTpl.error ?? "", /no hay plantilla/);
+  await db.delete(appSettings).where(eq(appSettings.key, "sofia_template"));
+
+  const run1 = await runNotices("manana", { sender: fake, base: "https://x.test", ignoreSunday: true });
+  assert.ok(run1.people.some((x) => x.name === admin.name && x.kind === "resumen"), "admin gets the summary");
+  assert.ok(!run1.people.some((x) => x.name === bod.name && x.kind === "resumen"), "bodega only asked for alerts");
+  await saveSettings({ sofia_notices: false }, admin.id);
+  assert.match((await runNotices("tarde", { sender: fake, ignoreSunday: true })).skipped ?? "", /apagados/);
+  await db.delete(appSettings).where(eq(appSettings.key, "sofia_notices"));
+  assert.match((await runNotices("manana", { ignoreSunday: true })).skipped ?? "", /WhatsApp sin conectar/, "never sends for real without WhatsApp");
+
+  const asked = await handleIncoming({ conv: "res" + tag, channel: "simulador", user: admin, text: "Resumen" });
+  assert.match(asked ?? "", /Buenos días/, "«resumen» answers without Claude");
+  await db.delete(assistantNotices).where(q`${assistantNotices.userId} in (${admin.id}, ${bod.id})`);
+  await db.update(users).set({ phone: null, sofiaDigest: false, sofiaAlerts: false }).where(q`${users.id} in (${admin.id}, ${bod.id})`);
+  console.log("notices OK");
 
   await sql.end();
 }

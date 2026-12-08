@@ -68,7 +68,8 @@ export async function PanelTab({ names, trm }: { names: Map<number, string>; trm
             {att.bad.map((e) => (
               <li key={"b" + e.id}><span className="ico" aria-hidden>👎</span>
                 <div className="grow"><b>Respuesta marcada como mala</b> · {convName(e.conv, names, e.userId)}<div className="small">«{(e.text ?? "").slice(0, 120)}»{e.ratingNote ? ` — ${e.ratingNote}` : ""}</div></div>
-                <Link className="btn sm ghost" href={convHref(e.conv, `&run=${e.runId}#run`)}>Revisar</Link></li>
+                <div className="att-actions"><Link className="btn sm" href={`/sofia?tab=saber&de=${e.id}`}>Enseñarle una regla</Link>
+                  <Link className="btn sm ghost" href={convHref(e.conv, `&run=${e.runId}#run`)}>Revisar</Link></div></li>
             ))}
           </ul>
         </div>

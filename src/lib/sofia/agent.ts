@@ -7,6 +7,8 @@ import { assistantConvs, assistantEvents, assistantPending, locations, users } f
 import { executePending, runTool, toolsFor, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
 import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, type Tokens } from "@/lib/sofia/pricing";
 import { getAllSettings } from "@/lib/settings";
+import { buildDigest, takeQueued } from "@/lib/sofia/notices";
+import { rulesFor, rulesPrompt } from "@/lib/sofia/rules";
 
 export { SOFIA_MODEL, claudeConfigured, costUsd } from "@/lib/sofia/pricing";
 
@@ -22,6 +24,10 @@ const realModel: ModelClient = (params) => {
 };
 
 const YES = /^\s*(s[ií]+|sip|dale|ok(ay)?|okey|confirm[oa]|confirmado|listo|de una|h[aá]gale|h[aá]gal[oa]|correcto|claro|va|vale|perfecto|👍|✅)([\s,]+(s[ií]|se[ñn]or[a]?|por favor|gracias|confirmo|dale|hazlo))*[\s!.👍✅]*$/i;
+/** Answers to the template ("responde *ver*"): just deliver what was waiting. */
+const SEE = /^\s*(ver|verlo|veo|mu[eé]str[ae](me|lo|melo)?|env[ií]a(me|lo|melo)?|el resumen|novedades|ok(ay)?|okey|listo|dale|s[ií]|a ver|👍|👀)\s*[.!]*\s*$/i;
+/** "resumen" any time: today's summary, built from the system without spending on Claude. */
+const DIGEST = /^\s*(mi\s+|el\s+)?resumen(\s+(del\s+d[ií]a|de\s+hoy|de\s+la\s+ma[ñn]ana))?\s*[?.!]*\s*$/i;
 const NO = /^\s*(no|nop|nel|cancel[ao]|cancelar|olv[ií]dalo|mejor no|d[eé]jalo|espera|❌)\b/i;
 
 const SYSTEM = `Eres Sofía, la asistente por WhatsApp del equipo de Cano Hogar, una distribuidora de artículos para el hogar en Colombia (cobijas, toallas, textiles, mercancía importada en contenedores). Hablas con empleados de la empresa, nunca con clientes.
@@ -113,12 +119,28 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     await log("held", "Acceso a Sofía pausado para esta persona", { motivo: "usuario" });
     return reply("Tu acceso a Sofía está pausado por ahora. Si lo necesitas, habla con un administrador.");
   }
+  // Notices waiting for the person to answer the template: they go out first.
+  if (m.channel === "whatsapp" && m.send && !m.dryRun) {
+    const queued = await takeQueued(user.id);
+    for (const b of queued) {
+      await log("out", b, { aviso: "entregado" });
+      try { await m.send(b); } catch (e) { await log("error", `No se pudo enviar el aviso: ${(e as Error).message}`.slice(0, 500)); }
+    }
+    if (queued.length && (SEE.test(m.text) || DIGEST.test(m.text) || m.fixedReply)) {
+      await log("done", null, { ms: Date.now() - started });
+      return queued.join("\n\n");
+    }
+  }
   if (!settings.sofia_enabled) {
     if (await recently("held", 3600e3, "pausa")) return quiet("Sofía en pausa: espera respuesta a mano", { motivo: "pausa" });
     await log("held", "Sofía en pausa: espera respuesta a mano", { motivo: "pausa" });
     return reply(settings.sofia_pause_message);
   }
   if (m.fixedReply) return reply(m.fixedReply);
+  if (DIGEST.test(m.text)) {
+    const d = await buildDigest({ ...user, phone: null }, { base: process.env.APP_URL?.replace(/\/$/, "") });
+    return reply(d.body, { aviso: "pedido" });
+  }
   const PENDING_MINUTES = settings.sofia_confirm_minutes;
 
   // A change waiting for "¿Confirmo?"
@@ -211,8 +233,11 @@ async function think(
   ].filter(Boolean).join("\n");
 
   const tools = toolsFor(user, allowChanges);
+  const rules = await rulesFor(user.role);
+  const rulesText = rulesPrompt(rules);
   const system: Anthropic.Beta.Messages.BetaTextBlockParam[] = [
-    { type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } },
+    { type: "text", text: SYSTEM, ...(rulesText ? {} : { cache_control: { type: "ephemeral" as const } }) },
+    ...(rulesText ? [{ type: "text" as const, text: rulesText, cache_control: { type: "ephemeral" as const } }] : []),
     { type: "text", text: dynamic },
   ];
   let proposal: string | null = null;
@@ -230,7 +255,7 @@ async function think(
     };
     const text = res.content.filter((b): b is Anthropic.Beta.Messages.BetaTextBlock => b.type === "text").map((b) => b.text).join("\n").trim();
     const uses = res.content.filter((b): b is Anthropic.Beta.Messages.BetaToolUseBlock => b.type === "tool_use");
-    await log("think", null, { paso: step + 1, modelo: res.model, stop: res.stop_reason, herramientas: uses.map((u) => u.name), costo_usd: costUsd(model, t) }, t);
+    await log("think", null, { paso: step + 1, modelo: res.model, stop: res.stop_reason, herramientas: uses.map((u) => u.name), reglas: rules.length || undefined, costo_usd: costUsd(model, t) }, t);
 
     if (res.stop_reason === "refusal") return reply("Eso no lo puedo hacer. ¿Te ayudo con inventario, pedidos, cartera o importaciones?");
     if (res.stop_reason === "tool_use" && uses.length) {

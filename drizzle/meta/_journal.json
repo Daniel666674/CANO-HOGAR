@@ -155,6 +155,13 @@
       "when": 1796693361478,
       "tag": "0021_sofia_panel",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796699608023,
+      "tag": "0022_sofia_avisos",
+      "breakpoints": true
     }
   ]
 }

@@ -151,6 +151,7 @@ export async function SettingsTab({ s, lastWa, registered }: { s: Settings; last
     ["Id del número (WHATSAPP_PHONE_NUMBER_ID)", env("WHATSAPP_PHONE_NUMBER_ID"), "En Meta → WhatsApp → Configuración de la API."],
     ["Clave secreta de la app (WHATSAPP_APP_SECRET)", env("WHATSAPP_APP_SECRET"), "En Meta → Configuración de la app → Básica. Sirve para comprobar que los mensajes vienen de Meta."],
     ["Token de verificación (WHATSAPP_VERIFY_TOKEN)", env("WHATSAPP_VERIFY_TOKEN"), "Una palabra larga que tú inventas y pones igual en Meta."],
+    ["Envíos programados (CRON_SECRET)", env("CRON_SECRET"), "Cualquier texto largo y secreto. Sin él no salen el resumen de la mañana ni los avisos."],
     ["Mensajes llegando desde WhatsApp", !!lastWa, lastWa ? `Último: ${ago(lastWa)}` : "Todavía no ha llegado ningún mensaje real."],
     ["Personas con número registrado", registered > 0, `${registered} ${registered === 1 ? "persona" : "personas"}`],
   ];

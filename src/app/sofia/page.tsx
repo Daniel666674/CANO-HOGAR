@@ -18,13 +18,15 @@ import { InboxTab } from "./_ui/inbox";
 import { SimulatorTab } from "./_ui/simulator";
 import { ChangesTab, LogTab } from "./_ui/records";
 import { MetricsTab, SettingsTab, TeamTab } from "./_ui/insights";
+import { NoticesTab } from "./_ui/notices";
+import { KnowledgeTab } from "./_ui/knowledge";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const TABS = [
   ["panel", "Panel"], ["conversaciones", "Conversaciones"], ["simulador", "Simulador"], ["cambios", "Cambios"],
-  ["registro", "Registro"], ["metricas", "Métricas"], ["equipo", "Equipo"], ["ajustes", "Ajustes"],
+  ["avisos", "Avisos"], ["saber", "Lo que sabe"], ["registro", "Registro"], ["metricas", "Métricas"], ["equipo", "Equipo"], ["ajustes", "Ajustes"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 const LIVE: Tab[] = ["panel", "conversaciones", "simulador"];
@@ -36,7 +38,7 @@ export default async function SofiaPage({ searchParams }: { searchParams: SP }) 
   const tab: Tab = (TABS.find(([t]) => t === sp.tab)?.[0] ?? "panel") as Tab;
 
   const [team, s, trm, recent, open, att, lastWa] = await Promise.all([
-    db.select({ id: users.id, name: users.name, role: users.role, phone: users.phone, active: users.active, sofiaEnabled: users.sofiaEnabled }).from(users).orderBy(users.name),
+    db.select({ id: users.id, name: users.name, role: users.role, phone: users.phone, active: users.active, sofiaEnabled: users.sofiaEnabled, sofiaDigest: users.sofiaDigest, sofiaAlerts: users.sofiaAlerts, locationId: users.locationId }).from(users).orderBy(users.name),
     getAllSettings(),
     trmOn().catch(() => null),
     db.select().from(assistantEvents).where(gte(assistantEvents.createdAt, new Date(Date.now() - 120e3))).orderBy(desc(assistantEvents.id)),
@@ -105,6 +107,8 @@ export default async function SofiaPage({ searchParams }: { searchParams: SP }) 
       {tab === "conversaciones" && <InboxTab names={names} roles={roles} sp={sp} />}
       {tab === "simulador" && <SimulatorTab me={me} team={team} names={names} sp={sp} />}
       {tab === "cambios" && <ChangesTab names={names} sp={sp} />}
+      {tab === "avisos" && <NoticesTab team={team} s={s} sp={sp} />}
+      {tab === "saber" && <KnowledgeTab names={names} sp={sp} />}
       {tab === "registro" && <LogTab names={names} team={team} sp={sp} />}
       {tab === "metricas" && <MetricsTab names={names} sp={sp} trm={trm?.rate ?? null} />}
       {tab === "equipo" && <TeamTab team={team} />}
