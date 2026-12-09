@@ -187,6 +187,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     return await think(m, user, runId, dropped, settings.sofia_changes, log, reply, settings.sofia_money);
   } catch (e) {
     const msg = e instanceof Anthropic.APIError ? `Claude respondió ${e.status ?? ""}: ${e.message}` : (e as Error).message;
+    console.error("[sofia]", msg.slice(0, 800));
     await log("error", msg.slice(0, 800));
     return reply("Tuve un problema técnico 😕 Intenta de nuevo en un momento.");
   }
