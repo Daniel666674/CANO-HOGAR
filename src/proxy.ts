@@ -9,8 +9,9 @@ const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline
 // against the database (active, same role, same session version) through requireUser / requireAdmin.
 export async function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;
-  if (path === "/tienda" || path.startsWith("/tienda/")) {
-    // The customer's online store: the signed link is the key. The layout draws it without the app's menu.
+  if (path === "/tienda" || path.startsWith("/tienda/") || path === "/privacidad") {
+    // The customer's online store (the signed link is the key) and the public privacy policy that Meta links to.
+    // The layout draws both without the app's menu.
     const headers = new Headers(req.headers);
     headers.set("x-store", "1");
     return NextResponse.next({ request: { headers } });
