@@ -9,12 +9,13 @@ export function PayStatePill({ st }: { st: ItemStatus }) {
 }
 
 /** "Vence 12 dic · en 5 días" / "Vencido hace 3 días". */
-export function DueBadge({ dueOn, st }: { dueOn: string | null; st: ItemStatus }) {
+export function DueBadge({ dueOn, st, bare }: { dueOn: string | null; st: ItemStatus; bare?: boolean }) {
   if (!dueOn) return <span className="muted small">Sin fecha</span>;
   if (st.balance === 0) return <span className="muted small">{shortDate(dueOn)}</span>;
   const d = st.daysLate ?? 0;
   const tone = d > 0 ? "out" : d >= -5 ? "low" : "";
   const txt = d > 0 ? `Vencido hace ${d} ${d === 1 ? "día" : "días"}` : d === 0 ? "Vence hoy" : `En ${-d} ${d === -1 ? "día" : "días"}`;
+  if (bare) return <span className={"pill " + tone}>{txt}</span>;
   return <span>{shortDate(dueOn)} <span className={"pill " + tone}>{txt}</span></span>;
 }
 
@@ -42,16 +43,17 @@ export function CostBar({ groups, total }: { groups: Record<CostGroup, number>; 
   );
 }
 
-/** Pedido → Zarpe → Puerto → Levante → Bodega, with the date of each step. */
-export function ShipTimeline({ steps }: { steps: { label: string; date: string | null; est?: boolean }[] }) {
+/** Pedido → Zarpe → Puerto → Levante → Bodega, with the date of each step and the days spent in each leg. */
+export function ShipTimeline({ steps }: { steps: { label: string; date: string | null; est?: boolean; late?: boolean; note?: string | null }[] }) {
   const last = steps.reduce((n, s, i) => (s.date && !s.est ? i : n), -1);
   return (
     <ol className="timeline">
       {steps.map((s, i) => (
-        <li key={s.label} className={i <= last ? "done" : i === last + 1 ? "next" : ""}>
+        <li key={s.label} className={(i <= last ? "done" : i === last + 1 ? "next" : "") + (s.late && i > last ? " late" : "")}>
           <span className="tl-dot" aria-hidden>{i <= last ? "✓" : i + 1}</span>
           <b>{s.label}</b>
           <span className="muted small">{s.date ? `${s.est ? "Est. " : ""}${shortDate(s.date)}` : "—"}</span>
+          {s.note && <span className="tl-note">{s.note}</span>}
         </li>
       ))}
     </ol>

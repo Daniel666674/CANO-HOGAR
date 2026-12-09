@@ -257,6 +257,10 @@ export async function listShipments(f: { status?: ShipmentStatus | "open"; q?: s
   const rows = await db.select({
     id: shipments.id, container: shipments.container, status: shipments.status, origin: shipments.origin, port: shipments.port,
     eta: shipments.eta, arrivedOn: shipments.arrivedOn, nationalized: shipments.nationalized, docDays: shipments.docDays, blNumber: shipments.blNumber, fxRate: shipments.fxRate,
+    orderedOn: shipments.orderedOn, etd: shipments.etd, releasedOn: shipments.releasedOn, receivedAt: shipments.receivedAt, supplierId: shipments.supplierId,
+    costClosedAt: shipments.costClosedAt, incoterm: shipments.incoterm,
+    shortages: sql<number>`(select count(*) from ${shipmentLines} l where l.shipment_id = ${shipments.id} and l.qty_received is not null and l.qty_received < l.qty_expected)::int`,
+    units: sql<number>`(select coalesce(sum(coalesce(l.qty_received, l.qty_expected)), 0) from ${shipmentLines} l where l.shipment_id = ${shipments.id})::float8`,
     supplier: suppliers.name, location: locations.name, missing: missingSql,
     docs: sql<number>`(select count(*) from ${shipmentDocs} d where d.shipment_id = ${shipments.id} and d.required)::int`,
     lines: sql<number>`(select count(*) from ${shipmentLines} l where l.shipment_id = ${shipments.id})::int`,

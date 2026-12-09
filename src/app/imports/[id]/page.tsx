@@ -9,13 +9,15 @@ import { addCost, addInvoicePlan, addPayment, closeCosting, shipmentCosting, upd
 import { COST_CONCEPTS, COST_GROUPS, conceptLabel, fxFmt, inCurrency, isConcept, usd, type CostGroup, type Currency } from "@/lib/import-costing";
 import { listAccounts } from "@/lib/sales";
 import { parseAmount } from "@/lib/csv";
-import { dateTime, fmtQty, money, todayISO } from "@/lib/format";
+import { dateTime, fmtQty, money, shortDay, todayISO } from "@/lib/format";
 import { allowsDecimals, unitShort } from "@/lib/units";
 import { ensureTodayTrm, trmOn } from "@/lib/trm";
 import { msg, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
-import { DocClockBar, DocClockPill, NationalizedPill, ShipmentPill } from "@/components/imports-ui";
+import { DocClockBar, DocClockPill, LevelPill, NationalizedPill, StagePill, StepList } from "@/components/imports-ui";
+import { arrivalInfo, legDays, nextSteps, receptionDiff, stageOf, worst } from "@/lib/import-health";
+import { bogotaDay } from "@/lib/import-board";
 import { CostBar, DueBadge, PayStatePill, ShipTimeline } from "@/components/import-finance-ui";
 import { ScanToRow } from "@/components/ScanToRow";
 import { activePacks, packLabel } from "@/lib/codes";
@@ -38,7 +40,8 @@ async function act(back: string, ok: string, fn: () => Promise<unknown>) {
   try { await fn(); } catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
   redirect(msg(back, "ok", ok));
 }
-const back = (f: FormData) => `/imports/${Number(f.get("id"))}${f.get("tab") ? `?tab=${f.get("tab")}` : ""}`;
+// After adding a cost the form stays open, to register the next one (freight, customs…) right away.
+const back = (f: FormData) => `/imports/${Number(f.get("id"))}${f.get("tab") ? `?tab=${f.get("tab")}` : ""}${f.get("agregar") ? `${f.get("tab") ? "&" : "?"}agregar=1` : ""}`;
 
 async function nationalize(f: FormData) {
   "use server"; await requireWarehouse();
@@ -185,24 +188,52 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
   const units = c?.units ?? 0;
   const perHundred = c && units > 0 ? Math.round((c.fxExposureUsd * 100) / units) : 0; // COP cents per unit for +100 COP of TRM
   const avgLanded = c && units > 0 ? Math.round(c.landedTotal / units) : 0;
-  const mismatch = c && c.invoiceUsd > 0 && c.linesUsd > 0 && Math.abs(c.invoiceUsd - c.linesUsd) > Math.max(100, c.invoiceUsd * 0.005);
+  // Invoice vs packing list: always against the quantities ordered (a shortage at reception is not an invoice error).
+  const expectedUsd = Math.round(s.lines.reduce((t, l) => t + l.qtyExpected * (l.unitPriceUsd ?? 0) * 100, 0));
+  const mismatch = c && c.invoiceUsd > 0 && expectedUsd > 0 && Math.abs(c.invoiceUsd - expectedUsd) > Math.max(100, c.invoiceUsd * 0.005);
+  const today = todayISO();
+  const dates = { status: s.status, orderedOn: s.orderedOn, etd: s.etd, eta: s.eta, arrivedOn: s.arrivedOn, releasedOn: s.releasedOn, receivedOn: bogotaDay(s.receivedAt) };
+  const stage = stageOf(dates, today);
+  const arrival = arrivalInfo(dates, today);
+  const legs = legDays(dates, today);
+  const itemStates = fc ? fc.items.map((i) => ({ i, st: c!.items.get(i.id)! })) : [];
+  const steps = nextSteps({
+    dates, today, finance: fin, container: s.container, supplier: !!s.supplierId, blNumber: !!s.blNumber, nationalized: s.nationalized,
+    lines: s.lines.length, docsMissing: s.missing, docClock: s.clock,
+    shortages: s.lines.filter((l) => l.qtyReceived != null && l.qtyReceived < l.qtyExpected).length,
+    ...(fc && c ? {
+      hasInvoice, hasFreight: fc.items.some((i) => i.concept === "flete"), hasCustoms: fc.items.some((i) => ["arancel", "agencia", "puerto", "nacionalizacion", "iva"].includes(i.concept)),
+      missingFx: c.missingFx, invoiceMismatch: !!mismatch,
+      overdue: itemStates.filter(({ st }) => st.balance > 0 && (st.daysLate ?? 0) > 0).length,
+      dueSoon: itemStates.filter(({ st }) => st.balance > 0 && st.daysLate != null && st.daysLate <= 0 && st.daysLate >= -7).length,
+      pendingCop: c.pendingCop, costClosedAt: bogotaDay(s.costClosedAt), lastPaymentOn: fc.payments.reduce<string | null>((m, p) => (!m || p.paidOn > m ? p.paidOn : m), null),
+    } : {}),
+  });
+  const stepHref = (t: string) => (t === "datos" ? `/imports/${s.id}?tab=${tab}&editar=1#datos` : `/imports/${s.id}?tab=${t}`);
+  const rec = s.status === "received" ? receptionDiff(s.lines.map((l) => ({ id: l.id, expected: l.qtyExpected, received: l.qtyReceived, landed: l.landedCents ?? c?.lines.get(l.id)?.landed ?? null }))) : null;
+  const schedule = itemStates.filter(({ st }) => st.balance > 0).sort((a, b) => (a.i.dueOn ?? "9999").localeCompare(b.i.dueOn ?? "9999"));
 
   return (
     <>
       <PageHead title={s.container} sub={[s.supplier?.name, s.origin, s.incoterm, s.port, s.blNumber && `BL ${s.blNumber}`, `Destino ${s.location.name}`].filter(Boolean).join(" · ")}>
-        <ShipmentPill status={s.status} />
+        <StagePill stage={stage} />
         {s.status !== "cancelled" && <NationalizedPill on={s.nationalized} />}
         <Link className="btn ghost" href="/imports">← Importaciones</Link>
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
 
-      <div className="card" style={{ marginBottom: 16 }}>
+      <div className="ship-hero">
+      <div className="card hero-track">
+        <div className="hero-arrival">
+          <span className={"tone-" + arrival.tone}>{arrival.text}</span>
+          {s.status !== "cancelled" && <span className="muted small">{s.port} → {s.location.name}</span>}
+        </div>
         <ShipTimeline steps={[
-          { label: "Pedido", date: s.orderedOn },
-          { label: "Zarpe", date: s.etd },
-          { label: "Llegada a puerto", date: s.arrivedOn ?? s.eta, est: !s.arrivedOn && !!s.eta },
+          { label: "Pedido", date: s.orderedOn, note: legs.produccion != null ? `${legs.produccion} d en producción` : null },
+          { label: "Zarpe", date: s.etd, est: !!s.etd && s.etd > today, note: legs.mar != null ? `${legs.mar} d en el mar` : null },
+          { label: "Llegada a puerto", date: s.arrivedOn ?? s.eta, est: !s.arrivedOn && !!s.eta, late: arrival.late > 0, note: legs.puerto != null ? `${legs.puerto} d en puerto` : null },
           { label: "Levante", date: s.releasedOn },
-          { label: "En bodega", date: s.receivedAt ? new Date(s.receivedAt).toISOString().slice(0, 10) : null },
+          { label: "En bodega", date: bogotaDay(s.receivedAt) },
         ]} />
         {open && (
           <div className="timeline-actions">
@@ -226,6 +257,13 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
           </div>
         )}
       </div>
+      {s.status !== "cancelled" && (
+        <div className="card hero-steps">
+          <div className="card-head-plain"><h2>Próximos pasos</h2><LevelPill level={worst(steps)} /></div>
+          <StepList steps={steps} href={stepHref} max={5} />
+        </div>
+      )}
+      </div>
 
       <div className="tabs">
         {TABS.map(([k, l]) => <Link key={k} className={"tab" + (tab === k ? " on" : "")} href={`/imports/${s.id}?tab=${k}`}>{l}</Link>)}
@@ -235,7 +273,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
       {tab === "resumen" && c && fc && (
         <>
           {c.missingFx && <div className="flash error">Hay valores en dólares sin TRM. En «Editar datos» elige TRM automática o escribe una fija para ver el costo en pesos.</div>}
-          {mismatch && <div className="flash error">La factura del proveedor suma {usd(c.invoiceUsd)} y la lista de productos {usd(c.linesUsd)}. Revisa precios o cantidades.</div>}
+          {mismatch && <div className="flash error">La factura del proveedor suma {usd(c.invoiceUsd)} y la lista de productos {usd(expectedUsd)}. Revisa precios o cantidades.</div>}
           {fc.items.length === 0 && (
             <div className="card callout">
               <b>Empieza por la factura del proveedor.</b> En «Costos y pagos» registra el valor en dólares con el anticipo y el saldo; luego el flete, la nacionalización y el transporte. Aquí verás el costo real por unidad y el margen.
@@ -332,6 +370,22 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
             <div className={"stat" + (c.pendingCop > 0 ? " warn" : "")}><span>Saldo por pagar</span><b>{money(c.pendingCop)}</b><small>{c.usdPending > 0 ? `${usd(c.usdPending)} pendientes` : "—"}</small></div>
           </div>
 
+          {schedule.length > 0 && (
+            <div className="card flush" style={{ marginBottom: 12 }}>
+              <div className="card-head"><h2>Calendario de pagos</h2><span className="muted small">Lo que falta, por fecha</span></div>
+              <ol className="paysched">
+                {schedule.map(({ i, st }) => (
+                  <li key={i.id} className={(st.daysLate ?? -99) > 0 ? "late" : st.daysLate != null && st.daysLate >= -7 ? "soon" : ""}>
+                    <span className="ps-date">{i.dueOn ? shortDay(i.dueOn) : "Sin fecha"}</span>
+                    <span className="ps-what"><b>{i.description || conceptLabel(i.concept)}</b><span className="muted small">{i.supplier ?? "Sin beneficiario"}</span></span>
+                    <span className="ps-amt"><b>{inCurrency(st.balance, i.currency)}</b>{i.currency === "USD" && <span className="muted small">{st.copPending != null ? `≈ ${money(st.copPending)}` : "sin TRM"}</span>}</span>
+                    <DueBadge dueOn={i.dueOn} st={st} bare />
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
           {(Object.keys(COST_GROUPS) as CostGroup[]).map((g) => {
             const rows = fc.items.filter((i) => (isConcept(i.concept) ? COST_CONCEPTS[i.concept].group : "transporte") === g);
             if (!rows.length) return null;
@@ -403,11 +457,13 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
             );
           })}
 
+          <details className="card newship" id="agregar" open={fc.items.length === 0 || one(sp.agregar) === "1"}>
+          <summary><h2>Registrar factura o gasto</h2><span className="muted small">Factura del proveedor con anticipo y saldo, flete, nacionalización, transporte…</span></summary>
           <div className="grid2">
-            <div className="card" id="factura">
+            <div className="subcard" id="factura">
               <h2>{hasInvoice ? "Otra factura del proveedor" : "Factura del proveedor"}</h2>
               <p className="muted small">El valor total de la mercancía y cómo se paga: anticipo al hacer el pedido y saldo contra copia del BL (o lo que acuerdes).</p>
-              <form action={planAdd} className="fields">{hidden("costos")}
+              <form action={planAdd} className="fields">{hidden("costos")}<input type="hidden" name="agregar" value="1" />
                 <label>Proveedor<select name="supplierId" defaultValue={defaultSupplier?.id ?? ""}><option value="">—</option>{sups.filter((x) => x.kind === "fabricante" || x.id === defaultSupplier?.id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
                 <label>Moneda<select name="currency" defaultValue={defaultSupplier?.currency ?? "USD"}><option value="USD">Dólares (US$)</option><option value="COP">Pesos</option></select></label>
                 <label>Valor total<input name="total" inputMode="decimal" required placeholder="Ej. 95.912" /></label>
@@ -419,10 +475,10 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
               </form>
               {defaultSupplier?.paymentTerms && <p className="muted small">Condiciones de {defaultSupplier.name}: {defaultSupplier.paymentTerms}</p>}
             </div>
-            <div className="card">
+            <div className="subcard">
               <h2>Agregar gasto</h2>
               <p className="muted small">Flete marítimo, seguro, arancel, IVA, agencia de aduanas, puerto, transporte… Cada uno con su beneficiario y fecha de pago.</p>
-              <form action={costAdd} className="fields">{hidden("costos")}
+              <form action={costAdd} className="fields">{hidden("costos")}<input type="hidden" name="agregar" value="1" />
                 <label>Concepto<select name="concept" defaultValue="flete">{Object.entries(COST_CONCEPTS).filter(([k]) => k !== "mercancia").map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
                 <label>Beneficiario<select name="supplierId" defaultValue=""><option value="">—</option>{sups.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
                 <label>Detalle<input name="description" placeholder="Opcional" /></label>
@@ -435,6 +491,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
               </form>
             </div>
           </div>
+          </details>
         </>
       )}
 
@@ -444,6 +501,13 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
           {s.status === "received" && (
             <div className="card">
               <p style={{ marginTop: 0 }}>Recibido en bodega {s.receivedAt ? dateTime(s.receivedAt) : ""}{s.receivedByName ? ` por ${s.receivedByName}` : ""}.</p>
+              {rec && (
+                <div className="recsum">
+                  <div><span>Llegó</span><b>{rec.fillPct != null ? `${Math.round(rec.fillPct * 1000) / 10}%` : "—"}</b><small className="muted">{fmtQty(rec.received)} de {fmtQty(rec.expected)} unidades</small></div>
+                  <div className={rec.short ? "bad" : ""}><span>Faltantes</span><b>{rec.short ? `${rec.short} ${rec.short === 1 ? "producto" : "productos"}` : "Ninguno"}</b>{fin && rec.shortValue > 0 && <small>Valen {money(rec.shortValue)} a costo puesto: reclámalos al proveedor</small>}</div>
+                  <div><span>Sobrantes</span><b>{rec.over ? `${rec.over} ${rec.over === 1 ? "producto" : "productos"}` : "Ninguno"}</b>{fin && rec.overValue > 0 && <small className="muted">{money(rec.overValue)} a costo puesto</small>}</div>
+                </div>
+              )}
               {toPrint.length > 0 && <Link className="btn" href={labelsHref(toPrint)}>Imprimir etiquetas de lo recibido ({toPrint.reduce((t, i) => t + i.n, 0)})</Link>}
             </div>
           )}
@@ -563,7 +627,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
       )}
 
       <div className="card">
-        <details className="edit">
+        <details className="edit" id="datos" open={one(sp.editar) === "1"}>
           <summary>Editar datos del contenedor</summary>
           <form action={edit} className="fields" style={{ marginTop: 6 }}>{hidden(tab)}
             <label>N.º de contenedor<input name="container" defaultValue={s.container.startsWith("POR ASIGNAR") ? "" : s.container} placeholder={s.container} autoCapitalize="characters" /></label>
