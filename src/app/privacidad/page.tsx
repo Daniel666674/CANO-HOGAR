@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = { title: "Política de privacidad · Sofía" };
 
 const UPDATED = "9 de diciembre de 2026";
+const CONTACT = "daniel.acosta@blackscale.consulting";
 
 export default function Privacy() {
   return (
@@ -54,7 +55,8 @@ export default function Privacy() {
       <h2 id="eliminar-datos">6. Tus derechos y cómo eliminar tus datos</h2>
       <p>
         De acuerdo con la Ley 1581 de 2012 de Colombia, puedes conocer, actualizar, rectificar y pedir la eliminación de
-        tus datos. Para hacerlo, pídeselo al administrador de Cano Hogar o a BlackScale Consulting SAS. Retiraremos tu
+        tus datos. Para hacerlo, pídeselo al administrador de Cano Hogar o escríbenos a{" "}
+        <a href={`mailto:${CONTACT}`}>{CONTACT}</a>. Retiraremos tu
         número y eliminaremos tus conversaciones con Sofía en un plazo máximo de 15 días hábiles, salvo lo que la ley
         obligue a conservar.
       </p>
@@ -67,6 +69,11 @@ export default function Privacy() {
 
       <h2>8. Cambios</h2>
       <p>Si cambiamos esta política, publicaremos la nueva versión en esta misma página con su fecha.</p>
+
+      <h2>9. Contacto</h2>
+      <p>
+        BlackScale Consulting SAS · <a href={`mailto:${CONTACT}`}>{CONTACT}</a>
+      </p>
     </main>
   );
 }
