@@ -22,7 +22,7 @@ export function SofiaLive({ every = 3000 }: { every?: number }) {
 export function SimBox() {
   return (
     <textarea
-      name="text" rows={2} required maxLength={1000} placeholder="Ej: ¿cuántas cobijas burbuja hay en Medellín?"
+      name="text" rows={2} required maxLength={1000} placeholder="Ej: ¿cuántas cobijas burbuja hay en Bogotá?"
       onKeyDown={(e) => {
         if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); }
       }}

@@ -26,7 +26,7 @@ const PRESETS: Record<Role, string[]> = {
     "¿Qué contenedores vienen en camino y cuáles faltan por nacionalizar?",
     "Dame los pendientes del día",
     "¿Cuántas cobijas hay en total y en qué bodegas?",
-    "Traslada 20 toallas de Medellín a la otra bodega",
+    "Traslada 20 cobijas de Bogotá a la otra bodega",
   ],
 };
 const ROLE_HINT: Record<Role, string> = {

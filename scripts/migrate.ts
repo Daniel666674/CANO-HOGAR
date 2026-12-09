@@ -18,7 +18,7 @@ async function main() {
   const db = drizzle(sql);
   await migrate(db, { migrationsFolder: "./drizzle" });
   const existing = await db.select().from(locations).limit(1);
-  if (existing.length === 0) await db.insert(locations).values({ name: "Bodega Medellín" });
+  if (existing.length === 0) await db.insert(locations).values({ name: "Bodega Bogotá" });
   // First administrator: user "admin" with the password in APP_PASSWORD. They must replace it at the first sign-in.
   const anyUser = await db.select({ id: users.id }).from(users).limit(1);
   if (anyUser.length === 0) {

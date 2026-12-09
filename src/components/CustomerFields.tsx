@@ -12,7 +12,7 @@ export function CustomerFields({ c, finance, defaultCreditDays = 30, lists = [],
       <label>Contacto<input name="contact" defaultValue={c?.contact ?? ""} placeholder="Nombre de quien compra" /></label>
       <label>Teléfono / WhatsApp<input name="phone" defaultValue={c?.phone ?? ""} inputMode="tel" /></label>
       <label>Correo<input name="email" type="email" defaultValue={c?.email ?? ""} /></label>
-      <label>Ciudad<input name="city" defaultValue={c?.city ?? ""} placeholder="Medellín" /></label>
+      <label>Ciudad<input name="city" defaultValue={c?.city ?? ""} placeholder="Bogotá" /></label>
       <label>Dirección de entrega<input name="address" defaultValue={c?.address ?? ""} /></label>
       {finance ? (
         <>

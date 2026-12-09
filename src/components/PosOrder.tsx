@@ -229,7 +229,7 @@ export function PosOrder({ products, packs = [], rules = {}, customers, location
           <details className="pos-more" open>
             <summary>Validez y notas para el cliente</summary>
             <label>Válida por (días)<input name="validDays" type="number" min={1} max={180} defaultValue={validDays} inputMode="numeric" /></label>
-            <label>Notas para el cliente<input name="notes" placeholder="Ej. incluye transporte a Medellín" /></label>
+            <label>Notas para el cliente<input name="notes" placeholder="Ej. incluye transporte a Chía" /></label>
           </details>
         ) : (
           <details className="pos-more">

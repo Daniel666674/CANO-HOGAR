@@ -120,7 +120,7 @@ export default async function Close({ searchParams }: { searchParams: SP }) {
           <input type="hidden" name="day" value={day} />
           {loc && <input type="hidden" name="locationId" value={loc} />}
           <div className="fields">
-            <label className="grow">Nota (opcional)<input name="note" placeholder="Ej. quedó pendiente el camión de Medellín" /></label>
+            <label className="grow">Nota (opcional)<input name="note" placeholder="Ej. quedó pendiente el camión de Chía" /></label>
             <button>Cerrar el día</button>
           </div>
           <p className="muted small" style={{ marginBottom: 0 }}>Cerrar no bloquea nada: se puede seguir registrando. Queda la constancia de quién revisó el día y cómo terminó.</p>

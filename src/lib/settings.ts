@@ -28,7 +28,7 @@ export const DEFS = {
   company_phone: { group: "empresa", kind: "text", label: "Teléfono / WhatsApp", def: "", placeholder: "300 123 4567", maxLen: 40 },
   company_email: { group: "empresa", kind: "text", label: "Correo", def: "", placeholder: "ventas@canohogar.com", maxLen: 100 },
   company_address: { group: "empresa", kind: "text", label: "Dirección", def: "", placeholder: "Cra 50 # 10-20, bodega 3", maxLen: 120 },
-  company_city: { group: "empresa", kind: "text", label: "Ciudad", def: "Medellín", maxLen: 60 },
+  company_city: { group: "empresa", kind: "text", label: "Ciudad", def: "Bogotá", maxLen: 60 },
   payment_info: { group: "empresa", kind: "longtext", label: "Datos para pagos", help: "Cuenta bancaria, Nequi, etc. Sale en los pedidos con precios y en los estados de cuenta.", def: "", placeholder: "Bancolombia ahorros 123-456789-00 a nombre de Cano Hogar S.A.S.", maxLen: 400 },
   doc_footer: { group: "empresa", kind: "longtext", label: "Nota al pie de la remisión", def: "Documento interno de despacho. No es factura de venta.", maxLen: 200 },
 
