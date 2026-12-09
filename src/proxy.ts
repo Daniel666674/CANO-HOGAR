@@ -2,8 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { CHANGE_PASSWORD_PATH, COOKIE, canAccess, readSession } from "@/lib/auth";
 
 // Files the browser must fetch without a session: brand, PWA manifest, icons, service worker, offline page.
-// /api/cron checks its own secret (CRON_SECRET). /api/whatsapp checks Meta's signature (WHATSAPP_APP_SECRET). /d/<token> serves a document shared with a customer: the signed token is the key.
-const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png", "/api/cron", "/d", "/api/whatsapp", "/tienda"];
+// /api/cron checks its own secret (CRON_SECRET). /api/whatsapp checks Meta's signature (WHATSAPP_APP_SECRET). /api/nexus checks its bearer token (NEXUS_METRICS_TOKEN). /d/<token> serves a document shared with a customer: the signed token is the key.
+const PUBLIC = ["/brand", "/icons", "/manifest.webmanifest", "/sw.js", "/offline.html", "/icon.png", "/api/cron", "/d", "/api/whatsapp", "/tienda", "/api/nexus"];
 
 // First gate (fast, no database): is there a valid signed session? Pages and actions then re-check the user
 // against the database (active, same role, same session version) through requireUser / requireAdmin.
