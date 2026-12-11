@@ -105,7 +105,7 @@ async function main() {
   assert.ok(!names(bod).includes("cartera") && !names(bod).includes("buscar_clientes") && names(bod).includes("proponer_ajuste"));
   assert.ok(!names(ven).some((n) => ["proponer_entrada", "proponer_ajuste", "proponer_traslado", "proponer_deshacer"].includes(n)) && !names(ven).includes("cartera") && !names(ven).includes("importaciones"));
   assert.ok(toolsFor(admin).every((t) => (t.input_schema as { additionalProperties?: boolean }).additionalProperties === false));
-  assert.ok(toolsFor(admin).filter((t) => t.strict).length <= 20 && toolsFor(admin).filter((t) => ["proponer_pedido", "proponer_pago", "proponer_entrada", "proponer_cotizacion"].includes(t.name)).every((t) => t.strict));
+  assert.ok(!toolsFor(admin).some((t) => t.strict), "no strict tools: the API rejects that grammar size");
   assert.equal((await runTool("proponer_entrada", { producto_id: p.id, bodega_id: loc.id, cantidad: 1, referencia: "", nota: "" }, ctx(ven))).ok, false, "vendedor can't even call it");
   assert.equal((await runTool("cartera", { dias_minimos: 0, cliente: "" }, ctx(bod))).ok, false);
   const other = await runTool("proponer_entrada", { producto_id: p.id, bodega_id: loc2.id, cantidad: 5, referencia: "", nota: "" }, ctx(bod));
