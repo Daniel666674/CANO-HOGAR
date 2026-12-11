@@ -12,7 +12,9 @@ import { round3, unitShort, allowsDecimals } from "@/lib/units";
 import type { Role } from "@/db/schema";
 
 export interface SofiaUser { id: number; name: string; role: Role; locationId: number | null; enabled?: boolean }
-export interface ToolCtx { user: SofiaUser; conv: string; runId: string; dryRun: boolean; allowChanges?: boolean; allowMoney?: boolean }
+/** Extra messages a tool wants sent after Sofía's answer: PDFs, or texts ready to forward to a customer. */
+export type Outgoing = { type: "text"; body: string } | { type: "doc"; name: string; caption?: string; bytes: Uint8Array };
+export interface ToolCtx { user: SofiaUser; conv: string; runId: string; dryRun: boolean; allowChanges?: boolean; allowMoney?: boolean; outbox?: Outgoing[] }
 
 export const isAdmin = (u: SofiaUser) => u.role === "admin";
 export const isWh = (u: SofiaUser) => u.role === "admin" || u.role === "bodega";

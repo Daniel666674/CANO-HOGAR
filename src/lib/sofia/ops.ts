@@ -41,7 +41,7 @@ const day = (v: unknown) => {
   return s;
 };
 /** Accepts 12, "12", "PED-00012", "ped 12". */
-const orderId = (v: unknown) => {
+export const orderId = (v: unknown) => {
   const n = Number(String(v ?? "").replace(/\D/g, ""));
   if (!n) throw new ToolError("Dime el número del pedido (PED-…).");
   return n;
@@ -53,7 +53,7 @@ async function customer(id: number) {
   return c;
 }
 /** The order, if this person may act on it (sellers: only theirs; one-warehouse users: only from their warehouse). */
-async function orderFor(u: SofiaUser, id: number) {
+export async function orderFor(u: SofiaUser, id: number) {
   const o = await getOrder(id);
   if (!o) throw new ToolError(`No existe el pedido ${orderLabel(id)}.`);
   if (u.role === "vendedor" && o.createdBy !== u.id) throw new ToolError("Ese pedido no es tuyo: solo puedes ver y anular tus propios pedidos.");

@@ -11,15 +11,42 @@ import { alerts, type Alert } from "@/lib/alerts";
 import { customersToCall } from "@/lib/home";
 import { money } from "@/lib/format";
 import { getAllSettings, type Settings } from "@/lib/settings";
-import { sendTemplate, sendText, whatsappConfigured } from "@/lib/sofia/whatsapp";
+import { sendDocument, sendTemplate, sendText, whatsappConfigured } from "@/lib/sofia/whatsapp";
+import { monthReportPdf } from "@/lib/documents";
+import { lastWeeks, monthName, pct, periodStats, previousMonth, topIn } from "@/lib/owner-report";
 import type { Role } from "@/db/schema";
 
 export interface NoticeUser { id: number; name: string; role: Role; phone: string | null; locationId: number | null; digest?: boolean; alerts?: boolean }
 export interface Sender {
   text(to: string, body: string): Promise<void>;
   template(to: string, name: string, lang: string, params: string[]): Promise<void>;
+  doc?(to: string, bytes: Uint8Array, name: string, caption?: string): Promise<void>;
 }
-export const realSender: Sender = { text: sendText, template: sendTemplate };
+export const realSender: Sender = { text: sendText, template: sendTemplate, doc: sendDocument };
+
+/* ───────────── Documents that go with a notice ───────────── */
+
+/** A PDF that goes with a notice. Stored as a marker in the queued text, so it is built fresh when it goes out. */
+export type DocRef = { kind: "informe_mes"; ym: string };
+const DOC_MARK = /\n*\[\[doc:informe_mes:(\d{4}-\d{2})\]\]/g;
+export const docMarks = (docs: DocRef[] = []) => docs.map((d) => `\n[[doc:${d.kind}:${d.ym}]]`).join("");
+/** Separates the text of a queued notice from the documents it carries. */
+export function splitDocs(body: string): { text: string; docs: DocRef[] } {
+  const docs = [...body.matchAll(DOC_MARK)].map((x) => ({ kind: "informe_mes" as const, ym: x[1] }));
+  return { text: body.replace(DOC_MARK, "").trimEnd(), docs };
+}
+export async function renderDoc(ref: DocRef) {
+  const d = await monthReportPdf(ref.ym);
+  return { bytes: d.bytes, name: d.name, caption: `📊 Informe de ${monthName(ref.ym)}` };
+}
+
+/** Monday: the week that ended. The first working day of the month (the 1st, or the 2nd when the 1st is Sunday): the monthly report. */
+const local = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(now);
+export const isMonday = (now = new Date()) => new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: TZ }).format(now) === "Mon";
+export function isReportDay(now = new Date()) {
+  const d = +local(now).slice(8, 10);
+  return d === 1 || (d === 2 && isMonday(now));
+}
 
 const TZ = "America/Bogota";
 const WINDOW_MS = 24 * 3600e3 - 15 * 60e3; // a margin so a message is never sent just as the window closes
@@ -105,16 +132,38 @@ async function yesterday(u: NoticeUser): Promise<string[]> {
   return out;
 }
 
-export interface Built { body: string; keys: string[]; count: number }
+const sign = (p: number | null) => (p == null ? "" : ` (${p > 0 ? "+" : ""}${p}% vs la anterior)`);
+const shortRange = (from: string, to: string) => {
+  const f = (s: string) => new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(s + "T00:00:00Z")).replace(".", "");
+  return `${f(from)} – ${f(to)}`;
+};
+
+/** "La semana pasada" for Monday's summary: the owner sees the company, a seller sees their own sales. */
+export async function weekBlock(u: NoticeUser, now = new Date()): Promise<string[]> {
+  if (u.role === "bodega") return [];
+  const w = lastWeeks(local(now));
+  const seller = u.role === "vendedor" ? u.id : undefined;
+  const [cur, prev, top] = await Promise.all([periodStats(w.from, w.to, seller), periodStats(w.prevFrom, w.prevTo, seller), topIn(w.from, w.to, 3, seller)]);
+  const out = ["", `*📅 La semana pasada* (${shortRange(w.from, w.to)})`];
+  out.push(`- ${seller ? "Te despacharon" : "Despachado"}: *${money(cur.sales)}*${sign(pct(cur.sales, prev.sales))}`);
+  out.push(`- Cobrado: *${money(cur.collected)}*${sign(pct(cur.collected, prev.collected))}`);
+  if (cur.orders) out.push(`- ${plural(cur.orders, "pedido", "pedidos")} · ${plural(cur.customers, "cliente", "clientes")}${!seller && cur.marginPct != null ? ` · margen ${Math.round(cur.marginPct)}%` : ""}`);
+  if (top.customers.length) out.push(`- Mejores clientes: ${top.customers.map((c) => `${c.name} (${money(c.total)})`).join(", ")}`);
+  if (top.products.length) out.push(`- Lo más vendido: ${top.products.map((p) => p.name).join(", ")}`);
+  return out;
+}
+
+export interface Built { body: string; keys: string[]; count: number; docs?: DocRef[] }
 
 /** The morning summary for one person. `count` is how many alerts it carries. */
-export async function buildDigest(u: NoticeUser, opts: { base?: string; now?: Date; cache?: Map<string, Alert[]> } = {}): Promise<Built> {
+export async function buildDigest(u: NoticeUser, opts: { base?: string; now?: Date; cache?: Map<string, Alert[]>; noDocs?: boolean } = {}): Promise<Built> {
   const now = opts.now ?? new Date();
-  const [ayer, list] = await Promise.all([yesterday(u), alertsFor(u.role, opts.cache)]);
+  const [ayer, list, week] = await Promise.all([yesterday(u), alertsFor(u.role, opts.cache), isMonday(now) ? weekBlock(u, now) : Promise.resolve([])]);
+  const report = !opts.noDocs && u.role === "admin" && isReportDay(now) ? previousMonth(local(now)) : null;
   const bad = list.filter((a) => a.level === "bad");
   const warn = list.filter((a) => a.level === "warn");
   const info = list.filter((a) => a.level === "info");
-  const parts = [`☀️ *Buenos días, ${first(u.name)}*`, `Tu resumen del ${dayLabel(now)}:`, "", "*Ayer*", ...ayer];
+  const parts = [`☀️ *Buenos días, ${first(u.name)}*`, `Tu resumen del ${dayLabel(now)}:`, "", "*Ayer*", ...ayer, ...week];
   let left = 0;
   const block = (title: string, xs: Alert[]) => {
     if (!xs.length) return;
@@ -127,8 +176,14 @@ export async function buildDigest(u: NoticeUser, opts: { base?: string; now?: Da
   if (info.length) parts.push("", `ℹ️ ${plural(info.length, "cosa informativa", "cosas informativas")} más en la app.`);
   if (u.role !== "vendedor" && !list.length) parts.push("", "✅ Nada urgente hoy. Todo en orden.");
   if (opts.base) parts.push("", `Ver todo: ${opts.base}${u.role === "vendedor" ? "/" : "/alerts"}`);
+  if (report) parts.push("", `📊 Cerró ${monthName(report).split(" ")[0]}: te mando el informe del mes en PDF 👇`);
   parts.push("Si quieres detalle de algo, pregúntame aquí 😉");
-  return { body: parts.join("\n"), keys: list.filter(isUrgent).map(alertKey), count: bad.length + warn.length };
+  // The week and the monthly report are news by themselves: they count, so they go out even on a quiet morning.
+  return {
+    body: parts.join("\n"), keys: list.filter(isUrgent).map(alertKey),
+    count: bad.length + warn.length + (week.length ? 1 : 0) + (report ? 1 : 0),
+    docs: report ? [{ kind: "informe_mes", ym: report }] : undefined,
+  };
 }
 
 /** Urgent alerts this person has not been told about this week, or null when there are none. */
@@ -172,7 +227,9 @@ export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manua
   const ev = (type: string, text: string | null, data?: unknown) =>
     db.insert(assistantEvents).values({ runId, conv: u.phone!, userId: u.id, channel: "whatsapp", type, text, data: data ?? null });
   const save = async (o: Outcome) => {
-    const [row] = await db.insert(assistantNotices).values({ userId: u.id, kind, keys: b.keys, body: b.body, status: o.status, via: o.via ?? null, error: o.error ?? null })
+    // A queued notice keeps its documents as markers; they are built when the person answers.
+    const body = o.status === "queued" ? b.body + docMarks(b.docs) : b.body;
+    const [row] = await db.insert(assistantNotices).values({ userId: u.id, kind, keys: b.keys, body, status: o.status, via: o.via ?? null, error: o.error ?? null })
       .returning({ id: assistantNotices.id });
     return { ...o, id: row.id };
   };
@@ -183,6 +240,15 @@ export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manua
       return save({ status: "failed", via: "texto", error: (e as Error).message.slice(0, 400) });
     }
     await ev("out", b.body, { aviso: kind });
+    for (const ref of b.docs ?? []) {
+      try {
+        const d = await renderDoc(ref);
+        if (sender.doc) await sender.doc(u.phone, d.bytes, d.name, d.caption);
+        await ev("out", `📄 ${d.name}`, { aviso: kind, documento: d.name });
+      } catch (e) {
+        await ev("error", `No se pudo enviar el documento: ${(e as Error).message}`.slice(0, 500));
+      }
+    }
     await ev("done", null);
     return save({ status: "sent", via: "texto" });
   }

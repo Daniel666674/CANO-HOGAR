@@ -9,6 +9,7 @@ import { daysAgoISO, todayISO } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 import { company } from "@/lib/settings";
 import { getQuote, quoteLabel } from "@/lib/quotes";
+import { monthReport } from "@/lib/owner-report";
 
 const GOLD = rgb(0.72, 0.53, 0.17), INK = rgb(0.14, 0.1, 0.07), MUTED = rgb(0.46, 0.41, 0.35), LINE = rgb(0.85, 0.81, 0.75), BAND = rgb(0.96, 0.94, 0.9), RED = rgb(0.7, 0.15, 0.12);
 const W = 612, H = 792, M = 42;
@@ -260,4 +261,114 @@ export async function statementPdf(customerId: number) {
   if (d.co.paymentInfo) { d.y -= 6; d.para(`Datos para pago: ${d.co.paymentInfo}`, M, W - 2 * M); }
   d.footer("Si ya realizó un pago que no aparece aquí, por favor envíenos el comprobante.");
   return { bytes: await d.bytes(), name: `Estado de cuenta ${c.name}.pdf`.replace(/[\\/:*?"<>|]/g, ""), title };
+}
+
+/* ───────────── Monthly report for the owner ───────────── */
+
+const pctTxt = (cur: number, prev: number) => {
+  if (prev <= 0) return cur > 0 ? "nuevo" : "—";
+  const p = Math.round(((cur - prev) / prev) * 100);
+  return `${p > 0 ? "+" : ""}${p}%`;
+};
+const GREEN = rgb(0.18, 0.42, 0.33);
+
+/** The month in numbers: sales against last month and last year, the 12-month trend, best customers and products, sellers, receivables and inventory. */
+export async function monthReportPdf(ym: string) {
+  const r = await monthReport(ym);
+  const title = `Informe de ${r.name}`;
+  const d = await Doc.create(title);
+  d.header("Informe del mes", [r.name[0].toUpperCase() + r.name.slice(1), r.partial ? "Mes en curso (parcial)" : `Generado ${dayTime(new Date())}`]);
+
+  // Key numbers
+  const kpis = [
+    { label: "VENTAS DESPACHADAS", value: money(r.cur.sales), note: `${pctTxt(r.cur.sales, r.prev.sales)} vs ${r.prevName.split(" ")[0]}` },
+    { label: "COBRADO", value: money(r.cur.collected), note: `${pctTxt(r.cur.collected, r.prev.collected)} vs mes anterior` },
+    { label: "MARGEN BRUTO", value: r.cur.marginPct == null ? "—" : `${r.cur.marginPct.toFixed(1)}%`, note: r.cur.revenue ? `${money(r.cur.revenue - r.cur.cogs)} de utilidad bruta` : "Sin ventas" },
+    { label: "PEDIDOS · CLIENTES", value: `${r.cur.orders} · ${r.cur.customers}`, note: r.cur.orders ? `Ticket promedio ${money(r.cur.sales / r.cur.orders)}` : "" },
+  ];
+  const bw = (W - 2 * M - 3 * 10) / 4, top = d.y;
+  kpis.forEach((k, i) => {
+    const x = M + i * (bw + 10);
+    d.page.drawRectangle({ x, y: top - 58, width: bw, height: 64, color: BAND });
+    d.page.drawRectangle({ x, y: top - 58, width: 2.5, height: 64, color: GOLD });
+    d.text(k.label, x + 10, top - 8, { size: 7, font: d.bold, color: MUTED, maxW: bw - 16 });
+    d.text(k.value, x + 10, top - 28, { size: 14, font: d.bold, maxW: bw - 16 });
+    d.text(k.note, x + 10, top - 46, { size: 7, color: MUTED, maxW: bw - 16 });
+  });
+  d.y = top - 80;
+
+  // 12-month trend: bars for sales, the month of the report in gold
+  d.text("Ventas de los últimos 12 meses", M, d.y, { size: 11, font: d.bold }); d.y -= 14;
+  const chartH = 110, chartW = W - 2 * M, base = d.y - chartH;
+  const max = Math.max(1, ...r.trend.map((t) => t.revenue));
+  const slot = chartW / r.trend.length, barW = slot * 0.62;
+  d.page.drawLine({ start: { x: M, y: base }, end: { x: W - M, y: base }, thickness: 0.6, color: LINE });
+  r.trend.forEach((t, i) => {
+    const h = (t.revenue / max) * (chartH - 22), x = M + i * slot + (slot - barW) / 2;
+    if (h > 0) d.page.drawRectangle({ x, y: base, width: barW, height: h, color: t.ym === r.ym ? GOLD : rgb(0.8, 0.74, 0.64) });
+    const label = new Intl.DateTimeFormat("es-CO", { month: "short", timeZone: "UTC" }).format(new Date(t.ym + "-01T00:00:00Z")).replace(".", "");
+    d.text(label, x + barW / 2 - d.reg.widthOfTextAtSize(label, 7) / 2, base - 10, { size: 7, color: MUTED });
+    if (t.revenue > 0) {
+      const pesos = t.revenue / 100;
+      const v = pesos >= 1e7 ? `${Math.round(pesos / 1e6)}M` : pesos >= 1e6 ? `${(pesos / 1e6).toFixed(1).replace(".", ",")}M` : `${Math.round(pesos / 1e3)}k`;
+      d.text(v, x + barW / 2 - d.reg.widthOfTextAtSize(v, 6.5) / 2, base + h + 3, { size: 6.5, color: MUTED });
+    }
+  });
+  d.y = base - 28;
+  d.para("Ventas según lo despachado (precio de venta de cada salida). El mes del informe va resaltado.", M, W - 2 * M, { size: 7.5, color: MUTED });
+  d.y -= 8;
+
+  // Best customers and products
+  d.ensure(90); d.text("Mejores clientes", M, d.y, { size: 11, font: d.bold }); d.y -= 16;
+  if (!r.top.customers.length) { d.para("Sin despachos este mes.", M, W - 2 * M, { color: MUTED }); d.y -= 6; }
+  else d.table([{ title: "#", w: 24 }, { title: "Cliente", w: 300 }, { title: "Pedidos", w: 70, align: "right" }, { title: "Ventas", w: 110, align: "right" }, { title: "% del mes", w: 70, align: "right" }],
+    r.top.customers.map((c, i) => [String(i + 1), c.name, String(c.orders), money(c.total), r.cur.sales ? `${Math.round((c.total / r.cur.sales) * 100)}%` : ""]));
+
+  d.ensure(90); d.text("Productos que más vendieron", M, d.y, { size: 11, font: d.bold }); d.y -= 16;
+  if (!r.margins.length) { d.para("Sin ventas este mes.", M, W - 2 * M, { color: MUTED }); d.y -= 6; }
+  else d.table([{ title: "#", w: 24 }, { title: "Producto", w: 250 }, { title: "Unidades", w: 70, align: "right" }, { title: "Ventas", w: 100, align: "right" }, { title: "Margen", w: 80, align: "right" }],
+    r.margins.map((p, i) => [String(i + 1), p.name, `${qty(Math.round(p.units))} ${unitShort(p.unit)}`, money(p.revenue), p.pct == null ? "—" : `${(p.pct * 100).toFixed(0)}%`]));
+  if (r.worstMargins.length && r.worstMargins[0].pct != null && r.worstMargins[0].pct < 0.15) {
+    d.para(`Ojo con el margen: ${r.worstMargins.filter((p) => (p.pct ?? 1) < 0.15).map((p) => `${p.name} (${((p.pct ?? 0) * 100).toFixed(0)}%)`).join(", ")}.`, M, W - 2 * M, { size: 8.5, color: RED });
+    d.y -= 6;
+  }
+
+  if (r.sellers.length > 1 || (r.sellers[0] && r.sellers[0].name !== "Sin vendedor")) {
+    d.ensure(90); d.text("Ventas por vendedor", M, d.y, { size: 11, font: d.bold }); d.y -= 16;
+    d.table([{ title: "Vendedor", w: 250 }, { title: "Pedidos", w: 70, align: "right" }, { title: "Clientes", w: 70, align: "right" }, { title: "Ventas", w: 110, align: "right" }],
+      r.sellers.map((s) => [s.name, String(s.orders), String(s.customers), money(s.total)]));
+  }
+
+  // Money owed to the company, today
+  d.ensure(150);
+  d.text("Cartera hoy", M, d.y, { size: 11, font: d.bold });
+  d.text(`Total ${money(r.receivables.total)} · vencido ${money(r.receivables.overdue)}`, W - M, d.y, { size: 9, font: d.bold, align: "right", color: r.receivables.overdue > 0 ? RED : INK });
+  d.y -= 16;
+  d.table([{ title: "Antigüedad", w: 200 }, { title: "Remisiones", w: 100, align: "right" }, { title: "Saldo", w: 140, align: "right" }],
+    r.receivables.buckets.map((b) => [b.label, String(b.count), money(b.amount)]), { rowColor: (i) => (i >= 3 && r.receivables.buckets[i].amount > 0 ? RED : undefined) });
+
+  // Inventory
+  d.ensure(120);
+  d.text("Inventario hoy", M, d.y, { size: 11, font: d.bold }); d.y -= 16;
+  const h = r.health;
+  d.parties([
+    { label: "Valor a costo", lines: [money(h.stockValue), h.daysOfStock != null ? `Alcanza para ~${h.daysOfStock} días` : ""] },
+    { label: "Rotación", lines: [h.turnover != null ? `${h.turnover.toFixed(1)} veces al año` : "—", "Al ritmo de los últimos 90 días"] },
+    { label: `Sin venta en ${h.deadDays} días`, lines: [money(h.deadValue), `${h.deadCount} productos quietos`] },
+  ]);
+
+  if (r.risk.length) {
+    d.ensure(90); d.text("Productos que se pueden agotar", M, d.y, { size: 11, font: d.bold }); d.y -= 16;
+    d.table([{ title: "Producto", w: 260 }, { title: "Disponible", w: 90, align: "right" }, { title: "Venta diaria", w: 90, align: "right" }, { title: "Venta en riesgo", w: 110, align: "right" }],
+      r.risk.map((p) => [p.name, `${qty(p.available)} ${unitShort(p.unit)}`, qty(Math.round(p.daily * 10) / 10), money(p.atRisk)]));
+  }
+  if (r.quiet.length) {
+    d.ensure(90); d.text("Clientes que dejaron de comprar", M, d.y, { size: 11, font: d.bold }); d.y -= 16;
+    d.table([{ title: "Cliente", w: 240 }, { title: "Última compra", w: 100 }, { title: "Suele comprar cada", w: 110, align: "right" }, { title: "Compra promedio", w: 100, align: "right" }],
+      r.quiet.map((c) => [c.name, `hace ${c.since} días`, `${c.gap} días`, money(c.avg)]));
+  }
+  d.ensure(30);
+  d.para(`Comparado con ${r.prevName}: ventas ${money(r.prev.sales)} (${pctTxt(r.cur.sales, r.prev.sales)}), cobrado ${money(r.prev.collected)}. Hace un año (${r.lyName}): ventas ${money(r.ly.sales)}${r.ly.sales > 0 ? ` (${pctTxt(r.cur.sales, r.ly.sales)})` : ""}.`, M, W - 2 * M, { size: 8.5, color: GREEN });
+  d.footer(`${d.co.name} · Informe del mes preparado por Sofía con los datos del sistema.`);
+  return { bytes: await d.bytes(), name: `Informe ${r.name}.pdf`, title };
 }

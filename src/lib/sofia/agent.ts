@@ -4,10 +4,10 @@ import Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantConvs, assistantEvents, assistantPending, locations, users } from "@/db/schema";
-import { executePending, runTool, toolsFor, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
+import { executePending, runTool, toolsFor, type Outgoing, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
 import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, supportsFallback, type Tokens } from "@/lib/sofia/pricing";
 import { getAllSettings } from "@/lib/settings";
-import { buildDigest, takeQueued } from "@/lib/sofia/notices";
+import { buildDigest, renderDoc, splitDocs, takeQueued } from "@/lib/sofia/notices";
 import { rulesFor, rulesPrompt } from "@/lib/sofia/rules";
 
 export { SOFIA_MODEL, claudeConfigured, costUsd } from "@/lib/sofia/pricing";
@@ -45,6 +45,9 @@ Cambios (pedidos, cotizaciones, contactos con clientes, despachos, pagos, client
 - Luego muestra el resumen que devolvió la herramienta, tal cual, y termina preguntando "¿Confirmo?". El sistema guarda el cambio solo cuando la persona responde que sí; tú no confirmas nada ni digas que quedó guardado.
 - Si una herramienta devuelve un error, explícalo en palabras simples y sugiere qué hacer.
 - Vender más: para vendedores y administradores, seguimiento_clientes dice a quién llamar hoy y quién dejó de comprar; cotizaciones muestra las activas. Si alguien pide "una cotización" o "precios para" un cliente, usa proponer_cotizacion; cuando cuenten una llamada o visita, ofrece registrarla con proponer_contacto.
+- Documentos: si piden una cotización, pedido, remisión, estado de cuenta o el informe del mes "en PDF", "mándamelo" o para reenviárselo al cliente, usa enviar_documento: el PDF llega a este chat después de tu mensaje.
+- Cobros: si piden cobrar, "a quién le cobro" o "mensajes de cobro", usa preparar_cobros: cada mensaje sale aparte, listo para reenviar al cliente. Tú nunca le escribes a un cliente.
+- Para ventas de un periodo (la semana pasada, un mes, una quincena) usa ventas_periodo con las fechas exactas.
 - Un cambio a la vez. Si piden varios, prepara el primero y avisa que sigues con el siguiente cuando confirme.
 
 Lo que se hace solo en la app (dilo con amabilidad): recibir un contenedor en bodega con sus costos, aprobar conteos físicos, anular un despacho o un pago, cambiar costos, editar usuarios y la configuración.
@@ -63,6 +66,8 @@ export interface Incoming {
   dryRun?: boolean;
   /** Sends the reply (WhatsApp). The simulator leaves it out: the reply is in the log. */
   send?: (text: string) => Promise<void>;
+  /** Sends a PDF (WhatsApp). Without it, documents are only recorded in the log. */
+  sendDoc?: (bytes: Uint8Array, name: string, caption?: string) => Promise<void>;
   model?: ModelClient;
   /** Photos sent with the message, read by the model in this turn only (not stored). */
   images?: { data: string; mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp" }[];
@@ -87,11 +92,24 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     .onConflictDoNothing().returning({ id: assistantEvents.id });
   if (!first) return null;
 
-  const reply = async (text: string, data?: unknown) => {
+  /** Extra messages after the answer: documents and texts to forward. Each one is logged; a failure does not stop the rest. */
+  const sendExtras = async (extras: Outgoing[]) => {
+    for (const x of extras) {
+      if (x.type === "text") {
+        await log("out", x.body, { reenviar: true });
+        if (m.send) { try { await m.send(x.body); } catch (e) { await log("error", `No se pudo enviar por WhatsApp: ${(e as Error).message}`.slice(0, 500)); } }
+      } else {
+        await log("out", `📄 ${x.name}`, { documento: x.name, kb: Math.round(x.bytes.length / 1024) });
+        if (m.sendDoc) { try { await m.sendDoc(x.bytes, x.name, x.caption); } catch (e) { await log("error", `No se pudo enviar el documento: ${(e as Error).message}`.slice(0, 500)); } }
+      }
+    }
+  };
+  const reply = async (text: string, data?: unknown, extras: Outgoing[] = []) => {
     await log("out", text, data);
     if (m.send) {
       try { await m.send(text); } catch (e) { await log("error", `No se pudo enviar por WhatsApp: ${(e as Error).message}`.slice(0, 500)); }
     }
+    await sendExtras(extras);
     await log("done", null, { ms: Date.now() - started });
     return text;
   };
@@ -127,13 +145,20 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
   // Notices waiting for the person to answer the template: they go out first.
   if (m.channel === "whatsapp" && m.send && !m.dryRun) {
     const queued = await takeQueued(user.id);
-    for (const b of queued) {
+    const texts: string[] = [];
+    for (const raw of queued) {
+      const { text: b, docs } = splitDocs(raw);
+      texts.push(b);
       await log("out", b, { aviso: "entregado" });
       try { await m.send(b); } catch (e) { await log("error", `No se pudo enviar el aviso: ${(e as Error).message}`.slice(0, 500)); }
+      for (const ref of docs) {
+        try { const d = await renderDoc(ref); await sendExtras([{ type: "doc", ...d }]); }
+        catch (e) { await log("error", `No se pudo armar el documento: ${(e as Error).message}`.slice(0, 500)); }
+      }
     }
     if (queued.length && (SEE.test(m.text) || DIGEST.test(m.text) || m.fixedReply)) {
       await log("done", null, { ms: Date.now() - started });
-      return queued.join("\n\n");
+      return texts.join("\n\n");
     }
   }
   if (!settings.sofia_enabled) {
@@ -143,7 +168,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
   }
   if (m.fixedReply) return reply(m.fixedReply);
   if (DIGEST.test(m.text)) {
-    const d = await buildDigest({ ...user, phone: null }, { base: process.env.APP_URL?.replace(/\/$/, "") });
+    const d = await buildDigest({ ...user, phone: null }, { base: process.env.APP_URL?.replace(/\/$/, ""), noDocs: true });
     return reply(d.body, { aviso: "pedido" });
   }
   const PENDING_MINUTES = settings.sofia_confirm_minutes;
@@ -215,12 +240,12 @@ async function history(conv: string, beforeId: number) {
 async function think(
   m: Incoming, user: SofiaUser, runId: string, dropped: string | null, allowChanges: boolean,
   log: (type: string, text: string | null, data?: unknown, t?: Tokens) => Promise<unknown>,
-  reply: (text: string, data?: unknown) => Promise<string>,
+  reply: (text: string, data?: unknown, extras?: Outgoing[]) => Promise<string>,
   allowMoney = true,
 ) {
   const call = m.model ?? realModel;
   const model = SOFIA_MODEL();
-  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges, allowMoney };
+  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges, allowMoney, outbox: [] };
   const [lastIn] = await db.select({ id: assistantEvents.id }).from(assistantEvents)
     .where(and(eq(assistantEvents.runId, runId), eq(assistantEvents.type, "in")));
   const messages = await history(m.conv, lastIn.id);
@@ -292,8 +317,8 @@ async function think(
     let final = text || "Perdón, no te entendí bien. ¿Me lo dices de otra forma?";
     if (proposal && !final.includes(proposal)) final += `\n\n*${proposal}*\n¿Confirmo?`;
     else if (proposal && !/confirmo/i.test(final)) final += "\n¿Confirmo?";
-    return reply(final);
+    return reply(final, undefined, ctx.outbox);
   }
   await log("error", "Demasiados pasos sin una respuesta final");
-  return reply(proposal ? `*${proposal}*\n¿Confirmo?` : "Me enredé con esa consulta 😅 ¿Me la dices más corta?");
+  return reply(proposal ? `*${proposal}*\n¿Confirmo?` : "Me enredé con esa consulta 😅 ¿Me la dices más corta?", undefined, ctx.outbox);
 }

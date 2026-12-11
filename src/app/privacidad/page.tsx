@@ -41,7 +41,7 @@ export default function Privacy() {
 
       <h2>4. Con quién se comparten</h2>
       <ul>
-        <li><b>Meta Platforms (WhatsApp Business Platform):</b> transporta los mensajes.</li>
+        <li><b>Meta Platforms (WhatsApp Business Platform):</b> transporta los mensajes y los documentos PDF (cotizaciones, remisiones, estados de cuenta, informes) que el empleado le pide a Sofía.</li>
         <li><b>Anthropic:</b> proveedor del modelo de inteligencia artificial que redacta las respuestas. Recibe el contenido de la conversación solo para generar la respuesta.</li>
         <li><b>Vercel y Neon:</b> alojamiento de la aplicación y de la base de datos.</li>
       </ul>

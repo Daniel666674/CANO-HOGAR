@@ -46,6 +46,24 @@ export async function sendTemplate(to: string, name: string, lang: string, param
   });
 }
 
+/**
+ * Sends a PDF as a WhatsApp document. It is uploaded to Meta first (no public link to our data),
+ * then sent by its media id. WhatsApp accepts documents up to 100 MB; ours are a few KB.
+ */
+export async function sendDocument(to: string, bytes: Uint8Array, filename: string, caption?: string) {
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", "application/pdf");
+  form.append("file", new Blob([Buffer.from(bytes)], { type: "application/pdf" }), filename);
+  const up = await fetch(`${GRAPH}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/media`, {
+    method: "POST", headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` }, body: form,
+  });
+  if (!up.ok) throw new Error(`WhatsApp media ${up.status}: ${(await up.text()).slice(0, 300)}`);
+  const { id } = (await up.json()) as { id?: string };
+  if (!id) throw new Error("WhatsApp no devolvió el id del documento");
+  await graph({ messaging_product: "whatsapp", to, type: "document", document: { id, filename, ...(caption ? { caption: caption.slice(0, 1000) } : {}) } });
+}
+
 /** Blue ticks + "escribiendo…" while Sofía thinks. Best effort. */
 export async function markRead(messageId: string) {
   try {

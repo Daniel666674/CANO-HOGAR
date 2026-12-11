@@ -5,7 +5,7 @@ import { keysOf, type Settings } from "@/lib/settings";
 import { baseUrl } from "@/lib/whatsapp";
 import { whatsappConfigured } from "@/lib/sofia/whatsapp";
 import { formatPhone } from "@/lib/sofia/phone";
-import { buildDigest, buildUrgent, isSunday, lastNoticeByUser, noticeLog, recentKeys } from "@/lib/sofia/notices";
+import { buildDigest, buildUrgent, isSunday, lastNoticeByUser, noticeLog, recentKeys, splitDocs } from "@/lib/sofia/notices";
 import { SettingField } from "@/components/SettingField";
 import { saveNoticeSettings, sendNoticeNow, toggleNotice } from "../actions";
 import { ago, Chips, dayTime, WaText } from "./shared";
@@ -123,7 +123,7 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
                   <td className="nowrap">{names.get(n.userId) ?? "—"}</td>
                   <td className="small">{KIND[n.kind] ?? n.kind}{n.via === "plantilla" ? " · plantilla" : ""}</td>
                   <td><span className={"pill " + cls}>{label}</span>{n.error && <div className="small" style={{ color: "var(--out)" }}>{n.error}</div>}</td>
-                  <td className="wrap"><details><summary className="small">{n.body.split("\n").find((x) => x.trim() && !x.startsWith("☀️") && !x.startsWith("⚠️"))?.slice(0, 70) ?? "ver"}</summary><div className="notice-body"><WaText text={n.body} /></div></details></td>
+                  <td className="wrap"><details><summary className="small">{n.body.split("\n").find((x) => x.trim() && !x.startsWith("☀️") && !x.startsWith("⚠️"))?.slice(0, 70) ?? "ver"}</summary><div className="notice-body"><WaText text={splitDocs(n.body).text} />{splitDocs(n.body).docs.length ? <p className="small muted">📄 Con el informe del mes en PDF</p> : null}</div></details></td>
                 </tr>
               );
             })}</tbody>

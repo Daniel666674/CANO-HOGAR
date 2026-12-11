@@ -18,7 +18,8 @@ import {
   type SofiaUser, type ToolCtx, type ToolDef,
 } from "@/lib/sofia/toolkit";
 import { OPS, OPS_EXEC, MONEY_KINDS, MONEY_TOOLS } from "@/lib/sofia/ops";
-export { ToolError, type SofiaUser, type ToolCtx } from "@/lib/sofia/toolkit";
+import { DOC_TOOLS } from "@/lib/sofia/docs";
+export { ToolError, type SofiaUser, type ToolCtx, type Outgoing } from "@/lib/sofia/toolkit";
 
 const BASE: ToolDef[] = [
   {
@@ -282,7 +283,7 @@ const BASE: ToolDef[] = [
   },
 ];
 
-const TOOLS: ToolDef[] = [...BASE, ...OPS];
+const TOOLS: ToolDef[] = [...BASE, ...OPS, ...DOC_TOOLS];
 
 /** The tool definitions this user may use, in the API's format. The last one carries the cache breakpoint. */
 const isChange = (name: string) => name.startsWith("proponer_");

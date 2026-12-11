@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { handleIncoming } from "@/lib/sofia/agent";
-import { downloadImage, markRead, parseWebhook, sendText, userByPhone, verifySignature, type ImageType } from "@/lib/sofia/whatsapp";
+import { downloadImage, markRead, parseWebhook, sendDocument, sendText, userByPhone, verifySignature, type ImageType } from "@/lib/sofia/whatsapp";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -33,6 +33,7 @@ export async function POST(req: Request) {
         const user = await userByPhone(m.from);
         if (user && user.enabled) await markRead(m.id);
         const send = (t: string) => sendText(m.from, t);
+        const sendDoc = (bytes: Uint8Array, name: string, caption?: string) => sendDocument(m.from, bytes, name, caption);
         let text = m.text?.trim() || "";
         let images: { data: string; mediaType: ImageType }[] | undefined;
         let fixedReply: string | undefined;
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
             ? "Todavía no escucho notas de voz 🎙️ ¿Me lo escribes? Las fotos sí las leo 📷"
             : "Por ahora leo mensajes de texto y fotos ✍️📷 ¿Me lo escribes?";
         }
-        await handleIncoming({ conv: m.from, channel: "whatsapp", user, text, images, waId: m.id, send, profileName: m.name, fixedReply });
+        await handleIncoming({ conv: m.from, channel: "whatsapp", user, text, images, waId: m.id, send, sendDoc, profileName: m.name, fixedReply });
       }
     });
   }
