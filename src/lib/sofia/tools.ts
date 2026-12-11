@@ -287,15 +287,15 @@ const TOOLS: ToolDef[] = [...BASE, ...OPS];
 /** The tool definitions this user may use, in the API's format. The last one carries the cache breakpoint. */
 const isChange = (name: string) => name.startsWith("proponer_");
 /** The API allows at most 20 strict tools: these low-risk changes check their own input instead. */
-const LOOSE = new Set(["proponer_contacto", "proponer_ubicacion", "proponer_cierre_dia"]);
 const blocked = (name: string, allowChanges: boolean, allowMoney: boolean) => (!allowChanges && isChange(name)) || (!allowMoney && MONEY_TOOLS.includes(name));
 export const TOOL_NAMES = () => TOOLS.map((t) => t.name);
 
 export function toolsFor(u: SofiaUser, allowChanges = true, allowMoney = true): Anthropic.Beta.Messages.BetaTool[] {
   const list = TOOLS.filter((t) => t.allowed(u) && !blocked(t.name, allowChanges, allowMoney));
   return list.map((t, i) => ({
-    // Strict schemas on the changes (where an argument matters most); lookups validate their own input.
-    name: t.name, description: t.description, input_schema: t.schema, ...(isChange(t.name) && !LOOSE.has(t.name) ? { strict: true } : {}),
+    // No strict schemas: with this many tools the API rejects the compiled grammar ("too large").
+    // Every tool validates its own input and returns a readable error the model can fix.
+    name: t.name, description: t.description, input_schema: t.schema,
     ...(i === list.length - 1 ? { cache_control: { type: "ephemeral" as const } } : {}),
   }));
 }

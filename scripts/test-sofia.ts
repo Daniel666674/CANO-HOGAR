@@ -160,6 +160,8 @@ async function main() {
   // What the model was given: only bodega tools, who is writing, strict alternation, caching, low effort, fallbacks.
   const req0 = a.seen[0];
   assert.ok(!(req0.tools ?? []).some((t) => (t as { name: string }).name === "cartera"));
+  // No strict schemas: the API rejects the grammar of this many strict tools ("compiled grammar is too large").
+  assert.ok(!(req0.tools ?? []).some((t) => (t as { strict?: boolean }).strict), "no strict tools");
   assert.match(JSON.stringify(req0.system), /bodega SOF/);
   assert.equal(req0.messages.at(-1)?.role, "user");
   assert.deepEqual([req0.output_config?.effort, req0.fallbacks], ["low", undefined]); // Haiku: no server-side fallback
