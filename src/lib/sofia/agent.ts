@@ -5,7 +5,7 @@ import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantConvs, assistantEvents, assistantPending, locations, users } from "@/db/schema";
 import { executePending, runTool, toolsFor, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
-import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, type Tokens } from "@/lib/sofia/pricing";
+import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, supportsFallback, type Tokens } from "@/lib/sofia/pricing";
 import { getAllSettings } from "@/lib/settings";
 import { buildDigest, takeQueued } from "@/lib/sofia/notices";
 import { rulesFor, rulesPrompt } from "@/lib/sofia/rules";
@@ -251,8 +251,7 @@ async function think(
     const res = await call({
       model, max_tokens: 4096, system, tools, messages,
       output_config: { effort: "low" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...(supportsFallback(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
     });
     const t: Tokens = {
       inputTokens: res.usage.input_tokens ?? 0, outputTokens: res.usage.output_tokens ?? 0,

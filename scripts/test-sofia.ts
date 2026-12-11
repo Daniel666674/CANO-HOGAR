@@ -1,6 +1,7 @@
 // Sofía (WhatsApp assistant) against a real local database, with a SCRIPTED fake model: no Claude calls are made.
 // It checks the plumbing (permissions, prepare → "¿Confirmo?" → save, test mode, duplicates, unknown numbers), not the model's answers.
 import assert from "node:assert/strict";
+import { SOFIA_MODEL, supportsFallback } from "@/lib/sofia/pricing";
 import { createHmac } from "node:crypto";
 import { and, eq, like, sql as q } from "drizzle-orm";
 import { db, sql } from "../src/db";
@@ -44,7 +45,24 @@ const lastResult = (req: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming
   return JSON.parse(c.content);
 };
 
+// Model choice: Haiku by default, Sonnet allowed, never Opus.
+function modelChoice() {
+  const prev = process.env.SOFIA_MODEL;
+  const check = (v: string | undefined, want: string) => {
+    if (v === undefined) delete process.env.SOFIA_MODEL; else process.env.SOFIA_MODEL = v;
+    if (SOFIA_MODEL() !== want) throw new Error(`SOFIA_MODEL=${v} gave ${SOFIA_MODEL()}, expected ${want}`);
+  };
+  check(undefined, "claude-haiku-5-5");
+  check("claude-sonnet-5-5", "claude-sonnet-5-5");
+  check("claude-opus-5-5", "claude-haiku-5-5");
+  check("cualquier-cosa", "claude-haiku-5-5");
+  if (supportsFallback("claude-haiku-5-5") || !supportsFallback("claude-sonnet-5-5")) throw new Error("fallback only on Sonnet");
+  if (prev === undefined) delete process.env.SOFIA_MODEL; else process.env.SOFIA_MODEL = prev;
+  console.log("sofia model choice: ok");
+}
+
 async function main() {
+  modelChoice();
   delete process.env.ANTHROPIC_API_KEY;
 
   /* ── Phone numbers, signature, webhook payload ── */
@@ -142,7 +160,7 @@ async function main() {
   assert.ok(!(req0.tools ?? []).some((t) => (t as { name: string }).name === "cartera"));
   assert.match(JSON.stringify(req0.system), /bodega SOF/);
   assert.equal(req0.messages.at(-1)?.role, "user");
-  assert.deepEqual([req0.output_config?.effort, req0.fallbacks], ["low", "default"]);
+  assert.deepEqual([req0.output_config?.effort, req0.fallbacks], ["low", undefined]); // Haiku: no server-side fallback
   assert.equal(a.seen[2].messages.length, 5, "user, tool call, result, tool call, result");
   const yes = await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "Sí, dale", waId: "w4" + tag });
   assert.match(yes ?? "", /^Listo ✅ Entrada: 240 und/);
@@ -248,7 +266,7 @@ async function main() {
   // Spending cap: with a real-model call path (no fake model) and spend above the cap she stops thinking.
   process.env.ANTHROPIC_API_KEY = "test-not-used";
   await saveSettings({ sofia_daily_cap_usd: 1 }, admin.id);
-  await db.insert(assistantEvents).values({ runId: "cap" + tag, conv: "cap" + tag, channel: "simulador", type: "think", outputTokens: 60_000 }); // US$ 1,20
+  await db.insert(assistantEvents).values({ runId: "cap" + tag, conv: "cap" + tag, channel: "simulador", type: "think", outputTokens: 2_400_000 }); // US$ 1,20 at Haiku prices
   assert.match((await handleIncoming({ conv: c2, channel: "whatsapp", user: bod, text: "hola", waId: "x6" + tag })) ?? "", /mantenimiento por hoy/);
   delete process.env.ANTHROPIC_API_KEY;
   await db.delete(assistantEvents).where(eq(assistantEvents.conv, "cap" + tag));
@@ -458,3 +476,4 @@ async function main() {
 }
 
 main().catch(async (e) => { console.error(e); await sql.end(); process.exit(1); });
+

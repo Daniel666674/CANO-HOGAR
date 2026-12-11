@@ -4,16 +4,29 @@ import { db } from "@/db";
 import { assistantEvents } from "@/db/schema";
 import { todayISO } from "@/lib/format";
 
-export const SOFIA_MODEL = () => process.env.SOFIA_MODEL || "claude-opus-5-5";
+/**
+ * Sofía runs on the low-cost models only: Haiku by default, Sonnet at most.
+ * SOFIA_MODEL may pick one of these; anything else (an Opus model, a typo) falls back to Haiku.
+ */
+export const DEFAULT_MODEL = "claude-haiku-5-5";
+export const ALLOWED_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5"] as const;
+export const SOFIA_MODEL = (): string => {
+  const wanted = process.env.SOFIA_MODEL?.trim();
+  return wanted && (ALLOWED_MODELS as readonly string[]).includes(wanted) ? wanted : DEFAULT_MODEL;
+};
+/** Server-side fallback after a refusal exists for Sonnet, not for Haiku. */
+export const supportsFallback = (model: string) => model === "claude-sonnet-5-5";
 export const claudeConfigured = () => !!process.env.ANTHROPIC_API_KEY;
 
-/** USD per million tokens. Unknown models are priced like Opus 5.5 (an estimate, shown as approximate). */
+/** USD per million tokens (cache read 0.1x input, 5-minute cache write 1.25x). Older rows keep past records priced right. */
 const PRICES: Record<string, { in: number; out: number; read: number; write: number }> = {
+  "claude-haiku-5-5": { in: 0.1, out: 0.5, read: 0.01, write: 0.125 },
+  "claude-sonnet-5-5": { in: 2, out: 10, read: 0.1, write: 2.5 },
   "claude-opus-5-5": { in: 4, out: 20, read: 0.2, write: 5 },
 };
 export interface Tokens { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 export function costUsd(model: string, t: Tokens) {
-  const p = PRICES[model] ?? PRICES["claude-opus-5-5"];
+  const p = PRICES[model] ?? PRICES["claude-sonnet-5-5"];
   return (t.inputTokens * p.in + t.outputTokens * p.out + t.cacheReadTokens * p.read + t.cacheWriteTokens * p.write) / 1e6;
 }
 
