@@ -1,6 +1,7 @@
 "use client";
 // Bodega virtual: the warehouse floor plan at real scale, in 2D or 3D, with what each rack section holds and,
 // live, where Sofía and each person are working. Administrators draw the plan here too.
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
@@ -13,6 +14,9 @@ import { resetTwin, saveTwin } from "./actions";
 
 interface Stock { cells: Record<string, TwinItem[]>; unplaced: TwinItem[]; units: number; skus: number }
 interface Live { actors: Actor[]; feed: FeedItem[]; at: string }
+
+// Real 3D (three.js) loads only when the 3D view is open.
+const Twin3D = dynamic(() => import("./twin3d").then((m) => m.Twin3D), { ssr: false, loading: () => <div className="twin3d-loading">Cargando la bodega en 3D…</div> });
 
 const ZONE_ICON: Record<ZoneRole, string> = { recepcion: "📥", despacho: "🚚", devoluciones: "↩️", oficina: "💻", otro: "▫️" };
 const nf = (n: number) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(n);
@@ -38,6 +42,7 @@ export function Twin(props: {
   const [stock, setStock] = useState<Stock>(props.stock);
   const [live, setLive] = useState<Live>(props.live);
   const [view, setView] = useState<"2d" | "3d">("3d");
+  const [no3d, setNo3d] = useState(false);
   const [picked, setPicked] = useState<string | null>(null); // "rackId:module"
   const [selected, setSelected] = useState<string | null>(null); // element id in the editor
   const [flash, setFlash] = useState<string>("");
@@ -157,7 +162,8 @@ export function Twin(props: {
   const pickedRack = picked ? racks.find((r) => r.id === picked.split(":")[0]) : undefined;
   const pickedModule = picked ? Number(picked.split(":")[1]) : 0;
   const pickedItems = picked ? stock.cells[picked] ?? [] : [];
-  const is3d = view === "3d" && !editing;
+  const is3d = view === "3d" && !editing && !no3d;
+  const hits = useMemo(() => matches?.keys ?? null, [matches]);
 
   return (
     <div className="twin">
@@ -231,7 +237,14 @@ export function Twin(props: {
       )}
 
       <div className={"twin-main" + (editing ? " wide" : "")}>
-        <div className={"twin-stage" + (is3d ? " is3d" : "")}>
+        {is3d ? (
+          <div className="twin-stage is3d">
+            <Twin3D plan={plan} cells={stock.cells} actors={live.actors} picked={picked} hits={hits} focus={flash}
+              onPick={(k) => setPicked((cur) => (k && cur !== k ? k : null))} onFail={() => setNo3d(true)} />
+          </div>
+        ) : (
+        <div className="twin-stage">
+          {no3d && view === "3d" && <p className="small muted">Este navegador no puede mostrar el 3D: se ve el plano.</p>}
           <div
             ref={floorRef}
             className={"twin-floor" + (editing ? " editing" : "")}
@@ -288,6 +301,7 @@ export function Twin(props: {
             })}
           </div>
         </div>
+        )}
 
         {!editing && (
           <aside className="twin-side">

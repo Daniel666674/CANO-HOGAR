@@ -1066,3 +1066,17 @@ details.newship[open] { padding-bottom:18px; }
 .pay-actions details.edit[open] > summary { border:0; padding:10px 0; }
 .subcard h2 { margin-top:0; } .newship .grid2 { margin-top:4px; } .newship .subcard + .subcard { border-left:1px solid var(--line); padding-left:16px; }
 @media (max-width:760px) { .newship .subcard + .subcard { border-left:0; padding-left:0; border-top:1px solid var(--line); padding-top:14px; } }
+
+/* Bodega virtual · real 3D (three.js) */
+.twin-stage.is3d { perspective:none; padding:0; position:relative; background:radial-gradient(ellipse at 50% 20%, var(--surface), var(--soft)); }
+.twin3d { position:relative; }
+.twin3d-canvas { width:100%; min-height:380px; border-radius:14px; overflow:hidden; touch-action:none; }
+.twin3d-canvas canvas { display:block; cursor:grab; }
+.twin3d-canvas canvas:active { cursor:grabbing; }
+.twin3d-tools { position:absolute; top:12px; left:12px; display:flex; gap:6px; flex-wrap:wrap; }
+.twin3d-tools .btn { background:color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter:blur(6px); }
+.twin3d-tools .btn.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+.twin3d-help { position:absolute; bottom:8px; left:0; right:0; margin:0; text-align:center; font-size:11px; color:var(--muted); pointer-events:none; }
+.twin3d-tip { position:absolute; transform:translate(14px, 14px); background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:12px; white-space:pre-line; pointer-events:none; box-shadow:0 6px 18px rgba(0,0,0,.16); max-width:280px; z-index:5; }
+.twin3d-loading { display:grid; place-items:center; min-height:380px; color:var(--muted); font-size:14px; }
+@media (max-width:640px) { .twin3d-help { display:none; } .twin3d-tools { top:8px; left:8px; } }
