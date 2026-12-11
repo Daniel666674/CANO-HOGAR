@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { handleIncoming } from "@/lib/sofia/agent";
-import { markRead, parseWebhook, sendText, userByPhone, verifySignature } from "@/lib/sofia/whatsapp";
+import { downloadImage, markRead, parseWebhook, sendText, userByPhone, verifySignature, type ImageType } from "@/lib/sofia/whatsapp";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -32,15 +32,29 @@ export async function POST(req: Request) {
         if (!m.id || !m.from) continue;
         const user = await userByPhone(m.from);
         if (user && user.enabled) await markRead(m.id);
-        const text = m.text?.trim()
-          || (m.type === "audio" ? "[nota de voz]" : m.type === "image" ? "[foto]" : `[${m.type || "mensaje"}]`);
-        const unsupported = !m.text?.trim();
         const send = (t: string) => sendText(m.from, t);
-        // v1 reads text only: say so instead of guessing what an audio or photo says.
-        await handleIncoming({
-          conv: m.from, channel: "whatsapp", user, text, waId: m.id, send, profileName: m.name,
-          fixedReply: unsupported ? "Por ahora solo leo mensajes de texto ✍️ ¿Me lo escribes?" : undefined,
-        });
+        let text = m.text?.trim() || "";
+        let images: { data: string; mediaType: ImageType }[] | undefined;
+        let fixedReply: string | undefined;
+        if (m.type === "image") {
+          // Photos: Sofía reads them (invoices, delivery notes, labels, handwritten counts). Only for known, enabled people.
+          text = `[foto]${text ? " " + text : ""}`;
+          if (user && user.enabled && m.media) {
+            const img = await downloadImage(m.media.id).catch((e: Error) => ({ ok: false as const, why: e.message }));
+            if (img.ok) images = [{ data: img.data, mediaType: img.mediaType }];
+            else {
+              console.error("[sofia] foto:", img.why);
+              fixedReply = "No pude abrir esa foto 😕 ¿Me la mandas otra vez, o me escribes lo que dice?";
+            }
+          }
+        } else if (!text) {
+          // Voice notes, stickers, documents…: not read yet, so say so instead of guessing.
+          text = m.type === "audio" ? "[nota de voz]" : `[${m.type || "mensaje"}]`;
+          fixedReply = m.type === "audio"
+            ? "Todavía no escucho notas de voz 🎙️ ¿Me lo escribes? Las fotos sí las leo 📷"
+            : "Por ahora leo mensajes de texto y fotos ✍️📷 ¿Me lo escribes?";
+        }
+        await handleIncoming({ conv: m.from, channel: "whatsapp", user, text, images, waId: m.id, send, profileName: m.name, fixedReply });
       }
     });
   }

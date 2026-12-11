@@ -79,6 +79,8 @@ async function main() {
   const parsed = parseWebhook(JSON.parse(raw));
   assert.deepEqual(parsed.map((m) => [m.id, m.type, m.text, m.name]), [["wamid.1", "text", "hola", "Jesús"], ["wamid.2", "audio", null, "Jesús"]]);
   assert.deepEqual(parseWebhook({ entry: [{ changes: [{ value: { statuses: [{ id: "x" }] } }] }] }), []);
+  const photo = parseWebhook({ entry: [{ changes: [{ value: { messages: [{ id: "wamid.3", from: "573001112233", type: "image", image: { id: "media-9", mime_type: "image/jpeg", caption: " factura " } }] } }] }] });
+  assert.deepEqual(photo.map((m) => [m.type, m.text, m.media]), [["image", "factura", { id: "media-9", mime: "image/jpeg" }]]);
   console.log("phone, signature, webhook OK");
 
   /* ── Setup ── */
@@ -225,7 +227,24 @@ async function main() {
   assert.match((await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "x", waId: "w15" + tag, model: refuse })) ?? "", /no lo puedo hacer/);
   const boom: ModelClient = async () => { throw new Error("red caída"); };
   assert.match((await handleIncoming({ conv, channel: "whatsapp", user: bod, text: "y", waId: "w16" + tag, model: boom })) ?? "", /problema técnico/);
-  console.log("test mode, audio, refusal, errors OK");
+  // A photo: the model gets the image and the caption in the same turn; the log keeps only the text.
+  const pic = script((req) => {
+    const last = req.messages[req.messages.length - 1];
+    const blocks = last.content as { type: string; source?: { media_type: string; data: string }; text?: string }[];
+    assert.ok(Array.isArray(blocks), "photo turn sends blocks");
+    assert.deepEqual(blocks.map((b) => b.type), ["image", "text"]);
+    assert.equal(blocks[0].source?.media_type, "image/png");
+    assert.match(blocks[1].text ?? "", /\[foto\] factura/);
+    return [{ type: "text", text: "Veo una factura de 3 bultos." }];
+  });
+  const tinyPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const convPic = "pic" + tag;
+  assert.match((await handleIncoming({ conv: convPic, channel: "whatsapp", user: bod, text: "[foto] factura", images: [{ data: tinyPng, mediaType: "image/png" }], waId: "wpic" + tag, model: pic.model })) ?? "", /factura de 3 bultos/);
+  const [picIn] = await db.select().from(assistantEvents).where(and(eq(assistantEvents.conv, convPic), eq(assistantEvents.type, "in")));
+  assert.equal(picIn.text, "[foto] factura");
+  assert.equal((picIn.data as { fotos?: number }).fotos, 1);
+  assert.ok(!JSON.stringify(picIn).includes(tinyPng), "the photo itself is not stored");
+  console.log("test mode, audio, photos, refusal, errors OK");
 
   // Every run ends with "done" (the office uses it to know she is free again).
   const runs = await db.execute<{ run_id: string; done: number }>(q`select run_id, count(*) filter (where type = 'done')::int as done from assistant_events where conv in (${conv}, ${sim}) group by run_id`);

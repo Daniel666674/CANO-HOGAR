@@ -60,7 +60,33 @@ export async function userByPhone(phone: string): Promise<SofiaUser | null> {
   return u ?? null;
 }
 
-export interface WaMessage { id: string; from: string; type: string; text: string | null; name: string | null }
+export interface WaMessage { id: string; from: string; type: string; text: string | null; name: string | null; media: { id: string; mime: string | null } | null }
+
+/** Image types Claude can read. */
+export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+export type ImageType = (typeof IMAGE_TYPES)[number];
+/** Claude takes images up to 5 MB once encoded; WhatsApp photos are usually far smaller. */
+const MAX_IMAGE_BYTES = 3_700_000;
+
+/**
+ * Downloads a photo someone sent (Meta gives a media id, then a private URL that needs the token).
+ * Returns it in base64, or why it could not be used. Nothing is stored.
+ */
+export async function downloadImage(mediaId: string): Promise<{ ok: true; data: string; mediaType: ImageType } | { ok: false; why: string }> {
+  const auth = { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` };
+  const meta = await fetch(`${GRAPH}/${encodeURIComponent(mediaId)}`, { headers: auth });
+  if (!meta.ok) return { ok: false, why: `WhatsApp media ${meta.status}` };
+  const info = (await meta.json()) as { url?: string; mime_type?: string; file_size?: number };
+  const type = (info.mime_type ?? "").split(";")[0].trim().toLowerCase();
+  if (!info.url) return { ok: false, why: "sin enlace de descarga" };
+  if (!(IMAGE_TYPES as readonly string[]).includes(type)) return { ok: false, why: `tipo ${type || "desconocido"}` };
+  if (info.file_size && info.file_size > MAX_IMAGE_BYTES) return { ok: false, why: "muy pesada" };
+  const res = await fetch(info.url, { headers: auth });
+  if (!res.ok) return { ok: false, why: `descarga ${res.status}` };
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > MAX_IMAGE_BYTES) return { ok: false, why: "muy pesada" };
+  return { ok: true, data: buf.toString("base64"), mediaType: type as ImageType };
+}
 
 /** Pulls the messages out of a webhook payload (status updates — sent, delivered, read — are ignored). */
 export function parseWebhook(body: unknown): WaMessage[] {
@@ -74,13 +100,18 @@ export function parseWebhook(body: unknown): WaMessage[] {
         const from = String(m.from ?? "");
         const type = String(m.type ?? "");
         let text: string | null = null;
-        if (type === "text") text = String((m.text as { body?: string })?.body ?? "");
+        let media: WaMessage["media"] = null;
+        if (type === "image") {
+          const img = m.image as { id?: string; mime_type?: string; caption?: string } | undefined;
+          if (img?.id) media = { id: String(img.id), mime: img.mime_type ?? null };
+          text = img?.caption?.trim() || null;
+        } else if (type === "text") text = String((m.text as { body?: string })?.body ?? "");
         else if (type === "button") text = String((m.button as { text?: string })?.text ?? "");
         else if (type === "interactive") {
           const i = m.interactive as { button_reply?: { title?: string }; list_reply?: { title?: string } };
           text = i?.button_reply?.title ?? i?.list_reply?.title ?? null;
         }
-        out.push({ id: String(m.id ?? ""), from, type, text, name: contacts.find((x) => x.wa_id === from)?.profile?.name ?? null });
+        out.push({ id: String(m.id ?? ""), from, type, text, media, name: contacts.find((x) => x.wa_id === from)?.profile?.name ?? null });
       }
     }
   }

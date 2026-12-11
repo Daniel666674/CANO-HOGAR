@@ -34,6 +34,7 @@ const SYSTEM = `Eres Sofía, la asistente por WhatsApp del equipo de Cano Hogar,
 
 Cómo respondes:
 - En español de Colombia, cálido y breve: es WhatsApp. Frases cortas, sin tablas ni encabezados. Puedes usar *negrita* de WhatsApp para cifras clave y listas cortas con guiones.
+- Fotos: te pueden mandar fotos (facturas, remisiones, listas, etiquetas, conteos a mano, mercancía). Léelas con cuidado y di lo que ves. Si algo no se lee bien, dilo y pregunta; no adivines cifras. Lo que leas de una foto solo se guarda con una herramienta proponer_* y el "sí" de la persona, como cualquier cambio. Solo ves la foto en el momento en que llega: si después la necesitas de nuevo, pide que la reenvíen.
 - Nunca inventes datos. Todo número (existencias, saldos, pedidos, contenedores) sale de una herramienta en este turno.
 - Si algo es ambiguo (varios productos parecidos, no dijeron la bodega y la persona no tiene una fija), pregunta antes de seguir. Si solo hay una opción razonable, úsala.
 - Cantidades: las herramientas usan la unidad del producto. "3 bultos de 80" son 240. Si dicen "3 bultos" y el producto tiene una sola presentación de bulto, multiplica por su cantidad; si no está claro, pregunta.
@@ -63,7 +64,9 @@ export interface Incoming {
   /** Sends the reply (WhatsApp). The simulator leaves it out: the reply is in the log. */
   send?: (text: string) => Promise<void>;
   model?: ModelClient;
-  /** Answer this without thinking (e.g. audio or photos, which v1 does not read). */
+  /** Photos sent with the message, read by the model in this turn only (not stored). */
+  images?: { data: string; mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp" }[];
+  /** Answer this without thinking (e.g. voice notes, which are not read yet). */
   fixedReply?: string;
   /** The name the person has in WhatsApp (helps recognize unknown numbers). */
   profileName?: string | null;
@@ -80,7 +83,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     db.insert(assistantEvents).values({ ...base, type, text, data: data ?? null, ...t });
 
   const [first] = await db.insert(assistantEvents)
-    .values({ ...base, type: "in", text: m.text.slice(0, 4000), waId: m.waId ?? null, data: m.dryRun || m.profileName ? { ensayo: m.dryRun || undefined, perfil: m.profileName || undefined } : null })
+    .values({ ...base, type: "in", text: m.text.slice(0, 4000), waId: m.waId ?? null, data: m.dryRun || m.profileName || m.images?.length ? { ensayo: m.dryRun || undefined, perfil: m.profileName || undefined, fotos: m.images?.length || undefined } : null })
     .onConflictDoNothing().returning({ id: assistantEvents.id });
   if (!first) return null;
 
@@ -221,9 +224,11 @@ async function think(
   const [lastIn] = await db.select({ id: assistantEvents.id }).from(assistantEvents)
     .where(and(eq(assistantEvents.runId, runId), eq(assistantEvents.type, "in")));
   const messages = await history(m.conv, lastIn.id);
+  const pics: Anthropic.Beta.Messages.BetaImageBlockParam[] = (m.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
+  const withPics = (t: string): string | Anthropic.Beta.Messages.BetaContentBlockParam[] => (pics.length ? [...pics, { type: "text", text: t }] : t);
   const prev = messages[messages.length - 1];
-  if (prev?.role === "user") prev.content = `${prev.content}\n${m.text}`; // keep strict alternation
-  else messages.push({ role: "user", content: m.text });
+  if (prev?.role === "user") prev.content = withPics(`${prev.content}\n${m.text}`); // keep strict alternation
+  else messages.push({ role: "user", content: withPics(m.text) });
 
   const loc = user.locationId ? (await db.select({ name: locations.name }).from(locations).where(eq(locations.id, user.locationId)))[0]?.name : null;
   const now = new Intl.DateTimeFormat("es-CO", { dateStyle: "full", timeStyle: "short", timeZone: "America/Bogota" }).format(new Date());

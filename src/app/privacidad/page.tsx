@@ -24,7 +24,7 @@ export default function Privacy() {
       <h2>2. Qué datos tratamos</h2>
       <ul>
         <li>El número de teléfono y el nombre del empleado registrado.</li>
-        <li>El contenido de los mensajes que el empleado le envía a Sofía y las respuestas que ella genera.</li>
+        <li>El contenido de los mensajes que el empleado le envía a Sofía, incluidas las fotos, y las respuestas que ella genera. Las fotos se usan solo para responder ese mensaje y no se guardan.</li>
         <li>Los datos del negocio que el empleado consulta o modifica a través de Sofía (productos, existencias, pedidos, clientes).</li>
         <li>Datos técnicos del mensaje que entrega WhatsApp (identificador, fecha y hora).</li>
       </ul>
