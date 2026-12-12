@@ -1,9 +1,9 @@
 // Sofía sends documents and drafts, not only text: PDFs (quote, order, remisión, account statement, the monthly
 // report), collection messages ready to forward to each customer, and sales for any period. Everything here only
 // reads: nothing is saved, so no "¿Confirmo?". What she sends goes to the person writing, never to a customer.
-import { eq } from "drizzle-orm";
+import { and, eq, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { customers } from "@/db/schema";
+import { customers, shipments } from "@/db/schema";
 import { monthReportPdf, orderPdf, quotePdf, statementPdf } from "@/lib/documents";
 import { getQuote, quoteLabel } from "@/lib/quotes";
 import { customersToCall } from "@/lib/home";
@@ -12,10 +12,46 @@ import { recordReminder, reminderFor } from "@/lib/reminders";
 import { addDays, monthName, pct, periodStats, previousMonth, topIn } from "@/lib/owner-report";
 import { money, todayISO } from "@/lib/format";
 import { orderFor, orderId } from "@/lib/sofia/ops";
-import { ToolError, int, isAdmin, obj, seesPrices, str, type SofiaUser, type ToolCtx, type ToolDef } from "@/lib/sofia/toolkit";
+import { ToolError, int, isAdmin, isWh, obj, propose, seesPrices, str, norm, type SofiaUser, type ToolCtx, type ToolDef } from "@/lib/sofia/toolkit";
+import { getShipment, listShipments, SHIPMENT_STATUS_LABEL } from "@/lib/imports";
+import { addShipmentFile, getShipmentFile, listShipmentFiles, sizeLabel, sniff } from "@/lib/shipment-files";
+import { downloadMedia } from "@/lib/sofia/whatsapp";
+import { InventoryError } from "@/lib/inventory";
 
 const enm = (values: string[], description?: string) => ({ type: "string", enum: values, ...(description ? { description } : {}) });
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const bool = (description: string) => ({ type: "boolean", description });
+/** WhatsApp takes up to 100 MB per file; keep one answer reasonable. */
+const MAX_SEND_FILES = 10, MAX_SEND_BYTES = 40_000_000;
+
+/** The container someone means: by id, or by container number, BL or supplier (closed ones included, not cancelled). */
+async function findShipment(id: number, text: string) {
+  if (id) {
+    const s = await getShipment(id);
+    if (!s || s.status === "cancelled") throw new ToolError(`No existe el contenedor con id ${id}.`);
+    return s;
+  }
+  const t = text.trim();
+  if (!t) throw new ToolError("¿Qué contenedor? Dime el número del contenedor, el BL o el proveedor.");
+  let rows = await listShipments({ q: t });
+  if (!rows.length) {
+    // "TGHU0489764" vs "TGHU 048976-4": compare letters and digits only.
+    const key = t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (key.length >= 4) {
+      const ids = (await db.select({ id: shipments.id }).from(shipments).where(and(ne(shipments.status, "cancelled"),
+        or(sql`regexp_replace(upper(${shipments.container}), '[^A-Z0-9]', '', 'g') like ${"%" + key + "%"}`, sql`regexp_replace(upper(coalesce(${shipments.blNumber}, '')), '[^A-Z0-9]', '', 'g') like ${"%" + key + "%"}`))).limit(8)).map((r) => r.id);
+      rows = ids.length ? (await listShipments({})).filter((r) => ids.includes(r.id)) : [];
+    }
+  }
+  if (!rows.length) throw new ToolError(`No encontré un contenedor con «${t}». Prueba con el número del contenedor, el BL o el proveedor.`);
+  if (rows.length > 1) {
+    const k = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const exact = rows.filter((r) => k(r.container) === k(t) || (r.blNumber && k(r.blNumber) === k(t)));
+    if (exact.length !== 1) return { many: rows.slice(0, 8).map((r) => ({ contenedor_id: r.id, contenedor: r.container, proveedor: r.supplier, estado: SHIPMENT_STATUS_LABEL[r.status], eta: r.eta })) };
+    rows = exact;
+  }
+  return (await getShipment(rows[0].id))!;
+}
 
 function attach(ctx: ToolCtx, doc: { bytes: Uint8Array; name: string }, caption?: string) {
   (ctx.outbox ??= []).push({ type: "doc", name: doc.name, bytes: doc.bytes, caption });
@@ -29,6 +65,76 @@ async function mayCollect(u: SofiaUser, customerId: number) {
 }
 
 export const DOC_TOOLS: ToolDef[] = [
+  {
+    name: "documentos_contenedor",
+    description: "Documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación, certificados…): cuáles están recibidos, cuáles faltan y qué archivos hay guardados. Con enviar=true manda los archivos por este WhatsApp a la persona que escribe, justo después de tu mensaje; con documento filtra cuáles (ej. 'BL', 'factura'). Si hay varios contenedores parecidos, devuelve la lista para preguntar cuál.",
+    schema: obj({
+      contenedor: str("Número del contenedor, BL o proveedor"),
+      contenedor_id: int("Si ya lo sabes; 0 si no"),
+      documento: str("Solo estos documentos (ej. 'BL', 'factura', 'declaración'); vacío = todos"),
+      enviar: bool("true = mandar los archivos por WhatsApp"),
+    }, []),
+    allowed: isWh,
+    async run(i, ctx) {
+      if (!isWh(ctx.user)) throw new ToolError("Los documentos de importación no están disponibles para tu rol.");
+      const s = await findShipment(Number(i.contenedor_id) || 0, String(i.contenedor ?? ""));
+      if ("many" in s) return { varios: s.many, instruccion: "Hay varios contenedores: pregunta cuál (o usa contenedor_id)." };
+      const files = await listShipmentFiles(s.id);
+      const want = norm(String(i.documento ?? "").trim());
+      const docLabel = new Map(s.docs.map((d) => [d.id, d.label]));
+      const matches = (f: (typeof files)[number]) => !want || norm(`${docLabel.get(f.docId ?? 0) ?? ""} ${f.name}`).includes(want)
+        || want.split(/\s+/).every((w) => norm(`${docLabel.get(f.docId ?? 0) ?? ""} ${f.name}`).includes(w));
+      const chosen = files.filter(matches);
+      let sent: string[] = [], skipped = 0;
+      if (i.enviar === true) {
+        let total = 0;
+        for (const f of chosen) {
+          if (sent.length >= MAX_SEND_FILES || total + f.bytes > MAX_SEND_BYTES) { skipped++; continue; }
+          const full = await getShipmentFile(f.id);
+          if (!full) continue;
+          (ctx.outbox ??= []).push({ type: "doc", name: f.name, bytes: new Uint8Array(full.data), mime: f.mime, caption: `${docLabel.get(f.docId ?? 0) ?? "Documento"} · ${s.container}` });
+          sent.push(f.name); total += f.bytes;
+        }
+      }
+      return {
+        contenedor_id: s.id, contenedor: s.container, proveedor: s.supplier?.name ?? null, estado: SHIPMENT_STATUS_LABEL[s.status], bl: s.blNumber,
+        nacionalizado: s.nationalized, plazo_documentos: s.clock.label,
+        documentos: s.docs.map((d) => ({
+          documento_id: d.id, documento: d.label, recibido: d.receivedOn ?? "pendiente", numero: d.number, obligatorio: d.required,
+          archivos: files.filter((f) => f.docId === d.id).map((f) => `${f.name} (${sizeLabel(f.bytes)})`),
+        })),
+        otros_archivos: files.filter((f) => f.docId == null).map((f) => `${f.name} (${sizeLabel(f.bytes)})`),
+        ...(i.enviar === true ? {
+          enviados: sent,
+          ...(skipped ? { no_enviados: skipped, nota: "Eran muchos o muy pesados: pide los que faltan por nombre." } : {}),
+          ...(!sent.length ? { nota: files.length ? "Ningún archivo coincide con ese documento." : "Este contenedor no tiene archivos guardados todavía: se suben en la app (pestaña Documentos del contenedor) o reenviándomelos aquí." } : {}),
+        } : {}),
+      };
+    },
+  },
+  {
+    name: "proponer_guardar_documento",
+    description: "Guarda en un contenedor de importación el PDF o la foto que la persona acaba de mandar por WhatsApp (en este mensaje o en los últimos 30 minutos), como uno de sus documentos (documento_id de documentos_contenedor) o como otro archivo (documento_id 0). Si el documento estaba pendiente, queda recibido. Se guarda solo cuando la persona confirme.",
+    schema: obj({
+      contenedor_id: int("De documentos_contenedor"),
+      documento_id: int("El documento de la lista; 0 = otro archivo"),
+      nombre: str("Nombre para el archivo (ej. 'Declaración de importación MSKU2207814'); vacío = automático"),
+    }, ["contenedor_id"]),
+    allowed: isWh,
+    async run(i, ctx) {
+      if (!isWh(ctx.user)) throw new ToolError("Los documentos de importación no están disponibles para tu rol.");
+      const a = ctx.attachment;
+      if (!a) throw new ToolError("No veo ningún archivo reciente: pídele que mande el PDF o la foto del documento por aquí y luego lo guardas.");
+      const s = await findShipment(Number(i.contenedor_id) || 0, "");
+      if ("many" in s) throw new ToolError("Dime cuál contenedor.");
+      const docId = Number(i.documento_id) || 0;
+      const doc = docId ? s.docs.find((d) => d.id === docId) : null;
+      if (docId && !doc) throw new ToolError("Ese documento no es de este contenedor. Consulta la lista con documentos_contenedor.");
+      const nombre = String(i.nombre ?? "").trim().slice(0, 80) || a.name || null;
+      return propose(ctx, "guardar_documento", { shipmentId: s.id, docId: doc?.id ?? null, mediaId: a.mediaId, name: nombre },
+        `Guardar ${a.kind === "image" ? "la foto" : `el archivo${a.name ? ` «${a.name}»` : ""}`} en el contenedor ${s.container} como ${doc ? `«${doc.label}»${doc.receivedOn ? "" : " (queda recibido)"}` : "otro archivo"}`);
+    },
+  },
   {
     name: "enviar_documento",
     description: "Envía un PDF por este mismo WhatsApp a la persona que escribe (para que lo revise o se lo reenvíe al cliente): cotizacion (número COT), pedido (confirmación del pedido, número PED), remision (número PED o REM del pedido despachado), estado_cuenta (cliente_id) o informe_mes (informe mensual del dueño, mes AAAA-MM; solo administradores). Después de usarla di en una frase qué le mandaste; el PDF llega justo después de tu mensaje.",
@@ -156,3 +262,21 @@ export const DOC_TOOLS: ToolDef[] = [
     },
   },
 ];
+
+/* ───────────── Confirmed with «sí» ───────────── */
+
+export const DOC_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser, summary: string) => Promise<string>> = {
+  async guardar_documento(d, u) {
+    if (!isWh(u)) throw new ToolError("Tu rol no guarda documentos de importación.");
+    const got = await downloadMedia(String(d.mediaId));
+    if (!got.ok) throw new ToolError(`no pude descargar el archivo de WhatsApp (${got.why}). Mándamelo otra vez.`);
+    if (!sniff(got.data)) throw new ToolError("ese archivo no es PDF ni foto.");
+    try {
+      const r = await addShipmentFile({ shipmentId: Number(d.shipmentId), docId: (d.docId as number | null) ?? null, name: (d.name as string | null) ?? null, data: got.data, userId: u.id, source: "whatsapp" });
+      return `Listo ✅ Guardé «${r.name}»${r.docLabel ? ` como ${r.docLabel}` : ""}${r.marked ? " y lo marqué como recibido" : ""}. Ya está en la app, en la pestaña Documentos del contenedor.`;
+    } catch (e) {
+      if (e instanceof InventoryError) throw new ToolError(e.message);
+      throw e;
+    }
+  },
+};

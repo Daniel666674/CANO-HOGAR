@@ -26,6 +26,8 @@ import { assertLocation } from "@/lib/scope";
 import { db } from "@/db";
 import { shipments } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { addShipmentFile, deleteShipmentFile, filesOf, listShipmentFiles, looseFiles, MAX_UPLOAD_BYTES, sizeLabel, type ShipmentFile } from "@/lib/shipment-files";
+import { DocFileUpload } from "@/components/DocFileUpload";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +56,20 @@ async function docOn(f: FormData) { "use server"; await requireWarehouse(); awai
 async function docOff(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento marcado como pendiente.", () => setDoc(Number(f.get("doc")), { receivedOn: null })); }
 async function docAdd(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento agregado.", () => addDoc(Number(f.get("id")), str(f, "label") ?? "", f.get("required") === "1")); }
 async function docDel(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Documento quitado.", () => removeDoc(Number(f.get("doc")))); }
+/** Upload one document file (called from the browser, one file at a time). */
+async function fileUpload(fd: FormData): Promise<{ error?: string }> {
+  "use server";
+  const me = await requireWarehouse();
+  const file = fd.get("file");
+  if (!(file instanceof File) || file.size === 0) return { error: "Elige un archivo." };
+  if (file.size > MAX_UPLOAD_BYTES) return { error: "El archivo pesa más de 4 MB: comprímelo y súbelo de nuevo." };
+  try {
+    await addShipmentFile({ shipmentId: Number(fd.get("id")), docId: Number(fd.get("doc")) || null, name: file.name, data: Buffer.from(await file.arrayBuffer()), userId: me.id });
+    return {};
+  } catch (e) { if (e instanceof InventoryError) return { error: e.message }; throw e; }
+}
+async function fileDel(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Archivo borrado.", () => deleteShipmentFile(Number(f.get("file")), Number(f.get("id")))); }
+
 async function lineDel(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Producto quitado.", () => removeLine(Number(f.get("line")))); }
 async function cancel(f: FormData) { "use server"; await requireWarehouse(); await act(back(f), "Contenedor anulado.", () => cancelShipment(Number(f.get("id")))); }
 
@@ -180,6 +196,15 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
     listSuppliers(true), listLocations(), open && tab === "productos" ? listStock() : Promise.resolve([]), open && tab === "productos" ? activePacks() : Promise.resolve([]),
     fin ? shipmentCosting(s.id, validFx(simFx) ? simFx : null) : Promise.resolve(null), fin && tab === "costos" ? listAccounts() : Promise.resolve([]),
   ]);
+  const files: ShipmentFile[] = tab === "documentos" ? await listShipmentFiles(s.id) : [];
+  const fileRow = (x: ShipmentFile) => (
+    <li key={x.id} className="docfile">
+      <a href={`/api/imports/files/${x.id}`} target="_blank" rel="noopener">{x.mime === "application/pdf" ? "📄" : "🖼️"} {x.name}</a>
+      <span className="muted small"> · {sizeLabel(x.bytes)} · {x.source === "whatsapp" ? "por WhatsApp" : "subido"}{x.by ? ` por ${x.by.split(" ")[0]}` : ""} {shortDay(x.createdAt.toISOString().slice(0, 10))}</span>
+      <a className="small" href={`/api/imports/files/${x.id}?descargar=1`}>Descargar</a>
+      <form action={fileDel}>{hidden("documentos")}<input type="hidden" name="file" value={x.id} /><button className="ghost sm" aria-label={`Borrar ${x.name}`}>✕</button></form>
+    </li>
+  );
   const c = fc?.costing;
   const toPrint = s.status === "received" ? s.lines.map((l) => ({ kind: "p" as const, id: l.productId, n: labelsFor(l.qtyReceived ?? 0, !allowsDecimals(l.unit)) })).filter((i) => i.n > 0) : [];
   const hidden = (t: string) => <><input type="hidden" name="id" value={s.id} /><input type="hidden" name="tab" value={t} /></>;
@@ -614,9 +639,19 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
                     <button className="sm">Recibido</button>
                   </form>
                 )}
-                {d.kind === "other" && !d.receivedOn && <form action={docDel}>{hidden("documentos")}<input type="hidden" name="doc" value={d.id} /><button className="ghost sm" aria-label="Quitar">✕</button></form>}
+                {d.kind === "other" && !d.receivedOn && !filesOf(files, d.id).length && <form action={docDel}>{hidden("documentos")}<input type="hidden" name="doc" value={d.id} /><button className="ghost sm" aria-label="Quitar">✕</button></form>}
+                <div className="docfiles">
+                  {filesOf(files, d.id).length > 0 && <ul>{filesOf(files, d.id).map(fileRow)}</ul>}
+                  <DocFileUpload shipmentId={s.id} docId={d.id} label={filesOf(files, d.id).length ? "Agregar otro" : "Subir archivo"} upload={fileUpload} />
+                </div>
               </li>
             ))}</ul>
+            <div className="docfiles loose">
+              <b className="small">Otros archivos del contenedor</b>
+              {looseFiles(files).length > 0 && <ul>{looseFiles(files).map(fileRow)}</ul>}
+              <DocFileUpload shipmentId={s.id} label="Subir otro archivo" upload={fileUpload} />
+              <p className="muted small">PDF o fotos, hasta 4 MB cada uno. Al subir un archivo a un documento, queda marcado como recibido. Sofía los envía por WhatsApp cuando se los piden («mándame los documentos del contenedor {s.container}»), y también guarda los que le reenvíen.</p>
+            </div>
             <form action={docAdd} className="inline" style={{ padding: "0 16px 14px" }}>{hidden("documentos")}
               <label>Otro documento<input name="label" placeholder="Certificado de origen, póliza…" /></label>
               <label className="row-check"><input type="checkbox" name="required" value="1" /> Obligatorio</label>

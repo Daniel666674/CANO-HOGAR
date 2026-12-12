@@ -424,6 +424,23 @@ export const shipmentDocs = pgTable("shipment_docs", {
   note: text("note"),
 }, (t) => [index("shipment_docs_shipment_idx").on(t.shipmentId)]);
 
+/**
+ * Files of a container: the scanned or PDF documents (BL, factura, lista de empaque, declaración de importación…).
+ * Uploaded in the app or forwarded to Sofía by WhatsApp; Sofía sends them back when asked.
+ */
+export const shipmentFiles = pgTable("shipment_files", {
+  id: serial("id").primaryKey(),
+  shipmentId: integer("shipment_id").notNull().references(() => shipments.id),
+  docId: integer("doc_id").references(() => shipmentDocs.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  bytes: integer("bytes").notNull(),
+  data: bytea("data").notNull(),
+  source: text("source").notNull().default("app"), // app | whatsapp
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("shipment_files_shipment_idx").on(t.shipmentId), index("shipment_files_doc_idx").on(t.docId)]);
+
 export const shipmentLines = pgTable("shipment_lines", {
   id: serial("id").primaryKey(),
   shipmentId: integer("shipment_id").notNull().references(() => shipments.id),

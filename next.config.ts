@@ -32,7 +32,7 @@ const security = [
 const config: NextConfig = {
   poweredByHeader: false,
   // Product photos are shrunk in the browser first; this leaves room for a large one.
-  experimental: { serverActions: { bodySizeLimit: "3mb" } },
+  experimental: { serverActions: { bodySizeLimit: "4.5mb" } },
   async headers() {
     return [
       { source: "/:path*", headers: security },

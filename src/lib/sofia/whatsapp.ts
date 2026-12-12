@@ -50,11 +50,11 @@ export async function sendTemplate(to: string, name: string, lang: string, param
  * Sends a PDF as a WhatsApp document. It is uploaded to Meta first (no public link to our data),
  * then sent by its media id. WhatsApp accepts documents up to 100 MB; ours are a few KB.
  */
-export async function sendDocument(to: string, bytes: Uint8Array, filename: string, caption?: string) {
+export async function sendDocument(to: string, bytes: Uint8Array, filename: string, caption?: string, mime = "application/pdf") {
   const form = new FormData();
   form.append("messaging_product", "whatsapp");
-  form.append("type", "application/pdf");
-  form.append("file", new Blob([Buffer.from(bytes)], { type: "application/pdf" }), filename);
+  form.append("type", mime);
+  form.append("file", new Blob([Buffer.from(bytes)], { type: mime }), filename);
   const up = await fetch(`${GRAPH}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/media`, {
     method: "POST", headers: { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` }, body: form,
   });
@@ -78,7 +78,7 @@ export async function userByPhone(phone: string): Promise<SofiaUser | null> {
   return u ?? null;
 }
 
-export interface WaMessage { id: string; from: string; type: string; text: string | null; name: string | null; media: { id: string; mime: string | null } | null }
+export interface WaMessage { id: string; from: string; type: string; text: string | null; name: string | null; media: { id: string; mime: string | null; filename?: string | null } | null }
 
 /** Image types Claude can read. */
 export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
@@ -106,6 +106,23 @@ export async function downloadImage(mediaId: string): Promise<{ ok: true; data: 
   return { ok: true, data: buf.toString("base64"), mediaType: type as ImageType };
 }
 
+/**
+ * Downloads any file someone sent (photo or PDF). Returns the bytes, or why it could not be used. Nothing is stored here.
+ */
+export async function downloadMedia(mediaId: string, maxBytes = 8_000_000): Promise<{ ok: true; data: Buffer; mime: string } | { ok: false; why: string }> {
+  const auth = { Authorization: `Bearer ${process.env.WHATSAPP_TOKEN}` };
+  const meta = await fetch(`${GRAPH}/${encodeURIComponent(mediaId)}`, { headers: auth });
+  if (!meta.ok) return { ok: false, why: `WhatsApp media ${meta.status}` };
+  const info = (await meta.json()) as { url?: string; mime_type?: string; file_size?: number };
+  if (!info.url) return { ok: false, why: "sin enlace de descarga" };
+  if (info.file_size && info.file_size > maxBytes) return { ok: false, why: "muy pesado" };
+  const res = await fetch(info.url, { headers: auth });
+  if (!res.ok) return { ok: false, why: `descarga ${res.status}` };
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) return { ok: false, why: "muy pesado" };
+  return { ok: true, data: buf, mime: (info.mime_type ?? "").split(";")[0].trim().toLowerCase() };
+}
+
 /** Pulls the messages out of a webhook payload (status updates — sent, delivered, read — are ignored). */
 export function parseWebhook(body: unknown): WaMessage[] {
   const out: WaMessage[] = [];
@@ -123,6 +140,10 @@ export function parseWebhook(body: unknown): WaMessage[] {
           const img = m.image as { id?: string; mime_type?: string; caption?: string } | undefined;
           if (img?.id) media = { id: String(img.id), mime: img.mime_type ?? null };
           text = img?.caption?.trim() || null;
+        } else if (type === "document") {
+          const d = m.document as { id?: string; mime_type?: string; caption?: string; filename?: string } | undefined;
+          if (d?.id) media = { id: String(d.id), mime: d.mime_type ?? null, filename: d.filename ?? null };
+          text = d?.caption?.trim() || null;
         } else if (type === "text") text = String((m.text as { body?: string })?.body ?? "");
         else if (type === "button") text = String((m.button as { text?: string })?.text ?? "");
         else if (type === "interactive") {

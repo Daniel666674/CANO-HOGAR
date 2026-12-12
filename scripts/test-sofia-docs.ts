@@ -14,6 +14,12 @@ import { monthReportPdf } from "../src/lib/documents";
 import { getAllSettings } from "../src/lib/settings";
 import { todayISO } from "../src/lib/format";
 import { hashPassword } from "../src/lib/password";
+import { createShipment, getShipment } from "../src/lib/imports";
+import { addShipmentFile, listShipmentFiles, sniff } from "../src/lib/shipment-files";
+import { executePending } from "../src/lib/sofia/tools";
+import { parseWebhook } from "../src/lib/sofia/whatsapp";
+import { assistantPending, shipmentFiles } from "../src/db/schema";
+import { desc } from "drizzle-orm";
 import type Anthropic from "@anthropic-ai/sdk";
 
 process.env.APP_URL = "https://app.test"; // links in collection messages (outside a request there is no host header)
@@ -185,6 +191,84 @@ async function main() {
   const evs = await db.select().from(assistantEvents).where(and(eq(assistantEvents.conv, conv), eq(assistantEvents.type, "out")));
   assert.ok(evs.some((e) => (e.data as { documento?: string } | null)?.documento?.startsWith("REM-")), "the PDF shows in the conversation log");
   console.log("agent sends documents and drafts OK");
+
+  /* ── Container documents: files in the app, Sofía sends them and saves what she is forwarded ── */
+  const pdf = (n: number) => Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(n, 32), Buffer.from("\n%%EOF")]);
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
+  assert.equal(sniff(pdf(10)), "application/pdf"); assert.equal(sniff(jpg), "image/jpeg"); assert.equal(sniff(Buffer.from("hola, no soy un archivo")), null);
+  const cont = "TGHU " + tag.slice(-7);
+  const shipId = await createShipment({ container: cont, blNumber: "BL" + tag, userId: admin.id, locationId: loc.id });
+  const sh = (await getShipment(shipId))!;
+  const bl = sh.docs.find((d) => d.kind === "bl")!;
+  await assert.rejects(addShipmentFile({ shipmentId: shipId, docId: bl.id, name: "x.txt", data: Buffer.from("texto plano cualquiera"), userId: admin.id }), /Solo se pueden guardar PDF o fotos/);
+  const up = await addShipmentFile({ shipmentId: shipId, docId: bl.id, name: "bl escaneado.PDF", data: pdf(500), userId: admin.id });
+  assert.equal(up.name, "bl escaneado.pdf"); assert.equal(up.marked, true);
+  assert.ok((await getShipment(shipId))!.docs.find((d) => d.id === bl.id)!.receivedOn, "uploading the file marks the document received");
+  await addShipmentFile({ shipmentId: shipId, name: null, data: jpg, userId: admin.id });
+  assert.equal((await listShipmentFiles(shipId)).length, 2);
+
+  assert.ok(!names(ven).includes("documentos_contenedor"), "sellers: no import documents");
+  const cd = ctx(bod);
+  const r0 = await runTool("documentos_contenedor", { contenedor: cont.replace(" ", ""), documento: "BL", enviar: true }, cd);
+  assert.equal(r0.ok, true, JSON.stringify(r0.result));
+  assert.equal(cd.outbox!.length, 1, "only the BL");
+  const sentDoc = cd.outbox![0] as Extract<Outgoing, { type: "doc" }>;
+  assert.equal(sentDoc.mime, "application/pdf"); assert.equal(sentDoc.name, "bl escaneado.pdf"); assert.match(sentDoc.caption ?? "", new RegExp(cont));
+  const all = ctx(admin);
+  await runTool("documentos_contenedor", { contenedor_id: shipId, enviar: true }, all);
+  assert.equal(all.outbox!.length, 2, "everything, the photo too");
+  assert.equal((all.outbox![1] as Extract<Outgoing, { type: "doc" }>).mime, "image/jpeg");
+  const look = (await runTool("documentos_contenedor", { contenedor_id: shipId }, ctx(admin))).result as { documentos: { documento: string; archivos: string[] }[] };
+  assert.equal(look.documentos.find((d) => /BL/.test(d.documento))!.archivos.length, 1);
+  assert.equal((await runTool("documentos_contenedor", { contenedor: "NOEXISTE999" }, ctx(admin))).ok, false);
+
+  // Someone forwards the declaración de importación to Sofía and asks her to save it.
+  const noFile = await runTool("proponer_guardar_documento", { contenedor_id: shipId, documento_id: 0 }, ctx(bod));
+  assert.equal(noFile.ok, false, "nothing was sent");
+  const wa = parseWebhook({ entry: [{ changes: [{ value: { contacts: [], messages: [{ id: "d1", from: "573000000000", type: "document", document: { id: "MEDIA1", mime_type: "application/pdf", filename: "DIM 482.pdf", caption: "la declaración" } }] } }] }] });
+  assert.deepEqual(wa[0].media, { id: "MEDIA1", mime: "application/pdf", filename: "DIM 482.pdf" }); assert.equal(wa[0].text, "la declaración");
+  const convW = "57313" + tag.slice(-7);
+  const steps2 = [
+    () => [{ type: "text", text: "Recibí el PDF 👍 ¿Dónde lo guardo?" }],
+    () => [{ type: "tool_use", name: "proponer_guardar_documento", input: { contenedor_id: shipId, documento_id: 0, nombre: "Declaración de importación" } }],
+    () => [{ type: "text", text: "Lo dejo listo." }],
+  ];
+  let j = 0;
+  const model2: ModelClient = async () => {
+    const blocks = steps2[j++]() as ({ type: "text"; text: string } | { type: "tool_use"; name: string; input: Record<string, unknown> })[];
+    return {
+      id: "fake", type: "message", role: "assistant", model: "fake", container: null, context_management: null, stop_sequence: null, diagnostics: null, stop_details: null,
+      stop_reason: blocks.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn",
+      usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } as never,
+      content: blocks.map((b, k) => b.type === "text" ? { type: "text", text: b.text, citations: null } : { type: "tool_use", id: `tw${k}${tag}`, name: b.name, input: b.input }) as never,
+    } as Anthropic.Beta.Messages.BetaMessage;
+  };
+  const seenReq: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming[] = [];
+  const spy: ModelClient = async (req) => { seenReq.push(structuredClone(req)); return model2(req); };
+  await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: "[documento: DIM 482.pdf] la declaración", waId: "w1" + tag, model: spy,
+    pdfs: [{ data: pdf(20).toString("base64") }], attachment: { mediaId: "MEDIA1", mime: "application/pdf", name: "DIM 482.pdf", kind: "document" } });
+  const firstUser = seenReq[0].messages[seenReq[0].messages.length - 1].content as { type: string }[];
+  assert.deepEqual(firstUser.map((b) => b.type), ["document", "text"], "the model reads the PDF");
+  // Next message, no file: she still knows which file it was.
+  const reply2 = await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: `guárdalo en el contenedor ${cont}`, waId: "w2" + tag, model: model2 });
+  assert.match(reply2 ?? "", /¿Confirmo\?/);
+  const [pend] = await db.select().from(assistantPending).where(eq(assistantPending.conv, convW)).orderBy(desc(assistantPending.id)).limit(1);
+  assert.equal(pend.kind, "guardar_documento"); assert.equal((pend.payload as { mediaId: string }).mediaId, "MEDIA1");
+  // «sí»: downloaded from WhatsApp (faked here) and saved.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    const u = String(url);
+    if (u.endsWith("/MEDIA1")) return new Response(JSON.stringify({ url: "https://media.test/f", mime_type: "application/pdf", file_size: 600 }));
+    if (u === "https://media.test/f") return new Response(new Uint8Array(pdf(500)));
+    throw new Error("unexpected fetch " + u);
+  }) as typeof fetch;
+  try {
+    const done = await executePending(pend, bod);
+    assert.equal(done.ok, true, done.text); assert.match(done.text, /Guardé «Declaración de importación\.pdf»/);
+  } finally { globalThis.fetch = realFetch; }
+  const saved = await db.select().from(shipmentFiles).where(and(eq(shipmentFiles.shipmentId, shipId), eq(shipmentFiles.source, "whatsapp")));
+  assert.equal(saved.length, 1); assert.equal(saved[0].createdBy, bod.id);
+  console.log("container documents OK");
 
   // The report renders on an empty month too.
   assert.ok(isPdf((await monthReportPdf("2001-01")).bytes));

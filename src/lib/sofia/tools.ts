@@ -18,8 +18,8 @@ import {
   type SofiaUser, type ToolCtx, type ToolDef,
 } from "@/lib/sofia/toolkit";
 import { OPS, OPS_EXEC, MONEY_KINDS, MONEY_TOOLS } from "@/lib/sofia/ops";
-import { DOC_TOOLS } from "@/lib/sofia/docs";
-export { ToolError, type SofiaUser, type ToolCtx, type Outgoing } from "@/lib/sofia/toolkit";
+import { DOC_TOOLS, DOC_EXEC } from "@/lib/sofia/docs";
+export { ToolError, type SofiaUser, type ToolCtx, type Outgoing, type Attachment } from "@/lib/sofia/toolkit";
 
 const BASE: ToolDef[] = [
   {
@@ -332,7 +332,7 @@ export async function executePending(p: PendingRow, user: SofiaUser, allowChange
   if (!allowMoney && MONEY_KINDS.includes(p.kind)) return finish("failed", "Los pagos y precios por WhatsApp están desactivados en este momento: no se guardó nada.");
   if (p.dryRun) return finish("done", `Modo ensayo: no se guardó nada. Habría quedado: ${p.summary}`);
   try {
-    const op = OPS_EXEC[p.kind];
+    const op = OPS_EXEC[p.kind] ?? DOC_EXEC[p.kind];
     if (op) return finish("done", await op(d, user, p.summary));
     if (p.kind !== "deshacer" && !isWh(user)) throw new ToolError("Tu rol ya no registra movimientos.");
     if (p.kind === "entrada") {

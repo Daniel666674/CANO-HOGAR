@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { handleIncoming } from "@/lib/sofia/agent";
-import { downloadImage, markRead, parseWebhook, sendDocument, sendText, userByPhone, verifySignature, type ImageType } from "@/lib/sofia/whatsapp";
+import type { Attachment } from "@/lib/sofia/tools";
+import { downloadImage, downloadMedia, markRead, parseWebhook, sendDocument, sendText, userByPhone, verifySignature, type ImageType } from "@/lib/sofia/whatsapp";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -33,13 +34,17 @@ export async function POST(req: Request) {
         const user = await userByPhone(m.from);
         if (user && user.enabled) await markRead(m.id);
         const send = (t: string) => sendText(m.from, t);
-        const sendDoc = (bytes: Uint8Array, name: string, caption?: string) => sendDocument(m.from, bytes, name, caption);
+        const sendDoc = (bytes: Uint8Array, name: string, caption?: string, mime?: string) => sendDocument(m.from, bytes, name, caption, mime);
+        const known = !!(user && user.enabled);
+        let attachment: Attachment | null = null;
+        let pdfs: { data: string }[] | undefined;
         let text = m.text?.trim() || "";
         let images: { data: string; mediaType: ImageType }[] | undefined;
         let fixedReply: string | undefined;
         if (m.type === "image") {
           // Photos: Sofía reads them (invoices, delivery notes, labels, handwritten counts). Only for known, enabled people.
           text = `[foto]${text ? " " + text : ""}`;
+          if (known && m.media) attachment = { mediaId: m.media.id, mime: m.media.mime, name: null, kind: "image" };
           if (user && user.enabled && m.media) {
             const img = await downloadImage(m.media.id).catch((e: Error) => ({ ok: false as const, why: e.message }));
             if (img.ok) images = [{ data: img.data, mediaType: img.mediaType }];
@@ -48,14 +53,26 @@ export async function POST(req: Request) {
               fixedReply = "No pude abrir esa foto 😕 ¿Me la mandas otra vez, o me escribes lo que dice?";
             }
           }
+        } else if (m.type === "document") {
+          // PDFs: Sofía reads them (if not too heavy) and can save them, e.g. to a container's documents.
+          const name = m.media?.filename ?? null;
+          text = `[documento${name ? `: ${name}` : ""}]${text ? " " + text : ""}`;
+          const isPdf = m.media?.mime === "application/pdf" || /\.pdf$/i.test(name ?? "");
+          if (!isPdf) fixedReply = "Ese tipo de archivo todavía no lo abro 😕 Mándamelo en PDF o como foto.";
+          else if (known && m.media) {
+            attachment = { mediaId: m.media.id, mime: "application/pdf", name, kind: "document" };
+            const got = await downloadMedia(m.media.id, 3_000_000).catch((e: Error) => ({ ok: false as const, why: e.message }));
+            if (got.ok && got.data.subarray(0, 5).toString("latin1") === "%PDF-") pdfs = [{ data: got.data.toString("base64") }];
+            else text += " (no pude leer su contenido: es muy pesado; igual se puede guardar)";
+          }
         } else if (!text) {
           // Voice notes, stickers, documents…: not read yet, so say so instead of guessing.
           text = m.type === "audio" ? "[nota de voz]" : `[${m.type || "mensaje"}]`;
           fixedReply = m.type === "audio"
             ? "Todavía no escucho notas de voz 🎙️ ¿Me lo escribes? Las fotos sí las leo 📷"
-            : "Por ahora leo mensajes de texto y fotos ✍️📷 ¿Me lo escribes?";
+            : "Por ahora leo mensajes de texto, fotos y PDF ✍️📷📄 ¿Me lo escribes?";
         }
-        await handleIncoming({ conv: m.from, channel: "whatsapp", user, text, images, waId: m.id, send, sendDoc, profileName: m.name, fixedReply });
+        await handleIncoming({ conv: m.from, channel: "whatsapp", user, text, images, waId: m.id, send, sendDoc, pdfs, attachment, profileName: m.name, fixedReply });
       }
     });
   }

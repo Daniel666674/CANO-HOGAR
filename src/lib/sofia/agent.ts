@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantConvs, assistantEvents, assistantPending, locations, users } from "@/db/schema";
-import { executePending, runTool, toolsFor, type Outgoing, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
+import { executePending, runTool, toolsFor, type Attachment, type Outgoing, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
 import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, supportsFallback, type Tokens } from "@/lib/sofia/pricing";
 import { getAllSettings } from "@/lib/settings";
 import { buildDigest, renderDoc, splitDocs, takeQueued } from "@/lib/sofia/notices";
@@ -34,6 +34,7 @@ const SYSTEM = `Eres Sofía, la asistente por WhatsApp del equipo de Cano Hogar,
 
 Cómo respondes:
 - En español de Colombia, cálido y breve: es WhatsApp. Frases cortas, sin tablas ni encabezados. Puedes usar *negrita* de WhatsApp para cifras clave y listas cortas con guiones.
+- Documentos de contenedores: si piden los documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación…), usa documentos_contenedor con enviar=true: los archivos llegan después de tu mensaje. Si alguien te manda un PDF o una foto de un documento y pide guardarlo en un contenedor, usa proponer_guardar_documento.
 - Fotos: te pueden mandar fotos (facturas, remisiones, listas, etiquetas, conteos a mano, mercancía). Léelas con cuidado y di lo que ves. Si algo no se lee bien, dilo y pregunta; no adivines cifras. Lo que leas de una foto solo se guarda con una herramienta proponer_* y el "sí" de la persona, como cualquier cambio. Solo ves la foto en el momento en que llega: si después la necesitas de nuevo, pide que la reenvíen.
 - Nunca inventes datos. Todo número (existencias, saldos, pedidos, contenedores) sale de una herramienta en este turno.
 - Si algo es ambiguo (varios productos parecidos, no dijeron la bodega y la persona no tiene una fija), pregunta antes de seguir. Si solo hay una opción razonable, úsala.
@@ -66,8 +67,12 @@ export interface Incoming {
   dryRun?: boolean;
   /** Sends the reply (WhatsApp). The simulator leaves it out: the reply is in the log. */
   send?: (text: string) => Promise<void>;
-  /** Sends a PDF (WhatsApp). Without it, documents are only recorded in the log. */
-  sendDoc?: (bytes: Uint8Array, name: string, caption?: string) => Promise<void>;
+  /** Sends a file (WhatsApp). Without it, documents are only recorded in the log. */
+  sendDoc?: (bytes: Uint8Array, name: string, caption?: string, mime?: string) => Promise<void>;
+  /** A PDF sent with the message, read by the model in this turn only (not stored). */
+  pdfs?: { data: string }[];
+  /** The file that came with the message (photo or PDF), so it can be saved if the person asks. */
+  attachment?: Attachment | null;
   model?: ModelClient;
   /** Photos sent with the message, read by the model in this turn only (not stored). */
   images?: { data: string; mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp" }[];
@@ -88,7 +93,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     db.insert(assistantEvents).values({ ...base, type, text, data: data ?? null, ...t });
 
   const [first] = await db.insert(assistantEvents)
-    .values({ ...base, type: "in", text: m.text.slice(0, 4000), waId: m.waId ?? null, data: m.dryRun || m.profileName || m.images?.length ? { ensayo: m.dryRun || undefined, perfil: m.profileName || undefined, fotos: m.images?.length || undefined } : null })
+    .values({ ...base, type: "in", text: m.text.slice(0, 4000), waId: m.waId ?? null, data: m.dryRun || m.profileName || m.images?.length || m.attachment ? { ensayo: m.dryRun || undefined, perfil: m.profileName || undefined, fotos: m.images?.length || undefined, pdf: m.pdfs?.length || undefined, adjunto: m.attachment ?? undefined } : null })
     .onConflictDoNothing().returning({ id: assistantEvents.id });
   if (!first) return null;
 
@@ -100,7 +105,7 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
         if (m.send) { try { await m.send(x.body); } catch (e) { await log("error", `No se pudo enviar por WhatsApp: ${(e as Error).message}`.slice(0, 500)); } }
       } else {
         await log("out", `📄 ${x.name}`, { documento: x.name, kb: Math.round(x.bytes.length / 1024) });
-        if (m.sendDoc) { try { await m.sendDoc(x.bytes, x.name, x.caption); } catch (e) { await log("error", `No se pudo enviar el documento: ${(e as Error).message}`.slice(0, 500)); } }
+        if (m.sendDoc) { try { await m.sendDoc(x.bytes, x.name, x.caption, x.mime); } catch (e) { await log("error", `No se pudo enviar el documento: ${(e as Error).message}`.slice(0, 500)); } }
       }
     }
   };
@@ -221,6 +226,14 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
   }
 }
 
+/** The last file this person sent in the last 30 minutes ("guárdalo en el contenedor…" can come in the next message). */
+async function recentAttachment(conv: string): Promise<Attachment | null> {
+  const [r] = await db.select({ data: assistantEvents.data }).from(assistantEvents)
+    .where(and(eq(assistantEvents.conv, conv), eq(assistantEvents.type, "in"), gte(assistantEvents.createdAt, new Date(Date.now() - 30 * 60e3)), sql`${assistantEvents.data}->'adjunto' is not null`))
+    .orderBy(desc(assistantEvents.id)).limit(1);
+  return ((r?.data as { adjunto?: Attachment } | null)?.adjunto) ?? null;
+}
+
 async function history(conv: string, beforeId: number) {
   const rows = await db.select({ id: assistantEvents.id, type: assistantEvents.type, text: assistantEvents.text }).from(assistantEvents)
     .where(and(eq(assistantEvents.conv, conv), inArray(assistantEvents.type, ["in", "out"]), gte(assistantEvents.createdAt, new Date(Date.now() - 12 * 3600e3))))
@@ -245,11 +258,14 @@ async function think(
 ) {
   const call = m.model ?? realModel;
   const model = SOFIA_MODEL();
-  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges, allowMoney, outbox: [] };
+  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges, allowMoney, outbox: [], attachment: m.attachment ?? await recentAttachment(m.conv) };
   const [lastIn] = await db.select({ id: assistantEvents.id }).from(assistantEvents)
     .where(and(eq(assistantEvents.runId, runId), eq(assistantEvents.type, "in")));
   const messages = await history(m.conv, lastIn.id);
-  const pics: Anthropic.Beta.Messages.BetaImageBlockParam[] = (m.images ?? []).map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
+  const pics: Anthropic.Beta.Messages.BetaContentBlockParam[] = [
+    ...(m.images ?? []).map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mediaType, data: i.data } })),
+    ...(m.pdfs ?? []).map((d) => ({ type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: d.data } })),
+  ];
   const withPics = (t: string): string | Anthropic.Beta.Messages.BetaContentBlockParam[] => (pics.length ? [...pics, { type: "text", text: t }] : t);
   const prev = messages[messages.length - 1];
   if (prev?.role === "user") prev.content = withPics(`${prev.content}\n${m.text}`); // keep strict alternation

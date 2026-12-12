@@ -183,6 +183,13 @@
       "when": 1796714952638,
       "tag": "0025_cotizaciones_crm",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797090227440,
+      "tag": "0026_archivos_contenedor",
+      "breakpoints": true
     }
   ]
 }
