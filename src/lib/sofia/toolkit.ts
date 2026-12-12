@@ -16,7 +16,7 @@ export interface SofiaUser { id: number; name: string; role: Role; locationId: n
 export type Outgoing = { type: "text"; body: string } | { type: "doc"; name: string; caption?: string; bytes: Uint8Array; mime?: string };
 /** A file the person sent by WhatsApp (in this message or a recent one): it can be saved, e.g. to a container. */
 export interface Attachment { mediaId: string; mime: string | null; name: string | null; kind: "image" | "document" }
-export interface ToolCtx { user: SofiaUser; conv: string; runId: string; dryRun: boolean; allowChanges?: boolean; allowMoney?: boolean; outbox?: Outgoing[]; attachment?: Attachment | null }
+export interface ToolCtx { user: SofiaUser; conv: string; runId: string; dryRun: boolean; allowChanges?: boolean; allowMoney?: boolean; outbox?: Outgoing[]; attachments?: Attachment[] }
 
 export const isAdmin = (u: SofiaUser) => u.role === "admin";
 export const isWh = (u: SofiaUser) => u.role === "admin" || u.role === "bodega";

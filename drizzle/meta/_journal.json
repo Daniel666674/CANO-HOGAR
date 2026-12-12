@@ -190,6 +190,13 @@
       "when": 1797090227440,
       "tag": "0026_archivos_contenedor",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797092156010,
+      "tag": "0027_archivos_whatsapp",
+      "breakpoints": true
     }
   ]
 }

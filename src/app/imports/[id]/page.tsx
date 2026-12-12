@@ -650,7 +650,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
               <b className="small">Otros archivos del contenedor</b>
               {looseFiles(files).length > 0 && <ul>{looseFiles(files).map(fileRow)}</ul>}
               <DocFileUpload shipmentId={s.id} label="Subir otro archivo" upload={fileUpload} />
-              <p className="muted small">PDF o fotos, hasta 4 MB cada uno. Al subir un archivo a un documento, queda marcado como recibido. Sofía los envía por WhatsApp cuando se los piden («mándame los documentos del contenedor {s.container}»), y también guarda los que le reenvíen.</p>
+              <p className="muted small">PDF o fotos, hasta 4 MB cada uno. Al subir un archivo a un documento, queda marcado como recibido. Sofía los envía por WhatsApp cuando se los piden («mándame los documentos del contenedor {s.container}»), y también guarda los que le reenvíen, varios a la vez y de cualquier documento (si no está en la lista, lo crea).</p>
             </div>
             <form action={docAdd} className="inline" style={{ padding: "0 16px 14px" }}>{hidden("documentos")}
               <label>Otro documento<input name="label" placeholder="Certificado de origen, póliza…" /></label>

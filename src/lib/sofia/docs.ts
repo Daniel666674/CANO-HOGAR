@@ -14,7 +14,7 @@ import { money, todayISO } from "@/lib/format";
 import { orderFor, orderId } from "@/lib/sofia/ops";
 import { ToolError, int, isAdmin, isWh, obj, propose, seesPrices, str, norm, type SofiaUser, type ToolCtx, type ToolDef } from "@/lib/sofia/toolkit";
 import { getShipment, listShipments, SHIPMENT_STATUS_LABEL } from "@/lib/imports";
-import { addShipmentFile, getShipmentFile, listShipmentFiles, sizeLabel, sniff } from "@/lib/shipment-files";
+import { addShipmentFile, ensureDoc, getShipmentFile, listShipmentFiles, sizeLabel, sniff } from "@/lib/shipment-files";
 import { downloadMedia } from "@/lib/sofia/whatsapp";
 import { InventoryError } from "@/lib/inventory";
 
@@ -114,25 +114,48 @@ export const DOC_TOOLS: ToolDef[] = [
   },
   {
     name: "proponer_guardar_documento",
-    description: "Guarda en un contenedor de importación el PDF o la foto que la persona acaba de mandar por WhatsApp (en este mensaje o en los últimos 30 minutos), como uno de sus documentos (documento_id de documentos_contenedor) o como otro archivo (documento_id 0). Si el documento estaba pendiente, queda recibido. Se guarda solo cuando la persona confirme.",
+    description: "Guarda en un contenedor de importación los PDF o fotos que la persona mandó por WhatsApp (los de la lista «Archivos que te mandó»; pueden ser varios a la vez). Cada archivo va a un documento de la lista del contenedor (documento_id de documentos_contenedor; si estaba pendiente queda recibido), a un documento nuevo que se crea con ese nombre (nuevo_documento, ej. 'Certificado de origen', 'Póliza de seguro', 'Declaración de importación'; si ya existe uno con ese nombre se usa ese), o a otros archivos (documento_id 0 y nuevo_documento vacío). Sin archivos = todos los de la lista como otros archivos. Se guarda solo cuando la persona confirme.",
     schema: obj({
       contenedor_id: int("De documentos_contenedor"),
-      documento_id: int("El documento de la lista; 0 = otro archivo"),
-      nombre: str("Nombre para el archivo (ej. 'Declaración de importación MSKU2207814'); vacío = automático"),
+      archivos: {
+        type: "array", description: "Un elemento por archivo a guardar",
+        items: obj({
+          archivo: int("Número del archivo en la lista «Archivos que te mandó» (1 = el más viejo)"),
+          documento_id: int("Documento de la lista del contenedor; 0 si es nuevo u otro archivo"),
+          nuevo_documento: str("Nombre del documento nuevo (ej. 'Certificado de origen'); vacío si no aplica"),
+          nombre: str("Nombre del archivo (ej. 'Certificado de origen MSKU2207814'); vacío = automático"),
+        }, ["archivo"]),
+      },
     }, ["contenedor_id"]),
     allowed: isWh,
     async run(i, ctx) {
       if (!isWh(ctx.user)) throw new ToolError("Los documentos de importación no están disponibles para tu rol.");
-      const a = ctx.attachment;
-      if (!a) throw new ToolError("No veo ningún archivo reciente: pídele que mande el PDF o la foto del documento por aquí y luego lo guardas.");
+      const list = ctx.attachments ?? [];
+      if (!list.length) throw new ToolError("No veo archivos recientes sin guardar: pídele que mande los PDF o fotos por aquí y luego los guardas.");
       const s = await findShipment(Number(i.contenedor_id) || 0, "");
       if ("many" in s) throw new ToolError("Dime cuál contenedor.");
-      const docId = Number(i.documento_id) || 0;
-      const doc = docId ? s.docs.find((d) => d.id === docId) : null;
-      if (docId && !doc) throw new ToolError("Ese documento no es de este contenedor. Consulta la lista con documentos_contenedor.");
-      const nombre = String(i.nombre ?? "").trim().slice(0, 80) || a.name || null;
-      return propose(ctx, "guardar_documento", { shipmentId: s.id, docId: doc?.id ?? null, mediaId: a.mediaId, name: nombre },
-        `Guardar ${a.kind === "image" ? "la foto" : `el archivo${a.name ? ` «${a.name}»` : ""}`} en el contenedor ${s.container} como ${doc ? `«${doc.label}»${doc.receivedOn ? "" : " (queda recibido)"}` : "otro archivo"}`);
+      const asked = Array.isArray(i.archivos) && i.archivos.length ? (i.archivos as Record<string, unknown>[]) : list.map((_, k): Record<string, unknown> => ({ archivo: k + 1 }));
+      const seen = new Set<number>();
+      const items = asked.map((x) => {
+        const n = Number(x.archivo) || 0;
+        const a = list[n - 1];
+        if (!a) throw new ToolError(`No hay archivo número ${n}: la lista tiene ${list.length}.`);
+        if (seen.has(n)) throw new ToolError(`El archivo ${n} está dos veces.`);
+        seen.add(n);
+        const docId = Number(x.documento_id) || 0;
+        const doc = docId ? s.docs.find((d) => d.id === docId) : null;
+        if (docId && !doc) throw new ToolError(`El documento ${docId} no es de este contenedor. Consulta la lista con documentos_contenedor.`);
+        const nuevo = doc ? "" : String(x.nuevo_documento ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+        const same = nuevo ? s.docs.find((d) => norm(d.label).replace(/\s*\(.*\)$/, "") === norm(nuevo)) : null;
+        const target = doc ?? same ?? null;
+        const nombre = String(x.nombre ?? "").trim().slice(0, 80) || (a.kind === "document" ? a.name : null) || null;
+        const what = a.kind === "image" ? `foto ${n}` : `«${a.name ?? `PDF ${n}`}»`;
+        const where = target ? `como «${target.label}»${target.receivedOn ? "" : " (queda recibido)"}` : nuevo ? `como documento nuevo «${nuevo}»` : "en otros archivos";
+        return { mediaId: a.mediaId, name: nombre, docId: target?.id ?? null, newLabel: target ? null : nuevo || null, line: `${what} ${where}` };
+      });
+      return propose(ctx, "guardar_documento", { shipmentId: s.id, items: items.map(({ line: _l, ...it }) => it) },
+        items.length === 1 ? `Guardar ${items[0].line} en el contenedor ${s.container}`
+          : `Guardar ${items.length} archivos en el contenedor ${s.container}:\n${items.map((it) => `• ${it.line}`).join("\n")}`);
     },
   },
   {
@@ -268,15 +291,26 @@ export const DOC_TOOLS: ToolDef[] = [
 export const DOC_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser, summary: string) => Promise<string>> = {
   async guardar_documento(d, u) {
     if (!isWh(u)) throw new ToolError("Tu rol no guarda documentos de importación.");
-    const got = await downloadMedia(String(d.mediaId));
-    if (!got.ok) throw new ToolError(`no pude descargar el archivo de WhatsApp (${got.why}). Mándamelo otra vez.`);
-    if (!sniff(got.data)) throw new ToolError("ese archivo no es PDF ni foto.");
-    try {
-      const r = await addShipmentFile({ shipmentId: Number(d.shipmentId), docId: (d.docId as number | null) ?? null, name: (d.name as string | null) ?? null, data: got.data, userId: u.id, source: "whatsapp" });
-      return `Listo ✅ Guardé «${r.name}»${r.docLabel ? ` como ${r.docLabel}` : ""}${r.marked ? " y lo marqué como recibido" : ""}. Ya está en la app, en la pestaña Documentos del contenedor.`;
-    } catch (e) {
-      if (e instanceof InventoryError) throw new ToolError(e.message);
-      throw e;
+    type Item = { mediaId: string; name: string | null; docId: number | null; newLabel?: string | null };
+    const items: Item[] = Array.isArray(d.items) ? (d.items as Item[]) : [{ mediaId: String(d.mediaId), name: (d.name as string | null) ?? null, docId: (d.docId as number | null) ?? null }];
+    const shipmentId = Number(d.shipmentId);
+    const ok: string[] = [], bad: string[] = [];
+    for (const it of items) {
+      const label = it.name ?? it.newLabel ?? "archivo";
+      try {
+        const got = await downloadMedia(String(it.mediaId));
+        if (!got.ok) throw new ToolError(`no lo pude descargar de WhatsApp (${got.why}); mándamelo otra vez`);
+        if (!sniff(got.data)) throw new ToolError("no es PDF ni foto");
+        const docId = it.docId ?? (it.newLabel ? (await ensureDoc(shipmentId, it.newLabel)).id : null);
+        const r = await addShipmentFile({ shipmentId, docId, name: it.name, data: got.data, userId: u.id, source: "whatsapp", waMediaId: String(it.mediaId) });
+        ok.push(`«${r.name}»${r.docLabel ? ` como ${r.docLabel}` : " en otros archivos"}${r.marked ? " (marcado recibido)" : ""}`);
+      } catch (e) {
+        if (e instanceof ToolError || e instanceof InventoryError) bad.push(`«${label}»: ${e.message}`);
+        else throw e;
+      }
     }
-  },
+    if (!ok.length) throw new ToolError(bad.length === 1 ? bad[0].replace(/^«[^»]*»: /, "") : `no pude guardar ninguno:\n${bad.join("\n")}`);
+    const head = ok.length === 1 ? `Listo ✅ Guardé ${ok[0]}.` : `Listo ✅ Guardé ${ok.length} archivos:\n${ok.map((x) => `• ${x}`).join("\n")}`;
+    return `${head}${bad.length ? `\n\nNo pude guardar:\n${bad.map((x) => `• ${x}`).join("\n")}` : ""}\nYa están en la app, en la pestaña Documentos del contenedor, y te los mando cuando me los pidas.`;
+  }
 };

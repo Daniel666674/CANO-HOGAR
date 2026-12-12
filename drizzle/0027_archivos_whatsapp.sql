@@ -1,0 +1,1 @@
+ALTER TABLE "shipment_files" ADD COLUMN "wa_media_id" text;

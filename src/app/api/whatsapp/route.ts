@@ -29,7 +29,7 @@ export async function POST(req: Request) {
   const messages = parseWebhook(body);
   if (messages.length) {
     after(async () => {
-      for (const m of messages) {
+      for (const [idx, m] of messages.entries()) {
         if (!m.id || !m.from) continue;
         const user = await userByPhone(m.from);
         if (user && user.enabled) await markRead(m.id);
@@ -72,7 +72,10 @@ export async function POST(req: Request) {
             ? "Todavía no escucho notas de voz 🎙️ ¿Me lo escribes? Las fotos sí las leo 📷"
             : "Por ahora leo mensajes de texto, fotos y PDF ✍️📷📄 ¿Me lo escribes?";
         }
-        await handleIncoming({ conv: m.from, channel: "whatsapp", user, text, images, waId: m.id, send, sendDoc, pdfs, attachment, profileName: m.name, fixedReply });
+        // A file with no words: maybe the first of several forwarded together; Sofía answers once for all of them.
+        const burst = !!attachment && !m.text?.trim() && !fixedReply;
+        const moreComing = burst && messages.slice(idx + 1).some((x) => x.from === m.from);
+        await handleIncoming({ conv: m.from, channel: "whatsapp", user, text, images, waId: m.id, send, sendDoc, pdfs, attachment, profileName: m.name, fixedReply, burst, moreComing });
       }
     });
   }

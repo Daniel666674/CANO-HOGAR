@@ -1,9 +1,9 @@
 // Sofía: handles one incoming message from start to finish and records every step,
 // so the "oficina virtual" (/sofia) can show what she is doing live.
 import Anthropic from "@anthropic-ai/sdk";
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assistantConvs, assistantEvents, assistantPending, locations, users } from "@/db/schema";
+import { assistantConvs, assistantEvents, assistantPending, locations, shipmentFiles, users } from "@/db/schema";
 import { executePending, runTool, toolsFor, type Attachment, type Outgoing, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
 import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, supportsFallback, type Tokens } from "@/lib/sofia/pricing";
 import { getAllSettings } from "@/lib/settings";
@@ -34,7 +34,7 @@ const SYSTEM = `Eres Sofía, la asistente por WhatsApp del equipo de Cano Hogar,
 
 Cómo respondes:
 - En español de Colombia, cálido y breve: es WhatsApp. Frases cortas, sin tablas ni encabezados. Puedes usar *negrita* de WhatsApp para cifras clave y listas cortas con guiones.
-- Documentos de contenedores: si piden los documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación…), usa documentos_contenedor con enviar=true: los archivos llegan después de tu mensaje. Si alguien te manda un PDF o una foto de un documento y pide guardarlo en un contenedor, usa proponer_guardar_documento.
+- Documentos de contenedores: si piden los documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación…), usa documentos_contenedor con enviar=true: los archivos llegan después de tu mensaje. Pueden mandarte varios archivos seguidos (PDF o fotos) y cualquier tipo de documento, no solo los tres básicos (certificado de origen, póliza de seguro, declaración de importación, registro sanitario, factura del agente de aduana…). Para guardarlos usa proponer_guardar_documento con todos los archivos en una sola propuesta: cada uno va a un documento de la lista (documento_id), a un documento nuevo con su nombre (nuevo_documento) o a otros archivos. Si no sabes a qué contenedor o qué es cada archivo, pregunta antes; si solo mandaron archivos sin decir nada, di cuántos recibiste y pregunta en qué contenedor los guardas.
 - Fotos: te pueden mandar fotos (facturas, remisiones, listas, etiquetas, conteos a mano, mercancía). Léelas con cuidado y di lo que ves. Si algo no se lee bien, dilo y pregunta; no adivines cifras. Lo que leas de una foto solo se guarda con una herramienta proponer_* y el "sí" de la persona, como cualquier cambio. Solo ves la foto en el momento en que llega: si después la necesitas de nuevo, pide que la reenvíen.
 - Nunca inventes datos. Todo número (existencias, saldos, pedidos, contenedores) sale de una herramienta en este turno.
 - Si algo es ambiguo (varios productos parecidos, no dijeron la bodega y la persona no tiene una fija), pregunta antes de seguir. Si solo hay una opción razonable, úsala.
@@ -76,6 +76,13 @@ export interface Incoming {
   model?: ModelClient;
   /** Photos sent with the message, read by the model in this turn only (not stored). */
   images?: { data: string; mediaType: "image/jpeg" | "image/png" | "image/gif" | "image/webp" }[];
+  /**
+   * A file with no text. People often forward several at once (BL, factura, certificado…) and each one arrives as
+   * its own message: wait a moment and let only the last one of the burst answer, so Sofía replies once for all.
+   */
+  burst?: boolean;
+  /** More messages from the same person came in the same webhook call: answer with those, not this one. */
+  moreComing?: boolean;
   /** Answer this without thinking (e.g. voice notes, which are not read yet). */
   fixedReply?: string;
   /** The name the person has in WhatsApp (helps recognize unknown numbers). */
@@ -172,6 +179,13 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     return reply(settings.sofia_pause_message);
   }
   if (m.fixedReply) return reply(m.fixedReply);
+  if (m.burst && !m.dryRun) {
+    if (m.moreComing) return quiet("Llegaron más archivos: respondo una sola vez con el último", { motivo: "rafaga" });
+    await new Promise((r) => setTimeout(r, BURST_WAIT_MS));
+    const [later] = await db.select({ id: assistantEvents.id }).from(assistantEvents)
+      .where(and(eq(assistantEvents.conv, m.conv), eq(assistantEvents.type, "in"), gt(assistantEvents.id, first.id))).limit(1);
+    if (later) return quiet("Llegaron más archivos: respondo una sola vez con el último", { motivo: "rafaga" });
+  }
   if (DIGEST.test(m.text)) {
     const d = await buildDigest({ ...user, phone: null }, { base: process.env.APP_URL?.replace(/\/$/, ""), noDocs: true });
     return reply(d.body, { aviso: "pedido" });
@@ -226,13 +240,27 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
   }
 }
 
-/** The last file this person sent in the last 30 minutes ("guárdalo en el contenedor…" can come in the next message). */
-async function recentAttachment(conv: string): Promise<Attachment | null> {
-  const [r] = await db.select({ data: assistantEvents.data }).from(assistantEvents)
+/** Files forwarded several at once arrive as separate messages a second or two apart. */
+const BURST_WAIT_MS = 5000;
+
+/**
+ * The files this person sent in the last 30 minutes that are not saved yet, oldest first ("guárdalos en el
+ * contenedor…" can come in a later message, and several can be saved in one go).
+ */
+async function recentAttachments(conv: string): Promise<Attachment[]> {
+  const rows = await db.select({ data: assistantEvents.data }).from(assistantEvents)
     .where(and(eq(assistantEvents.conv, conv), eq(assistantEvents.type, "in"), gte(assistantEvents.createdAt, new Date(Date.now() - 30 * 60e3)), sql`${assistantEvents.data}->'adjunto' is not null`))
-    .orderBy(desc(assistantEvents.id)).limit(1);
-  return ((r?.data as { adjunto?: Attachment } | null)?.adjunto) ?? null;
+    .orderBy(asc(assistantEvents.id)).limit(30);
+  const all = rows.map((r) => (r.data as { adjunto?: Attachment } | null)?.adjunto).filter((a): a is Attachment => !!a?.mediaId);
+  const uniq = all.filter((a, i) => all.findIndex((b) => b.mediaId === a.mediaId) === i);
+  if (!uniq.length) return [];
+  const saved = new Set((await db.select({ id: shipmentFiles.waMediaId }).from(shipmentFiles)
+    .where(inArray(shipmentFiles.waMediaId, uniq.map((a) => a.mediaId)))).map((r) => r.id));
+  return uniq.filter((a) => !saved.has(a.mediaId)).slice(-MAX_PENDING_FILES);
 }
+const MAX_PENDING_FILES = 15;
+
+const fileLine = (a: Attachment, i: number) => `${i + 1}. ${a.kind === "image" ? "foto" : `PDF${a.name ? ` «${a.name}»` : ""}`}`;
 
 async function history(conv: string, beforeId: number) {
   const rows = await db.select({ id: assistantEvents.id, type: assistantEvents.type, text: assistantEvents.text }).from(assistantEvents)
@@ -258,7 +286,7 @@ async function think(
 ) {
   const call = m.model ?? realModel;
   const model = SOFIA_MODEL();
-  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges, allowMoney, outbox: [], attachment: m.attachment ?? await recentAttachment(m.conv) };
+  const ctx: ToolCtx = { user, conv: m.conv, runId, dryRun: !!m.dryRun, allowChanges, allowMoney, outbox: [], attachments: await recentAttachments(m.conv) };
   const [lastIn] = await db.select({ id: assistantEvents.id }).from(assistantEvents)
     .where(and(eq(assistantEvents.runId, runId), eq(assistantEvents.type, "in")));
   const messages = await history(m.conv, lastIn.id);
@@ -280,6 +308,7 @@ async function think(
     m.dryRun ? "Esto es el simulador en modo ensayo: actúa normal; al confirmar el sistema no guardará nada." : "",
     allowChanges ? "" : "Hoy los cambios por WhatsApp están desactivados: si piden uno, explica que se hace en la app.",
     allowChanges && !allowMoney && user.role === "admin" ? "Hoy los pagos y cambios de precio por WhatsApp están desactivados: se registran en la app." : "",
+    ctx.attachments?.length ? `Archivos que te mandó (últimos 30 min) y aún no están guardados en ningún contenedor, del más viejo al más nuevo:\n${ctx.attachments.map(fileLine).join("\n")}` : "",
     dropped ? `Antes habías preparado "${dropped}" y la persona respondió otra cosa, así que se descartó. Si su mensaje es una corrección, prepara el cambio de nuevo con lo corregido.` : "",
   ].filter(Boolean).join("\n");
 

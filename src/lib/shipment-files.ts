@@ -30,7 +30,22 @@ export function fileName(raw: string | null | undefined, type: FileType, fallbac
   return `${base}.${EXT[type]}`;
 }
 
-export async function addShipmentFile(input: { shipmentId: number; docId?: number | null; name?: string | null; data: Buffer; userId: number; source?: "app" | "whatsapp" }) {
+/**
+ * The document of the checklist with this name, created if the container does not have it yet
+ * ("Certificado de origen", "Póliza", "Declaración de importación"…). Matching ignores case and accents.
+ */
+export async function ensureDoc(shipmentId: number, label: string) {
+  const clean = label.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!clean) throw new InventoryError("Falta el nombre del documento.");
+  const key = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s*\(.*\)$/, "").trim();
+  const docs = await db.select().from(shipmentDocs).where(eq(shipmentDocs.shipmentId, shipmentId));
+  const found = docs.find((d) => key(d.label) === key(clean));
+  if (found) return { id: found.id, label: found.label, created: false };
+  const [d] = await db.insert(shipmentDocs).values({ shipmentId, kind: "other", label: clean, required: false }).returning({ id: shipmentDocs.id });
+  return { id: d.id, label: clean, created: true };
+}
+
+export async function addShipmentFile(input: { shipmentId: number; docId?: number | null; name?: string | null; data: Buffer; userId: number; source?: "app" | "whatsapp"; waMediaId?: string | null }) {
   const type = sniff(input.data);
   if (!type) throw new InventoryError("Solo se pueden guardar PDF o fotos (JPG, PNG, WEBP).");
   if (input.data.length > MAX_FILE_BYTES) throw new InventoryError(`El archivo pesa más de ${Math.round(MAX_FILE_BYTES / 1e6)} MB.`);
@@ -46,7 +61,7 @@ export async function addShipmentFile(input: { shipmentId: number; docId?: numbe
   const name = fileName(input.name, type, `${doc?.label.replace(/\s*\(.*\)$/, "") ?? "Documento"} ${s.container}`);
   return db.transaction(async (tx) => {
     const [f] = await tx.insert(shipmentFiles).values({
-      shipmentId: s.id, docId: doc?.id ?? null, name, mime: type, bytes: input.data.length, data: input.data, source: input.source ?? "app", createdBy: input.userId,
+      shipmentId: s.id, docId: doc?.id ?? null, name, mime: type, bytes: input.data.length, data: input.data, source: input.source ?? "app", waMediaId: input.waMediaId ?? null, createdBy: input.userId,
     }).returning({ id: shipmentFiles.id });
     if (doc && !doc.receivedOn) await tx.update(shipmentDocs).set({ receivedOn: todayISO() }).where(eq(shipmentDocs.id, doc.id));
     return { id: f.id, name, docLabel: doc?.label ?? null, marked: !!doc && !doc.receivedOn };

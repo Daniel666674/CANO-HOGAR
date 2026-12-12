@@ -228,9 +228,12 @@ async function main() {
   const wa = parseWebhook({ entry: [{ changes: [{ value: { contacts: [], messages: [{ id: "d1", from: "573000000000", type: "document", document: { id: "MEDIA1", mime_type: "application/pdf", filename: "DIM 482.pdf", caption: "la declaración" } }] } }] }] });
   assert.deepEqual(wa[0].media, { id: "MEDIA1", mime: "application/pdf", filename: "DIM 482.pdf" }); assert.equal(wa[0].text, "la declaración");
   const convW = "57313" + tag.slice(-7);
+  const [blFresh] = (await getShipment(shipId))!.docs.filter((d) => d.kind === "packing"); // still pending
   const steps2 = [
-    () => [{ type: "text", text: "Recibí el PDF 👍 ¿Dónde lo guardo?" }],
-    () => [{ type: "tool_use", name: "proponer_guardar_documento", input: { contenedor_id: shipId, documento_id: 0, nombre: "Declaración de importación" } }],
+    () => [{ type: "text", text: "Recibí 3 archivos 👍 ¿En qué contenedor los guardo?" }],
+    () => [{ type: "tool_use", name: "proponer_guardar_documento", input: { contenedor_id: shipId, archivos: [
+      { archivo: 1, documento_id: blFresh.id }, { archivo: 2, nuevo_documento: "Póliza de seguro" }, { archivo: 3, nuevo_documento: "certificado de ORIGEN", nombre: "Certificado de origen" },
+    ] } }],
     () => [{ type: "text", text: "Lo dejo listo." }],
   ];
   let j = 0;
@@ -245,29 +248,58 @@ async function main() {
   };
   const seenReq: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming[] = [];
   const spy: ModelClient = async (req) => { seenReq.push(structuredClone(req)); return model2(req); };
-  await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: "[documento: DIM 482.pdf] la declaración", waId: "w1" + tag, model: spy,
-    pdfs: [{ data: pdf(20).toString("base64") }], attachment: { mediaId: "MEDIA1", mime: "application/pdf", name: "DIM 482.pdf", kind: "document" } });
+  // Three files forwarded together, no words: only the last one answers (the first two arrive in the same webhook call).
+  const said: string[] = [];
+  const send = async (t: string) => { said.push(t); };
+  const fileMsg = (n: number, att: { mediaId: string; mime: string; name: string | null; kind: "image" | "document" }, more: boolean) =>
+    handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: att.kind === "image" ? "[foto]" : `[documento: ${att.name}]`, waId: `w${n}` + tag, model: spy, send,
+      ...(att.kind === "document" ? { pdfs: [{ data: pdf(20).toString("base64") }] } : {}), attachment: att, burst: true, moreComing: more });
+  const t0 = Date.now();
+  // Same webhook call: processed in order, the first two know more are coming.
+  await fileMsg(1, { mediaId: "MEDIA1" + tag, mime: "application/pdf", name: "PL 482.pdf", kind: "document" }, true);
+  await fileMsg(2, { mediaId: "MEDIA2" + tag, mime: "image/jpeg", name: null, kind: "image" }, true);
+  await fileMsg(3, { mediaId: "MEDIA3" + tag, mime: "application/pdf", name: "CO 482.pdf", kind: "document" }, false);
+  assert.ok(Date.now() - t0 >= 4500, "the last file waits a moment for more");
+  assert.equal(said.length, 1, "one answer for the three files: " + said.join(" | "));
+  assert.equal(seenReq.length, 1);
   const firstUser = seenReq[0].messages[seenReq[0].messages.length - 1].content as { type: string }[];
-  assert.deepEqual(firstUser.map((b) => b.type), ["document", "text"], "the model reads the PDF");
-  // Next message, no file: she still knows which file it was.
-  const reply2 = await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: `guárdalo en el contenedor ${cont}`, waId: "w2" + tag, model: model2 });
+  assert.deepEqual(firstUser.map((b) => b.type), ["document", "text"], "the model reads the last PDF");
+  const sys = JSON.stringify(seenReq[0].system);
+  assert.match(sys, /1\. PDF «PL 482\.pdf».*2\. foto.*3\. PDF «CO 482\.pdf»/, "she knows the three files, oldest first");
+  // Next message: where to save them.
+  const reply2 = await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: `guárdalos en el contenedor ${cont}`, waId: "w4" + tag, model: model2 });
   assert.match(reply2 ?? "", /¿Confirmo\?/);
+  assert.match(reply2 ?? "", /Guardar 3 archivos/); assert.match(reply2 ?? "", /documento nuevo «Póliza de seguro»/);
   const [pend] = await db.select().from(assistantPending).where(eq(assistantPending.conv, convW)).orderBy(desc(assistantPending.id)).limit(1);
-  assert.equal(pend.kind, "guardar_documento"); assert.equal((pend.payload as { mediaId: string }).mediaId, "MEDIA1");
+  assert.equal(pend.kind, "guardar_documento"); assert.equal((pend.payload as { items: unknown[] }).items.length, 3);
   // «sí»: downloaded from WhatsApp (faked here) and saved.
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL) => {
     const u = String(url);
-    if (u.endsWith("/MEDIA1")) return new Response(JSON.stringify({ url: "https://media.test/f", mime_type: "application/pdf", file_size: 600 }));
-    if (u === "https://media.test/f") return new Response(new Uint8Array(pdf(500)));
+    if (u === "https://media.test/MEDIA2" + tag) return new Response(new Uint8Array(jpg));
+    if (u.startsWith("https://media.test/")) return new Response(new Uint8Array(pdf(500)));
+    const m = u.match(/\/(MEDIA\d\w*)$/);
+    if (m) return new Response(JSON.stringify({ url: `https://media.test/${m[1]}`, mime_type: "x", file_size: 600 }));
     throw new Error("unexpected fetch " + u);
   }) as typeof fetch;
   try {
     const done = await executePending(pend, bod);
-    assert.equal(done.ok, true, done.text); assert.match(done.text, /Guardé «Declaración de importación\.pdf»/);
+    assert.equal(done.ok, true, done.text); assert.match(done.text, /Guardé 3 archivos/);
+    assert.match(done.text, /«Certificado de origen\.pdf» como certificado de ORIGEN/);
   } finally { globalThis.fetch = realFetch; }
   const saved = await db.select().from(shipmentFiles).where(and(eq(shipmentFiles.shipmentId, shipId), eq(shipmentFiles.source, "whatsapp")));
-  assert.equal(saved.length, 1); assert.equal(saved[0].createdBy, bod.id);
+  assert.equal(saved.length, 3); assert.ok(saved.every((f) => f.createdBy === bod.id && f.waMediaId));
+  const after = (await getShipment(shipId))!;
+  assert.ok(after.docs.find((d) => d.id === blFresh.id)!.receivedOn, "the packing list is now received");
+  assert.ok(after.docs.some((d) => d.label === "Póliza de seguro" && d.receivedOn), "new document created and received");
+  // Asking for one of the new documents sends just that one.
+  const back = ctx(bod);
+  await runTool("documentos_contenedor", { contenedor_id: shipId, documento: "certificado origen", enviar: true }, back);
+  assert.equal(back.outbox!.length, 1); assert.equal((back.outbox![0] as Extract<Outgoing, { type: "doc" }>).name, "Certificado de origen.pdf");
+  // Saved files are not offered again.
+  j = 0; seenReq.length = 0;
+  await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: "gracias", waId: "w5" + tag, model: spy });
+  assert.doesNotMatch(JSON.stringify(seenReq[0].system), /aún no están guardados/);
   console.log("container documents OK");
 
   // The report renders on an empty month too.

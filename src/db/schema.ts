@@ -437,6 +437,7 @@ export const shipmentFiles = pgTable("shipment_files", {
   bytes: integer("bytes").notNull(),
   data: bytea("data").notNull(),
   source: text("source").notNull().default("app"), // app | whatsapp
+  waMediaId: text("wa_media_id"), // WhatsApp media id when Sofía saved it (so the same file is not offered twice)
   createdBy: integer("created_by").references(() => users.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (t) => [index("shipment_files_shipment_idx").on(t.shipmentId), index("shipment_files_doc_idx").on(t.docId)]);
