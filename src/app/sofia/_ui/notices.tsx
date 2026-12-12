@@ -7,7 +7,8 @@ import { whatsappConfigured } from "@/lib/sofia/whatsapp";
 import { formatPhone } from "@/lib/sofia/phone";
 import { buildDigest, buildUrgent, isSunday, lastNoticeByUser, noticeLog, recentKeys, splitDocs } from "@/lib/sofia/notices";
 import { SettingField } from "@/components/SettingField";
-import { saveNoticeSettings, sendNoticeNow, toggleNotice } from "../actions";
+import { cancelWatchAction, saveNoticeSettings, sendNoticeNow, toggleNotice } from "../actions";
+import { activeWatches } from "@/lib/sofia/watches";
 import { ago, Chips, dayTime, WaText } from "./shared";
 
 type Person = { id: number; name: string; role: Role; phone: string | null; active: boolean; sofiaEnabled: boolean; sofiaDigest: boolean; sofiaAlerts: boolean; locationId: number | null };
@@ -16,7 +17,7 @@ const STATUS: Record<string, [string, string]> = {
   sent: ["Enviado", "in"], delivered: ["Entregado al responder", "in"], queued: ["Plantilla enviada · espera respuesta", "low"],
   failed: ["Falló", "out"], expired: ["Venció sin respuesta", ""],
 };
-const KIND: Record<string, string> = { resumen: "Resumen", alerta: "Aviso urgente", manual: "Resumen (envío manual)" };
+const KIND: Record<string, string> = { resumen: "Resumen", alerta: "Aviso urgente", manual: "Resumen (envío manual)", aviso: "Recordatorio o aviso pedido" };
 
 export const TEMPLATE_TEXT = "Hola {{1}}, Sofía tiene {{2}} novedades de Cano Hogar para ti. Responde *ver* para recibirlas.";
 
@@ -25,10 +26,11 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
   const missing = team.filter((u) => u.active && (!u.phone || !u.sofiaEnabled));
   const pick = people.find((u) => u.id === Number(sp.ver)) ?? people.find((u) => u.sofiaDigest) ?? people[0];
   const base = await baseUrl();
-  const [last, log, digest, urgent] = await Promise.all([
+  const [last, log, digest, urgent, watches] = await Promise.all([
     lastNoticeByUser(), noticeLog(sp.h === "fallas" ? 200 : 60),
     pick ? buildDigest(pick, { base }) : Promise.resolve(null),
     pick && pick.role !== "vendedor" ? recentKeys(pick.id).then((already) => buildUrgent(pick, { base, already })) : Promise.resolve(null),
+    activeWatches(),
   ]);
   const names = new Map(team.map((u) => [u.id, u.name]));
   const rows = sp.h === "fallas" ? log.filter((n) => n.status === "failed") : log;
@@ -110,6 +112,23 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
       </div>
 
       <div className="card flush">
+        <div className="card-head"><h2>Recordatorios y avisos pedidos</h2><span className="muted small">{watches.length} pendiente{watches.length === 1 ? "" : "s"}</span></div>
+        {watches.length === 0 ? <div className="empty"><b>Nadie tiene avisos pendientes</b>Por WhatsApp: «recuérdame el jueves a las 3 llamar a Marta», «avísame cuando llegue el contenedor…», «avísame si la cobija gris baja de 20». Sofía los revisa cada hora, de 6 a. m. a 10 p. m.</div> : (
+          <div className="table-wrap"><table className="table">
+            <thead><tr><th>Para</th><th>Qué</th><th>Cuándo</th><th></th></tr></thead>
+            <tbody>{watches.map((w) => (
+              <tr key={w.id}>
+                <td className="nowrap">{w.who}</td>
+                <td className="wrap">{w.kind === "recordatorio" ? "⏰ " : w.kind === "contenedor" ? "🚢 " : "📉 "}{w.text}</td>
+                <td className="small nowrap">{w.dueAt ? dayTime(w.dueAt) : "cuando pase"}</td>
+                <td><form action={cancelWatchAction}><input type="hidden" name="id" value={w.id} /><input type="hidden" name="back" value={back} /><button className="ghost sm" aria-label={`Cancelar: ${w.text}`}>Cancelar</button></form></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+
+      <div className="card flush">
         <div className="card-head"><h2>Historial de avisos</h2>
           <Chips items={[["", "Todos"], ["fallas", "Fallas"]]} current={sp.h ?? ""} href={(v) => `/sofia?tab=avisos${v ? `&h=${v}` : ""}`} /></div>
         {rows.length === 0 ? <div className="empty"><b>{sp.h === "fallas" ? "Ninguna falla" : "Todavía no ha salido ningún aviso"}</b>{sp.h ? "" : "Cuando salga el primero, queda aquí con lo que decía y si llegó."}</div> : (
@@ -123,7 +142,7 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
                   <td className="nowrap">{names.get(n.userId) ?? "—"}</td>
                   <td className="small">{KIND[n.kind] ?? n.kind}{n.via === "plantilla" ? " · plantilla" : ""}</td>
                   <td><span className={"pill " + cls}>{label}</span>{n.error && <div className="small" style={{ color: "var(--out)" }}>{n.error}</div>}</td>
-                  <td className="wrap"><details><summary className="small">{n.body.split("\n").find((x) => x.trim() && !x.startsWith("☀️") && !x.startsWith("⚠️"))?.slice(0, 70) ?? "ver"}</summary><div className="notice-body"><WaText text={splitDocs(n.body).text} />{splitDocs(n.body).docs.length ? <p className="small muted">📄 Con el informe del mes en PDF</p> : null}</div></details></td>
+                  <td className="wrap"><details><summary className="small">{n.body.split("\n").find((x) => x.trim() && !x.startsWith("☀️") && !x.startsWith("⚠️"))?.slice(0, 70) ?? "ver"}</summary><div className="notice-body"><WaText text={splitDocs(n.body).text} />{splitDocs(n.body).docs.length ? <p className="small muted">📄 Con {splitDocs(n.body).docs.length > 1 ? "los informes del mes" : "el informe del mes"} en PDF</p> : null}</div></details></td>
                 </tr>
               );
             })}</tbody>

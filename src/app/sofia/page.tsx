@@ -20,13 +20,14 @@ import { ChangesTab, LogTab } from "./_ui/records";
 import { MetricsTab, SettingsTab, TeamTab } from "./_ui/insights";
 import { NoticesTab } from "./_ui/notices";
 import { KnowledgeTab } from "./_ui/knowledge";
+import { ValueTab } from "./_ui/value";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const TABS = [
   ["panel", "Panel"], ["conversaciones", "Conversaciones"], ["simulador", "Simulador"], ["cambios", "Cambios"],
-  ["avisos", "Avisos"], ["saber", "Lo que sabe"], ["registro", "Registro"], ["metricas", "Métricas"], ["equipo", "Equipo"], ["ajustes", "Ajustes"],
+  ["avisos", "Avisos"], ["valor", "Lo que hizo"], ["saber", "Lo que sabe"], ["registro", "Registro"], ["metricas", "Métricas"], ["equipo", "Equipo"], ["ajustes", "Ajustes"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 const LIVE: Tab[] = ["panel", "conversaciones", "simulador"];
@@ -108,6 +109,7 @@ export default async function SofiaPage({ searchParams }: { searchParams: SP }) 
       {tab === "simulador" && <SimulatorTab me={me} team={team} names={names} sp={sp} />}
       {tab === "cambios" && <ChangesTab names={names} sp={sp} />}
       {tab === "avisos" && <NoticesTab team={team} s={s} sp={sp} />}
+      {tab === "valor" && <ValueTab sp={sp} />}
       {tab === "saber" && <KnowledgeTab names={names} sp={sp} />}
       {tab === "registro" && <LogTab names={names} team={team} sp={sp} />}
       {tab === "metricas" && <MetricsTab names={names} sp={sp} trm={trm?.rate ?? null} />}

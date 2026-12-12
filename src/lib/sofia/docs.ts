@@ -4,7 +4,7 @@
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, shipments } from "@/db/schema";
-import { monthReportPdf, orderPdf, quotePdf, statementPdf } from "@/lib/documents";
+import { monthReportPdf, orderPdf, quotePdf, statementPdf, valueReportPdf } from "@/lib/documents";
 import { getQuote, quoteLabel } from "@/lib/quotes";
 import { customersToCall } from "@/lib/home";
 import { orderLabel, remisionLabel } from "@/lib/sales";
@@ -160,12 +160,12 @@ export const DOC_TOOLS: ToolDef[] = [
   },
   {
     name: "enviar_documento",
-    description: "Envía un PDF por este mismo WhatsApp a la persona que escribe (para que lo revise o se lo reenvíe al cliente): cotizacion (número COT), pedido (confirmación del pedido, número PED), remision (número PED o REM del pedido despachado), estado_cuenta (cliente_id) o informe_mes (informe mensual del dueño, mes AAAA-MM; solo administradores). Después de usarla di en una frase qué le mandaste; el PDF llega justo después de tu mensaje.",
+    description: "Envía un PDF por este mismo WhatsApp a la persona que escribe (para que lo revise o se lo reenvíe al cliente): cotizacion (número COT), pedido (confirmación del pedido, número PED), remision (número PED o REM del pedido despachado), estado_cuenta (cliente_id), informe_mes (informe mensual del dueño, mes AAAA-MM; solo administradores) o valor_sofia («lo que Sofía hizo»: mensajes atendidos, horas ahorradas y su valor en el mes AAAA-MM; solo administradores). Después de usarla di en una frase qué le mandaste; el PDF llega justo después de tu mensaje.",
     schema: obj({
-      tipo: enm(["cotizacion", "pedido", "remision", "estado_cuenta", "informe_mes"]),
+      tipo: enm(["cotizacion", "pedido", "remision", "estado_cuenta", "informe_mes", "valor_sofia"]),
       numero: str("Número de la cotización o del pedido (ej. 'COT-00030', 'PED-00145', '145'); vacío si no aplica"),
       cliente_id: int("Para estado_cuenta; 0 si no aplica"),
-      mes: str("Para informe_mes: AAAA-MM; vacío = el mes pasado"),
+      mes: str("Para informe_mes y valor_sofia: AAAA-MM; vacío = el mes pasado"),
     }, ["tipo"]),
     allowed: () => true,
     async run(i, ctx) {
@@ -200,11 +200,16 @@ export const DOC_TOOLS: ToolDef[] = [
         attach(ctx, doc);
         return { enviado: doc.name };
       }
-      if (tipo === "informe_mes") {
-        if (!isAdmin(u)) throw new ToolError("El informe mensual es solo para administradores.");
+      if (tipo === "informe_mes" || tipo === "valor_sofia") {
+        if (!isAdmin(u)) throw new ToolError("Los informes del mes son solo para administradores.");
         const ym = String(i.mes ?? "").trim() || previousMonth();
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) throw new ToolError("El mes va como AAAA-MM, por ejemplo 2026-11.");
         if (ym > todayISO().slice(0, 7)) throw new ToolError("Ese mes todavía no ha empezado.");
+        if (tipo === "valor_sofia") {
+          const doc = await valueReportPdf(ym);
+          attach(ctx, doc, `🤖 Lo que Sofía hizo en ${monthName(ym)}`);
+          return { enviado: doc.name, mes: monthName(ym), parcial: ym === todayISO().slice(0, 7) };
+        }
         const doc = await monthReportPdf(ym);
         attach(ctx, doc, `📊 Informe de ${monthName(ym)}`);
         return { enviado: doc.name, mes: monthName(ym), parcial: ym === todayISO().slice(0, 7) };
@@ -244,7 +249,7 @@ export const DOC_TOOLS: ToolDef[] = [
         (ctx.outbox ??= []).push({ type: "text", body: r.message });
         if (!ctx.dryRun && r.total > 0) await recordReminder(c.id, u.id, r.total);
         out.push({
-          cliente: r.customer.name, debe: money(r.total), vencido: money(r.overdue), dias_vencida_max: c.days || null,
+          cliente_id: r.customer.id, cliente: r.customer.name, debe: money(r.total), vencido: money(r.overdue), dias_vencida_max: c.days || null,
           telefono: r.customer.phone, abrir_chat: r.phone ? `https://wa.me/${r.phone}` : "sin celular registrado: reenvíalo eligiendo el contacto",
         });
       }

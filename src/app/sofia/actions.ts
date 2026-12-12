@@ -11,6 +11,7 @@ import { sendText, whatsappConfigured } from "@/lib/sofia/whatsapp";
 import { getAllSettings, saveGroup, saveSettings, SettingError } from "@/lib/settings";
 import { baseUrl } from "@/lib/whatsapp";
 import { buildDigest, buildUrgent, deliver } from "@/lib/sofia/notices";
+import { cancelWatch } from "@/lib/sofia/watches";
 import { activeSize, cleanRule, RuleError, TOTAL_MAX } from "@/lib/sofia/rules";
 import { msg } from "@/lib/params";
 
@@ -126,6 +127,14 @@ export async function cancelProposal(formData: FormData) {
     .where(and(eq(assistantPending.id, id), eq(assistantPending.status, "pending")));
   revalidatePath("/sofia");
   redirect(msg(backOf(formData, "/sofia?tab=cambios"), "ok", "Cambio cancelado: no se guardará."));
+}
+
+/** Cancels a reminder or watch someone asked Sofía for. */
+export async function cancelWatchAction(formData: FormData) {
+  await requireAdmin();
+  await cancelWatch(Number(formData.get("id")));
+  revalidatePath("/sofia");
+  redirect(msg(backOf(formData, "/sofia?tab=avisos"), "ok", "Aviso cancelado: no saldrá."));
 }
 
 export async function saveSofiaSettings(formData: FormData) {

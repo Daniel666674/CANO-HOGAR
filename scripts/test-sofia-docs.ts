@@ -134,7 +134,7 @@ async function main() {
   assert.doesNotMatch(dgB.body, /La semana pasada/, "bodega: no sales");
   const first = new Date("2026-12-01T12:00:00Z");
   const dgM = await buildDigest({ ...admin, phone: null }, { now: first });
-  assert.deepEqual(dgM.docs, [{ kind: "informe_mes", ym: "2026-11" }]); assert.match(dgM.body, /informe del mes en PDF/);
+  assert.deepEqual(dgM.docs, [{ kind: "informe_mes", ym: "2026-11" }, { kind: "valor_sofia", ym: "2026-11" }]); assert.match(dgM.body, /informe del mes y lo que hice por el equipo, en PDF/);
   assert.ok(dgM.count >= 1, "the report is news by itself");
   assert.equal((await buildDigest({ ...ven, phone: null }, { now: first })).docs, undefined, "report only for admins");
   assert.equal((await buildDigest({ ...admin, phone: null }, { now: first, noDocs: true })).docs, undefined);
@@ -154,17 +154,17 @@ async function main() {
   const [row] = await db.select().from(assistantNotices).where(eq(assistantNotices.id, out.id!));
   assert.match(row.body, /\[\[doc:informe_mes:2026-11\]\]/);
   const split = splitDocs(row.body);
-  assert.deepEqual(split.docs, [{ kind: "informe_mes", ym: "2026-11" }]); assert.doesNotMatch(split.text, /\[\[/);
+  assert.deepEqual(split.docs, [{ kind: "informe_mes", ym: "2026-11" }, { kind: "valor_sofia", ym: "2026-11" }]); assert.doesNotMatch(split.text, /\[\[/);
   // She answers "ver": the text, then the PDF.
   const got: string[] = [], docs: string[] = [];
   const seen = await handleIncoming({ conv: phA, channel: "whatsapp", user: admin, text: "ver", waId: "v" + tag, send: async (t) => { got.push(t); }, sendDoc: async (_b, n) => { docs.push(n); } });
   assert.doesNotMatch(seen ?? "", /\[\[/); assert.equal(got.length, 1); assert.doesNotMatch(got[0], /\[\[/);
-  assert.deepEqual(docs, ["Informe noviembre de 2026.pdf"]);
+  assert.deepEqual(docs, ["Informe noviembre de 2026.pdf", "Lo que Sofia hizo en noviembre de 2026.pdf"]);
   assert.deepEqual(await takeQueued(admin.id), []);
   sent.length = 0;
   const inside = await deliver({ ...admin, phone: phA }, "resumen", dgM, s0, fake);
   assert.equal(inside.status, "sent");
-  assert.deepEqual(sent.map((x) => x.kind), ["texto", "doc"], "text first, then the PDF");
+  assert.deepEqual(sent.map((x) => x.kind), ["texto", "doc", "doc"], "text first, then the PDFs");
   console.log("week and monthly report OK");
 
   /* ── Through the agent: a tool's PDF and drafts go out after the answer ── */

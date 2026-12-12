@@ -738,10 +738,29 @@ export const assistantConvs = pgTable("assistant_convs", {
  * Outside WhatsApp's 24-hour window she can only send an approved template; the full text waits here
  * (status "queued") until the person answers, and then goes out.
  */
+/**
+ * What someone asked Sofía to tell them later: a reminder at a time, when a container reaches port, or when a
+ * product's stock drops below a number. Checked every hour; each one fires once.
+ */
+export const sofiaWatches = pgTable("sofia_watches", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(), // recordatorio | contenedor | stock
+  text: text("text").notNull(), // what to say (reminder) or what it watches, in words
+  dueAt: timestamp("due_at"), // recordatorio
+  shipmentId: integer("shipment_id").references(() => shipments.id), // contenedor
+  productId: integer("product_id").references(() => products.id), // stock
+  locationId: integer("location_id").references(() => locations.id), // stock: one warehouse, or all when null
+  below: qty("below"), // stock: fire when it goes under this
+  status: text("status").notNull().default("active"), // active | done | cancelled
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  firedAt: timestamp("fired_at"),
+}, (t) => [index("sofia_watches_active").on(t.status, t.kind), index("sofia_watches_user").on(t.userId)]);
+
 export const assistantNotices = pgTable("assistant_notices", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id),
-  kind: text("kind").notNull(), // resumen | alerta | prueba
+  kind: text("kind").notNull(), // resumen | alerta | manual | aviso (asked for: reminders and watches)
   keys: jsonb("keys").$type<string[]>().notNull().default([]), // which alerts it carried (no repeats for a week)
   body: text("body").notNull(),
   status: text("status").notNull(), // sent | queued | delivered | failed

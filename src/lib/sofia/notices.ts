@@ -12,7 +12,7 @@ import { customersToCall } from "@/lib/home";
 import { money } from "@/lib/format";
 import { getAllSettings, type Settings } from "@/lib/settings";
 import { sendDocument, sendTemplate, sendText, whatsappConfigured } from "@/lib/sofia/whatsapp";
-import { monthReportPdf } from "@/lib/documents";
+import { monthReportPdf, valueReportPdf } from "@/lib/documents";
 import { lastWeeks, monthName, pct, periodStats, previousMonth, topIn } from "@/lib/owner-report";
 import type { Role } from "@/db/schema";
 
@@ -27,15 +27,19 @@ export const realSender: Sender = { text: sendText, template: sendTemplate, doc:
 /* ───────────── Documents that go with a notice ───────────── */
 
 /** A PDF that goes with a notice. Stored as a marker in the queued text, so it is built fresh when it goes out. */
-export type DocRef = { kind: "informe_mes"; ym: string };
-const DOC_MARK = /\n*\[\[doc:informe_mes:(\d{4}-\d{2})\]\]/g;
+export type DocRef = { kind: "informe_mes" | "valor_sofia"; ym: string };
+const DOC_MARK = /\n*\[\[doc:(informe_mes|valor_sofia):(\d{4}-\d{2})\]\]/g;
 export const docMarks = (docs: DocRef[] = []) => docs.map((d) => `\n[[doc:${d.kind}:${d.ym}]]`).join("");
 /** Separates the text of a queued notice from the documents it carries. */
 export function splitDocs(body: string): { text: string; docs: DocRef[] } {
-  const docs = [...body.matchAll(DOC_MARK)].map((x) => ({ kind: "informe_mes" as const, ym: x[1] }));
+  const docs = [...body.matchAll(DOC_MARK)].map((x) => ({ kind: x[1] as DocRef["kind"], ym: x[2] }));
   return { text: body.replace(DOC_MARK, "").trimEnd(), docs };
 }
 export async function renderDoc(ref: DocRef) {
+  if (ref.kind === "valor_sofia") {
+    const d = await valueReportPdf(ref.ym);
+    return { bytes: d.bytes, name: d.name, caption: `🤖 Lo que Sofía hizo en ${monthName(ref.ym)}` };
+  }
   const d = await monthReportPdf(ref.ym);
   return { bytes: d.bytes, name: d.name, caption: `📊 Informe de ${monthName(ref.ym)}` };
 }
@@ -176,13 +180,13 @@ export async function buildDigest(u: NoticeUser, opts: { base?: string; now?: Da
   if (info.length) parts.push("", `ℹ️ ${plural(info.length, "cosa informativa", "cosas informativas")} más en la app.`);
   if (u.role !== "vendedor" && !list.length) parts.push("", "✅ Nada urgente hoy. Todo en orden.");
   if (opts.base) parts.push("", `Ver todo: ${opts.base}${u.role === "vendedor" ? "/" : "/alerts"}`);
-  if (report) parts.push("", `📊 Cerró ${monthName(report).split(" ")[0]}: te mando el informe del mes en PDF 👇`);
+  if (report) parts.push("", `📊 Cerró ${monthName(report).split(" ")[0]}: te mando el informe del mes y lo que hice por el equipo, en PDF 👇`);
   parts.push("Si quieres detalle de algo, pregúntame aquí 😉");
   // The week and the monthly report are news by themselves: they count, so they go out even on a quiet morning.
   return {
     body: parts.join("\n"), keys: list.filter(isUrgent).map(alertKey),
     count: bad.length + warn.length + (week.length ? 1 : 0) + (report ? 1 : 0),
-    docs: report ? [{ kind: "informe_mes", ym: report }] : undefined,
+    docs: report ? [{ kind: "informe_mes", ym: report }, { kind: "valor_sofia", ym: report }] : undefined,
   };
 }
 
@@ -218,7 +222,7 @@ export type Outcome = { status: "sent" | "queued" | "failed" | "skipped"; via?: 
  * Sends one notice: free text inside the 24-hour window, the template outside it (the text waits).
  * Everything is recorded, and what went out also appears in the person's conversation.
  */
-export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manual", b: Built, s: Settings, sender: Sender = realSender, force = false): Promise<Outcome> {
+export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manual" | "aviso", b: Built, s: Settings, sender: Sender = realSender, force = false): Promise<Outcome> {
   if (!u.phone) return { status: "skipped", error: "Sin número de WhatsApp" };
   const open = await inWindow(u.phone);
   // A quiet morning is not worth a paid template: only people inside the window get "todo en orden".

@@ -10,6 +10,7 @@ import { unitShort } from "@/lib/units";
 import { company } from "@/lib/settings";
 import { getQuote, quoteLabel } from "@/lib/quotes";
 import { monthReport } from "@/lib/owner-report";
+import { humanLine, humanRows, valueHeadline, valueReport } from "@/lib/sofia/value";
 
 const GOLD = rgb(0.72, 0.53, 0.17), INK = rgb(0.14, 0.1, 0.07), MUTED = rgb(0.46, 0.41, 0.35), LINE = rgb(0.85, 0.81, 0.75), BAND = rgb(0.96, 0.94, 0.9), RED = rgb(0.7, 0.15, 0.12);
 const W = 612, H = 792, M = 42;
@@ -371,4 +372,67 @@ export async function monthReportPdf(ym: string) {
   d.para(`Comparado con ${r.prevName}: ventas ${money(r.prev.sales)} (${pctTxt(r.cur.sales, r.prev.sales)}), cobrado ${money(r.prev.collected)}. Hace un año (${r.lyName}): ventas ${money(r.ly.sales)}${r.ly.sales > 0 ? ` (${pctTxt(r.cur.sales, r.ly.sales)})` : ""}.`, M, W - 2 * M, { size: 8.5, color: GREEN });
   d.footer(`${d.co.name} · Informe del mes preparado por Sofía con los datos del sistema.`);
   return { bytes: await d.bytes(), name: `Informe ${r.name}.pdf`, title };
+}
+
+/** "Lo que Sofía hizo por ti": the month in work saved, with the minutes used for each kind of work in plain sight. */
+export async function valueReportPdf(ym: string) {
+  const r = await valueReport(ym);
+  const title = `Lo que Sofía hizo en ${r.name}`;
+  const d = await Doc.create(title);
+  d.header("Lo que Sofía hizo por ti", [r.name[0].toUpperCase() + r.name.slice(1), r.partial ? "Mes en curso (hasta hoy)" : `Generado ${dayTime(new Date())}`]);
+  const h1 = (t: string) => d.text(t, M, d.y, { size: 11, font: d.bold });
+  const nf = (n: number, dec = 0) => n.toLocaleString("es-CO", { maximumFractionDigits: dec });
+
+  const kpis = [
+    { label: "HORAS AHORRADAS", value: nf(r.hours, 1), note: r.prev.hours ? `${r.prevName.split(" ")[0]}: ${nf(r.prev.hours, 1)} h` : "Estimación conservadora" },
+    { label: "VALOR DE ESE TIEMPO", value: r.hourValue ? money(r.value * 100) : "—", note: r.hourValue ? `a ${money(r.hourValue * 100)} la hora` : "Configura el valor de la hora" },
+    { label: "MENSAJES ATENDIDOS", value: nf(r.msgs), note: `${r.people} ${r.people === 1 ? "persona" : "personas"} del equipo` },
+    { label: "FUERA DE HORARIO", value: nf(r.afterHours), note: "noches, madrugadas y domingos" },
+  ];
+  const bw = (W - 2 * M - 3 * 10) / 4, top = d.y;
+  kpis.forEach((k, i) => {
+    const x = M + i * (bw + 10);
+    d.page.drawRectangle({ x, y: top - 58, width: bw, height: 64, color: BAND });
+    d.page.drawRectangle({ x, y: top - 58, width: 2.5, height: 64, color: GOLD });
+    d.text(k.label, x + 10, top - 8, { size: 7, font: d.bold, color: MUTED, maxW: bw - 16 });
+    d.text(k.value, x + 10, top - 28, { size: 14, font: d.bold, maxW: bw - 16 });
+    d.text(k.note, x + 10, top - 46, { size: 7, color: MUTED, maxW: bw - 16 });
+  });
+  d.y = top - 80;
+  d.para(valueHeadline(r, money), M, W - 2 * M, { size: 10.5, font: d.bold, color: r.ratio && r.ratio >= 1 ? GREEN : INK });
+  d.y -= 4;
+  if (r.fee > 0) { d.para(`Mensualidad de Sofía: ${money(r.fee * 100)}. Trabaja todos los días, a cualquier hora${r.avgSec != null ? `, y responde en ${nf(r.avgSec, 1)} segundos en promedio` : ""}.`, M, W - 2 * M, { size: 8.5, color: MUTED }); d.y -= 6; }
+
+  if (r.human) {
+    d.ensure(190); h1("Sofía vs. contratar a una persona"); d.y -= 6;
+    d.para(humanLine(r, money), M, W - 2 * M, { size: 9 }); d.y -= 8;
+    d.table([{ title: "", w: 160 }, { title: "Sofía", w: 168 }, { title: "Asistente de oficina", w: 200 }], humanRows(r, money));
+  }
+
+  d.ensure(120); h1("Qué hizo y cuánto tiempo ahorró"); d.y -= 16;
+  d.table([{ title: "Trabajo", w: 190 }, { title: "Cantidad", w: 60, align: "right" }, { title: "Min. c/u", w: 55, align: "right" }, { title: "Horas", w: 55, align: "right" }, { title: "Lo que habría tocado hacer", w: 168 }],
+    r.work.filter((w) => w.count > 0).map((w) => [w.label, nf(w.count), nf(w.min, 1), nf(w.hours, 1), w.how]),
+    { foot: [["Total", "", "", nf(r.hours, 1), r.hourValue ? `≈ ${money(r.value * 100)}` : ""]] });
+
+  if (r.changes.length) {
+    d.ensure(90); h1("Cambios que dejó registrados"); d.y -= 16;
+    d.table([{ title: "Qué", w: 300 }, { title: "Cantidad", w: 80, align: "right" }], r.changes.map((c) => [c.label, nf(c.n)]));
+  }
+  if (r.queries.length) {
+    d.ensure(90); h1("Lo que más le preguntaron"); d.y -= 16;
+    d.table([{ title: "Tema", w: 300 }, { title: "Consultas", w: 80, align: "right" }], r.queries.slice(0, 8).map((q) => [q.label, nf(q.n)]));
+  }
+  if (r.cobroMsgs) {
+    d.ensure(70); h1("Cobros"); d.y -= 16;
+    d.para(`Preparó ${nf(r.cobroMsgs)} mensajes de cobro para ${nf(r.remindedCustomers)} clientes. ${r.payers ? `${nf(r.payers)} de ellos pagaron en los 15 días siguientes: ${money(r.collectedAfter)}.` : "Ninguno ha pagado todavía en los 15 días siguientes."} No todo ese pago se debe al mensaje, pero ayuda a que nadie se quede sin cobrar.`, M, W - 2 * M, { size: 9 });
+    d.y -= 6;
+  }
+  if (r.team.length) {
+    d.ensure(90); h1("Quién la usó"); d.y -= 16;
+    d.table([{ title: "Persona", w: 260 }, { title: "Mensajes", w: 80, align: "right" }, { title: "Cambios", w: 80, align: "right" }], r.team.map((p) => [p.name, nf(p.msgs), nf(p.changes)]));
+  }
+  d.ensure(60);
+  d.para(`Cómo se calcula: cada cosa que hizo Sofía se cuenta en su registro (solo conversaciones reales por WhatsApp, nunca pruebas) y se multiplica por los minutos que le tomaría a una persona, con números bajos a propósito. ${r.busiest ? `El día con más trabajo fue el ${r.busiest.day} (${r.busiest.n} mensajes).` : ""}`, M, W - 2 * M, { size: 7.5, color: MUTED });
+  d.footer(`${d.co.name} · Informe preparado por Sofía con los datos del sistema.`);
+  return { bytes: await d.bytes(), name: `Lo que Sofia hizo en ${r.name}.pdf`, title };
 }
