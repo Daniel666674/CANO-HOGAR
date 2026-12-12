@@ -1,5 +1,5 @@
 "use client";
-// Uploads container documents: PDFs as they are, photos shrunk in the browser (still sharp enough to read a
+// Uploads container documents: PDFs, Word and Excel as they are, photos shrunk in the browser (still sharp enough to read a
 // document: max 2200 px). One button per document of the checklist, or one for "other files".
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -35,13 +35,15 @@ export function DocFileUpload({ shipmentId, docId, label = "Subir archivo", uplo
     try {
       for (const f of Array.from(files).slice(0, 10)) {
         const isPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
-        if (!isPdf && !f.type.startsWith("image/")) throw new Error(`«${f.name}» no es PDF ni foto.`);
-        const body = isPdf ? f : await shrink(f);
-        if (body.size > MAX_BYTES) throw new Error(`«${f.name}» pesa ${(body.size / 1e6).toFixed(1)} MB; el máximo es 4 MB. Comprímelo (por ejemplo en ilovepdf.com) y súbelo de nuevo.`);
+        const office = /\.(docx?|xlsx?)$/i.test(f.name);
+        if (!isPdf && !office && !f.type.startsWith("image/")) throw new Error(`«${f.name}» no es PDF, foto, Word ni Excel.`);
+        const keep = isPdf || office;
+        const body = keep ? f : await shrink(f);
+        if (body.size > MAX_BYTES) throw new Error(`«${f.name}» pesa ${(body.size / 1e6).toFixed(1)} MB; el máximo es 4 MB. Comprímelo (por ejemplo en ilovepdf.com) o mándaselo a Sofía por WhatsApp.`);
         const fd = new FormData();
         fd.set("id", String(shipmentId));
         if (docId) fd.set("doc", String(docId));
-        fd.set("file", body, isPdf ? f.name : f.name.replace(/\.[^.]+$/, "") + ".jpg");
+        fd.set("file", body, keep ? f.name : f.name.replace(/\.[^.]+$/, "") + ".jpg");
         const r = await upload(fd);
         if (r.error) throw new Error(r.error);
       }
@@ -52,7 +54,7 @@ export function DocFileUpload({ shipmentId, docId, label = "Subir archivo", uplo
 
   return (
     <span className="docfile-up">
-      <input ref={input} type="file" accept="application/pdf,image/*" multiple hidden onChange={(e) => onPick(e.target.files)} aria-label={label} />
+      <input ref={input} type="file" accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx" multiple hidden onChange={(e) => onPick(e.target.files)} aria-label={label} />
       <button type="button" className="ghost sm" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Subiendo…" : `📎 ${label}`}</button>
       {error && <span className="scan-err" style={{ marginLeft: 8 }}>{error}</span>}
     </span>

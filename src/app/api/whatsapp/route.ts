@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { handleIncoming } from "@/lib/sofia/agent";
 import type { Attachment } from "@/lib/sofia/tools";
+import { isOffice, OFFICE_NAME } from "@/lib/shipment-files";
 import { downloadImage, downloadMedia, markRead, parseWebhook, sendDocument, sendText, userByPhone, verifySignature, type ImageType } from "@/lib/sofia/whatsapp";
 
 export const dynamic = "force-dynamic";
@@ -55,11 +56,16 @@ export async function POST(req: Request) {
           }
         } else if (m.type === "document") {
           // PDFs: Sofía reads them (if not too heavy) and can save them, e.g. to a container's documents.
+          // Word and Excel: she can't read them, but she saves them and sends them back when asked.
           const name = m.media?.filename ?? null;
           text = `[documento${name ? `: ${name}` : ""}]${text ? " " + text : ""}`;
           const isPdf = m.media?.mime === "application/pdf" || /\.pdf$/i.test(name ?? "");
-          if (!isPdf) fixedReply = "Ese tipo de archivo todavía no lo abro 😕 Mándamelo en PDF o como foto.";
-          else if (known && m.media) {
+          const office = !isPdf && (isOffice(m.media?.mime ?? "") || OFFICE_NAME.test(name ?? ""));
+          if (!isPdf && !office) fixedReply = "Ese tipo de archivo no lo guardo 😕 Mándamelo en PDF, foto, Word o Excel.";
+          else if (known && m.media && office) {
+            attachment = { mediaId: m.media.id, mime: m.media.mime, name, kind: "document" };
+            text += " (archivo de Word o Excel: no veo su contenido, pero lo puedo guardar)";
+          } else if (known && m.media) {
             attachment = { mediaId: m.media.id, mime: "application/pdf", name, kind: "document" };
             const got = await downloadMedia(m.media.id, 3_000_000).catch((e: Error) => ({ ok: false as const, why: e.message }));
             if (got.ok && got.data.subarray(0, 5).toString("latin1") === "%PDF-") pdfs = [{ data: got.data.toString("base64") }];
@@ -70,7 +76,7 @@ export async function POST(req: Request) {
           text = m.type === "audio" ? "[nota de voz]" : `[${m.type || "mensaje"}]`;
           fixedReply = m.type === "audio"
             ? "Todavía no escucho notas de voz 🎙️ ¿Me lo escribes? Las fotos sí las leo 📷"
-            : "Por ahora leo mensajes de texto, fotos y PDF ✍️📷📄 ¿Me lo escribes?";
+            : "Por ahora leo mensajes de texto, fotos y PDF ✍️📷📄 (y guardo Word y Excel) ¿Me lo escribes?";
         }
         // A file with no words: maybe the first of several forwarded together; Sofía answers once for all of them.
         const burst = !!attachment && !m.text?.trim() && !fixedReply;

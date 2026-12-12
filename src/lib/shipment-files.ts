@@ -1,4 +1,4 @@
-// Files of a container (BL, factura comercial, lista de empaque, declaración de importación…): PDF or photos.
+// Files of a container (BL, factura comercial, lista de empaque, declaración de importación…): PDF, photos, Word or Excel.
 // Stored in the database like product photos. Attaching a file to a document of the checklist marks it received.
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -11,16 +11,49 @@ export const MAX_FILE_BYTES = 8_000_000;
 export const MAX_UPLOAD_BYTES = 4_000_000;
 export const MAX_FILES_PER_SHIPMENT = 60;
 
-export type FileType = "application/pdf" | "image/jpeg" | "image/png" | "image/webp";
-const EXT: Record<FileType, string> = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+export const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+export const DOC = "application/msword";
+export const XLS = "application/vnd.ms-excel";
+export type FileType = "application/pdf" | "image/jpeg" | "image/png" | "image/webp" | typeof DOCX | typeof XLSX | typeof DOC | typeof XLS;
+const EXT: Record<FileType, string> = {
+  "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", [DOCX]: "docx", [XLSX]: "xlsx", [DOC]: "doc", [XLS]: "xls",
+};
+/** What people call each kind of file. */
+export const KIND_LABEL: Record<FileType, string> = {
+  "application/pdf": "PDF", "image/jpeg": "foto", "image/png": "foto", "image/webp": "foto", [DOCX]: "Word", [XLSX]: "Excel", [DOC]: "Word", [XLS]: "Excel",
+};
+export const isOffice = (mime: string) => mime === DOCX || mime === XLSX || mime === DOC || mime === XLS;
+/** For the file picker and WhatsApp: everything we keep. */
+export const ACCEPT = "application/pdf,image/*,.doc,.docx,.xls,.xlsx";
+export const OFFICE_NAME = /\.(docx?|xlsx?)$/i;
 
-/** What the file really is, from its first bytes (the name or the browser's type can lie). */
+const has = (b: Buffer, text: string, utf16 = false) => b.includes(Buffer.from(text, utf16 ? "utf16le" : "latin1"));
+
+/**
+ * What the file really is, from its content (the name or the browser's type can lie). Word and Excel files with
+ * macros (code that runs when opened) are not kept: null.
+ */
 export function sniff(b: Buffer): FileType | null {
   if (b.length < 12) return null;
   if (b.subarray(0, 5).toString("latin1") === "%PDF-") return "application/pdf";
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   if (b[0] === 0x89 && b.subarray(1, 4).toString("latin1") === "PNG") return "image/png";
   if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  // .docx / .xlsx are zip files whose parts are named word/… or xl/…
+  if (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) {
+    if (has(b, "vbaProject.bin") || has(b, "macroEnabled")) return null;
+    if (has(b, "word/")) return DOCX;
+    if (has(b, "xl/")) return XLSX;
+    return null;
+  }
+  // .doc / .xls (Office 97–2003): a compound file with a WordDocument or Workbook stream.
+  if (b.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) {
+    if (has(b, "_VBA_PROJECT", true) || has(b, "Macros", true)) return null;
+    if (has(b, "WordDocument", true)) return DOC;
+    if (has(b, "Workbook", true) || has(b, "Book", true)) return XLS;
+    return null;
+  }
   return null;
 }
 
@@ -47,7 +80,7 @@ export async function ensureDoc(shipmentId: number, label: string) {
 
 export async function addShipmentFile(input: { shipmentId: number; docId?: number | null; name?: string | null; data: Buffer; userId: number; source?: "app" | "whatsapp"; waMediaId?: string | null }) {
   const type = sniff(input.data);
-  if (!type) throw new InventoryError("Solo se pueden guardar PDF o fotos (JPG, PNG, WEBP).");
+  if (!type) throw new InventoryError("Solo se pueden guardar PDF, fotos (JPG, PNG, WEBP), Word o Excel, y sin macros.");
   if (input.data.length > MAX_FILE_BYTES) throw new InventoryError(`El archivo pesa más de ${Math.round(MAX_FILE_BYTES / 1e6)} MB.`);
   const [s] = await db.select({ id: shipments.id, container: shipments.container }).from(shipments).where(eq(shipments.id, input.shipmentId));
   if (!s) throw new InventoryError("Contenedor no encontrado.");

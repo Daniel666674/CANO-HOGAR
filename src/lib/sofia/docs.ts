@@ -114,7 +114,7 @@ export const DOC_TOOLS: ToolDef[] = [
   },
   {
     name: "proponer_guardar_documento",
-    description: "Guarda en un contenedor de importación los PDF o fotos que la persona mandó por WhatsApp (los de la lista «Archivos que te mandó»; pueden ser varios a la vez). Cada archivo va a un documento de la lista del contenedor (documento_id de documentos_contenedor; si estaba pendiente queda recibido), a un documento nuevo que se crea con ese nombre (nuevo_documento, ej. 'Certificado de origen', 'Póliza de seguro', 'Declaración de importación'; si ya existe uno con ese nombre se usa ese), o a otros archivos (documento_id 0 y nuevo_documento vacío). Sin archivos = todos los de la lista como otros archivos. Se guarda solo cuando la persona confirme.",
+    description: "Guarda en un contenedor de importación los PDF, fotos, Word o Excel que la persona mandó por WhatsApp (los de la lista «Archivos que te mandó»; pueden ser varios a la vez). Cada archivo va a un documento de la lista del contenedor (documento_id de documentos_contenedor; si estaba pendiente queda recibido), a un documento nuevo que se crea con ese nombre (nuevo_documento, ej. 'Certificado de origen', 'Póliza de seguro', 'Declaración de importación'; si ya existe uno con ese nombre se usa ese), o a otros archivos (documento_id 0 y nuevo_documento vacío). Sin archivos = todos los de la lista como otros archivos. Se guarda solo cuando la persona confirme.",
     schema: obj({
       contenedor_id: int("De documentos_contenedor"),
       archivos: {
@@ -131,7 +131,7 @@ export const DOC_TOOLS: ToolDef[] = [
     async run(i, ctx) {
       if (!isWh(ctx.user)) throw new ToolError("Los documentos de importación no están disponibles para tu rol.");
       const list = ctx.attachments ?? [];
-      if (!list.length) throw new ToolError("No veo archivos recientes sin guardar: pídele que mande los PDF o fotos por aquí y luego los guardas.");
+      if (!list.length) throw new ToolError("No veo archivos recientes sin guardar: pídele que mande los archivos (PDF, fotos, Word o Excel) por aquí y luego los guardas.");
       const s = await findShipment(Number(i.contenedor_id) || 0, "");
       if ("many" in s) throw new ToolError("Dime cuál contenedor.");
       const asked = Array.isArray(i.archivos) && i.archivos.length ? (i.archivos as Record<string, unknown>[]) : list.map((_, k): Record<string, unknown> => ({ archivo: k + 1 }));
@@ -149,7 +149,7 @@ export const DOC_TOOLS: ToolDef[] = [
         const same = nuevo ? s.docs.find((d) => norm(d.label).replace(/\s*\(.*\)$/, "") === norm(nuevo)) : null;
         const target = doc ?? same ?? null;
         const nombre = String(x.nombre ?? "").trim().slice(0, 80) || (a.kind === "document" ? a.name : null) || null;
-        const what = a.kind === "image" ? `foto ${n}` : `«${a.name ?? `PDF ${n}`}»`;
+        const what = a.kind === "image" ? `foto ${n}` : `«${a.name ?? `archivo ${n}`}»`;
         const where = target ? `como «${target.label}»${target.receivedOn ? "" : " (queda recibido)"}` : nuevo ? `como documento nuevo «${nuevo}»` : "en otros archivos";
         return { mediaId: a.mediaId, name: nombre, docId: target?.id ?? null, newLabel: target ? null : nuevo || null, line: `${what} ${where}` };
       });
@@ -300,7 +300,7 @@ export const DOC_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser,
       try {
         const got = await downloadMedia(String(it.mediaId));
         if (!got.ok) throw new ToolError(`no lo pude descargar de WhatsApp (${got.why}); mándamelo otra vez`);
-        if (!sniff(got.data)) throw new ToolError("no es PDF ni foto");
+        if (!sniff(got.data)) throw new ToolError("no es PDF, foto, Word ni Excel (o tiene macros)");
         const docId = it.docId ?? (it.newLabel ? (await ensureDoc(shipmentId, it.newLabel)).id : null);
         const r = await addShipmentFile({ shipmentId, docId, name: it.name, data: got.data, userId: u.id, source: "whatsapp", waMediaId: String(it.mediaId) });
         ok.push(`«${r.name}»${r.docLabel ? ` como ${r.docLabel}` : " en otros archivos"}${r.marked ? " (marcado recibido)" : ""}`);

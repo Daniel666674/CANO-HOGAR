@@ -26,7 +26,9 @@ import { assertLocation } from "@/lib/scope";
 import { db } from "@/db";
 import { shipments } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { addShipmentFile, deleteShipmentFile, filesOf, listShipmentFiles, looseFiles, MAX_UPLOAD_BYTES, sizeLabel, type ShipmentFile } from "@/lib/shipment-files";
+import { addShipmentFile, deleteShipmentFile, filesOf, isOffice, KIND_LABEL, listShipmentFiles, looseFiles, MAX_UPLOAD_BYTES, sizeLabel, type FileType, type ShipmentFile } from "@/lib/shipment-files";
+
+const FILE_ICON: Record<string, string> = { PDF: "📄", foto: "🖼️", Word: "📝", Excel: "📊" };
 import { DocFileUpload } from "@/components/DocFileUpload";
 
 export const dynamic = "force-dynamic";
@@ -199,7 +201,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
   const files: ShipmentFile[] = tab === "documentos" ? await listShipmentFiles(s.id) : [];
   const fileRow = (x: ShipmentFile) => (
     <li key={x.id} className="docfile">
-      <a href={`/api/imports/files/${x.id}`} target="_blank" rel="noopener">{x.mime === "application/pdf" ? "📄" : "🖼️"} {x.name}</a>
+      <a href={`/api/imports/files/${x.id}`} {...(isOffice(x.mime) ? {} : { target: "_blank", rel: "noopener" })}>{FILE_ICON[KIND_LABEL[x.mime as FileType] ?? "PDF"]} {x.name}</a>
       <span className="muted small"> · {sizeLabel(x.bytes)} · {x.source === "whatsapp" ? "por WhatsApp" : "subido"}{x.by ? ` por ${x.by.split(" ")[0]}` : ""} {shortDay(x.createdAt.toISOString().slice(0, 10))}</span>
       <a className="small" href={`/api/imports/files/${x.id}?descargar=1`}>Descargar</a>
       <form action={fileDel}>{hidden("documentos")}<input type="hidden" name="file" value={x.id} /><button className="ghost sm" aria-label={`Borrar ${x.name}`}>✕</button></form>
@@ -650,7 +652,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
               <b className="small">Otros archivos del contenedor</b>
               {looseFiles(files).length > 0 && <ul>{looseFiles(files).map(fileRow)}</ul>}
               <DocFileUpload shipmentId={s.id} label="Subir otro archivo" upload={fileUpload} />
-              <p className="muted small">PDF o fotos, hasta 4 MB cada uno. Al subir un archivo a un documento, queda marcado como recibido. Sofía los envía por WhatsApp cuando se los piden («mándame los documentos del contenedor {s.container}»), y también guarda los que le reenvíen, varios a la vez y de cualquier documento (si no está en la lista, lo crea).</p>
+              <p className="muted small">PDF, fotos, Word o Excel, hasta 4 MB cada uno. Al subir un archivo a un documento, queda marcado como recibido. Sofía los envía por WhatsApp cuando se los piden («mándame los documentos del contenedor {s.container}»), y también guarda los que le reenvíen, varios a la vez y de cualquier documento (si no está en la lista, lo crea).</p>
             </div>
             <form action={docAdd} className="inline" style={{ padding: "0 16px 14px" }}>{hidden("documentos")}
               <label>Otro documento<input name="label" placeholder="Certificado de origen, póliza…" /></label>

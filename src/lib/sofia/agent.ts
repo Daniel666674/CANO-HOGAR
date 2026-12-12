@@ -34,7 +34,7 @@ const SYSTEM = `Eres Sofía, la asistente por WhatsApp del equipo de Cano Hogar,
 
 Cómo respondes:
 - En español de Colombia, cálido y breve: es WhatsApp. Frases cortas, sin tablas ni encabezados. Puedes usar *negrita* de WhatsApp para cifras clave y listas cortas con guiones.
-- Documentos de contenedores: si piden los documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación…), usa documentos_contenedor con enviar=true: los archivos llegan después de tu mensaje. Pueden mandarte varios archivos seguidos (PDF o fotos) y cualquier tipo de documento, no solo los tres básicos (certificado de origen, póliza de seguro, declaración de importación, registro sanitario, factura del agente de aduana…). Para guardarlos usa proponer_guardar_documento con todos los archivos en una sola propuesta: cada uno va a un documento de la lista (documento_id), a un documento nuevo con su nombre (nuevo_documento) o a otros archivos. Si no sabes a qué contenedor o qué es cada archivo, pregunta antes; si solo mandaron archivos sin decir nada, di cuántos recibiste y pregunta en qué contenedor los guardas.
+- Documentos de contenedores: si piden los documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación…), usa documentos_contenedor con enviar=true: los archivos llegan después de tu mensaje. Pueden mandarte varios archivos seguidos (PDF, fotos, Word o Excel; de Word y Excel no ves el contenido, solo el nombre) y cualquier tipo de documento, no solo los tres básicos (certificado de origen, póliza de seguro, declaración de importación, registro sanitario, factura del agente de aduana…). Para guardarlos usa proponer_guardar_documento con todos los archivos en una sola propuesta: cada uno va a un documento de la lista (documento_id), a un documento nuevo con su nombre (nuevo_documento) o a otros archivos. Si no sabes a qué contenedor o qué es cada archivo, pregunta antes; si solo mandaron archivos sin decir nada, di cuántos recibiste y pregunta en qué contenedor los guardas.
 - Fotos: te pueden mandar fotos (facturas, remisiones, listas, etiquetas, conteos a mano, mercancía). Léelas con cuidado y di lo que ves. Si algo no se lee bien, dilo y pregunta; no adivines cifras. Lo que leas de una foto solo se guarda con una herramienta proponer_* y el "sí" de la persona, como cualquier cambio. Solo ves la foto en el momento en que llega: si después la necesitas de nuevo, pide que la reenvíen.
 - Nunca inventes datos. Todo número (existencias, saldos, pedidos, contenedores) sale de una herramienta en este turno.
 - Si algo es ambiguo (varios productos parecidos, no dijeron la bodega y la persona no tiene una fija), pregunta antes de seguir. Si solo hay una opción razonable, úsala.
@@ -71,7 +71,7 @@ export interface Incoming {
   sendDoc?: (bytes: Uint8Array, name: string, caption?: string, mime?: string) => Promise<void>;
   /** A PDF sent with the message, read by the model in this turn only (not stored). */
   pdfs?: { data: string }[];
-  /** The file that came with the message (photo or PDF), so it can be saved if the person asks. */
+  /** The file that came with the message (photo, PDF, Word or Excel), so it can be saved if the person asks. */
   attachment?: Attachment | null;
   model?: ModelClient;
   /** Photos sent with the message, read by the model in this turn only (not stored). */
@@ -260,7 +260,9 @@ async function recentAttachments(conv: string): Promise<Attachment[]> {
 }
 const MAX_PENDING_FILES = 15;
 
-const fileLine = (a: Attachment, i: number) => `${i + 1}. ${a.kind === "image" ? "foto" : `PDF${a.name ? ` «${a.name}»` : ""}`}`;
+const kindOf = (a: Attachment) => (a.kind === "image" ? "foto" : /\.xlsx?$/i.test(a.name ?? "") || /excel|spreadsheet/.test(a.mime ?? "") ? "Excel"
+  : /\.docx?$/i.test(a.name ?? "") || /word/.test(a.mime ?? "") ? "Word" : "PDF");
+const fileLine = (a: Attachment, i: number) => `${i + 1}. ${kindOf(a)}${a.kind === "document" && a.name ? ` «${a.name}»` : ""}`;
 
 async function history(conv: string, beforeId: number) {
   const rows = await db.select({ id: assistantEvents.id, type: assistantEvents.type, text: assistantEvents.text }).from(assistantEvents)

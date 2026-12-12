@@ -15,7 +15,7 @@ import { getAllSettings } from "../src/lib/settings";
 import { todayISO } from "../src/lib/format";
 import { hashPassword } from "../src/lib/password";
 import { createShipment, getShipment } from "../src/lib/imports";
-import { addShipmentFile, listShipmentFiles, sniff } from "../src/lib/shipment-files";
+import { addShipmentFile, DOC, DOCX, listShipmentFiles, sniff, XLS, XLSX } from "../src/lib/shipment-files";
 import { executePending } from "../src/lib/sofia/tools";
 import { parseWebhook } from "../src/lib/sofia/whatsapp";
 import { assistantPending, shipmentFiles } from "../src/db/schema";
@@ -196,16 +196,26 @@ async function main() {
   const pdf = (n: number) => Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(n, 32), Buffer.from("\n%%EOF")]);
   const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 1)]);
   assert.equal(sniff(pdf(10)), "application/pdf"); assert.equal(sniff(jpg), "image/jpeg"); assert.equal(sniff(Buffer.from("hola, no soy un archivo")), null);
+  // Word and Excel: recognized by content, not by name; with macros, refused.
+  const zip = (...names: string[]) => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(26), ...names.map((n) => Buffer.from(n + "\0")), Buffer.alloc(40, 7)]);
+  const ole = (...streams: string[]) => Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(504), ...streams.map((n) => Buffer.from(n, "utf16le"))]);
+  const docx = zip("[Content_Types].xml", "word/document.xml"), xlsx = zip("[Content_Types].xml", "xl/workbook.xml");
+  assert.equal(sniff(docx), DOCX); assert.equal(sniff(xlsx), XLSX);
+  assert.equal(sniff(ole("Root Entry", "WordDocument")), DOC); assert.equal(sniff(ole("Root Entry", "Workbook")), XLS);
+  assert.equal(sniff(zip("xl/workbook.xml", "xl/vbaProject.bin")), null, "xlsm with macros");
+  assert.equal(sniff(ole("WordDocument", "Macros", "_VBA_PROJECT")), null, "doc with macros");
+  assert.equal(sniff(zip("mimetype", "content.xml")), null, "other zip files");
   const cont = "TGHU " + tag.slice(-7);
   const shipId = await createShipment({ container: cont, blNumber: "BL" + tag, userId: admin.id, locationId: loc.id });
   const sh = (await getShipment(shipId))!;
   const bl = sh.docs.find((d) => d.kind === "bl")!;
-  await assert.rejects(addShipmentFile({ shipmentId: shipId, docId: bl.id, name: "x.txt", data: Buffer.from("texto plano cualquiera"), userId: admin.id }), /Solo se pueden guardar PDF o fotos/);
+  await assert.rejects(addShipmentFile({ shipmentId: shipId, docId: bl.id, name: "x.txt", data: Buffer.from("texto plano cualquiera"), userId: admin.id }), /Solo se pueden guardar PDF, fotos/);
   const up = await addShipmentFile({ shipmentId: shipId, docId: bl.id, name: "bl escaneado.PDF", data: pdf(500), userId: admin.id });
   assert.equal(up.name, "bl escaneado.pdf"); assert.equal(up.marked, true);
   assert.ok((await getShipment(shipId))!.docs.find((d) => d.id === bl.id)!.receivedOn, "uploading the file marks the document received");
   await addShipmentFile({ shipmentId: shipId, name: null, data: jpg, userId: admin.id });
   assert.equal((await listShipmentFiles(shipId)).length, 2);
+  await assert.rejects(addShipmentFile({ shipmentId: shipId, name: "macros.xlsm", data: zip("xl/workbook.xml", "xl/vbaProject.bin"), userId: admin.id }), /sin macros/);
 
   assert.ok(!names(ven).includes("documentos_contenedor"), "sellers: no import documents");
   const cd = ctx(bod);
@@ -230,9 +240,10 @@ async function main() {
   const convW = "57313" + tag.slice(-7);
   const [blFresh] = (await getShipment(shipId))!.docs.filter((d) => d.kind === "packing"); // still pending
   const steps2 = [
-    () => [{ type: "text", text: "Recibí 3 archivos 👍 ¿En qué contenedor los guardo?" }],
+    () => [{ type: "text", text: "Recibí 4 archivos 👍 ¿En qué contenedor los guardo?" }],
     () => [{ type: "tool_use", name: "proponer_guardar_documento", input: { contenedor_id: shipId, archivos: [
-      { archivo: 1, documento_id: blFresh.id }, { archivo: 2, nuevo_documento: "Póliza de seguro" }, { archivo: 3, nuevo_documento: "certificado de ORIGEN", nombre: "Certificado de origen" },
+      { archivo: 1, documento_id: blFresh.id }, { archivo: 2, nuevo_documento: "Póliza de seguro" }, { archivo: 4, nuevo_documento: "certificado de ORIGEN", nombre: "Certificado de origen" },
+      { archivo: 3, nuevo_documento: "Liquidación de aduana" },
     ] } }],
     () => [{ type: "text", text: "Lo dejo listo." }],
   ];
@@ -252,12 +263,13 @@ async function main() {
   const said: string[] = [];
   const send = async (t: string) => { said.push(t); };
   const fileMsg = (n: number, att: { mediaId: string; mime: string; name: string | null; kind: "image" | "document" }, more: boolean) =>
-    handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: att.kind === "image" ? "[foto]" : `[documento: ${att.name}]`, waId: `w${n}` + tag, model: spy, send,
+    handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: att.kind === "image" ? "[foto]" : `[documento: ${att.name}]`, waId: `f${n}` + tag, model: spy, send,
       ...(att.kind === "document" ? { pdfs: [{ data: pdf(20).toString("base64") }] } : {}), attachment: att, burst: true, moreComing: more });
   const t0 = Date.now();
   // Same webhook call: processed in order, the first two know more are coming.
   await fileMsg(1, { mediaId: "MEDIA1" + tag, mime: "application/pdf", name: "PL 482.pdf", kind: "document" }, true);
   await fileMsg(2, { mediaId: "MEDIA2" + tag, mime: "image/jpeg", name: null, kind: "image" }, true);
+  await fileMsg(4, { mediaId: "MEDIA4" + tag, mime: XLSX, name: "Liquidación aduana.xlsx", kind: "document" }, true);
   await fileMsg(3, { mediaId: "MEDIA3" + tag, mime: "application/pdf", name: "CO 482.pdf", kind: "document" }, false);
   assert.ok(Date.now() - t0 >= 4500, "the last file waits a moment for more");
   assert.equal(said.length, 1, "one answer for the three files: " + said.join(" | "));
@@ -265,18 +277,19 @@ async function main() {
   const firstUser = seenReq[0].messages[seenReq[0].messages.length - 1].content as { type: string }[];
   assert.deepEqual(firstUser.map((b) => b.type), ["document", "text"], "the model reads the last PDF");
   const sys = JSON.stringify(seenReq[0].system);
-  assert.match(sys, /1\. PDF «PL 482\.pdf».*2\. foto.*3\. PDF «CO 482\.pdf»/, "she knows the three files, oldest first");
+  assert.match(sys, /1\. PDF «PL 482\.pdf».*2\. foto.*3\. Excel «Liquidación aduana\.xlsx».*4\. PDF «CO 482\.pdf»/, "she knows the four files, oldest first");
   // Next message: where to save them.
   const reply2 = await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: `guárdalos en el contenedor ${cont}`, waId: "w4" + tag, model: model2 });
   assert.match(reply2 ?? "", /¿Confirmo\?/);
-  assert.match(reply2 ?? "", /Guardar 3 archivos/); assert.match(reply2 ?? "", /documento nuevo «Póliza de seguro»/);
+  assert.match(reply2 ?? "", /Guardar 4 archivos/); assert.match(reply2 ?? "", /documento nuevo «Póliza de seguro»/);
   const [pend] = await db.select().from(assistantPending).where(eq(assistantPending.conv, convW)).orderBy(desc(assistantPending.id)).limit(1);
-  assert.equal(pend.kind, "guardar_documento"); assert.equal((pend.payload as { items: unknown[] }).items.length, 3);
+  assert.equal(pend.kind, "guardar_documento"); assert.equal((pend.payload as { items: unknown[] }).items.length, 4);
   // «sí»: downloaded from WhatsApp (faked here) and saved.
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL) => {
     const u = String(url);
     if (u === "https://media.test/MEDIA2" + tag) return new Response(new Uint8Array(jpg));
+    if (u === "https://media.test/MEDIA4" + tag) return new Response(new Uint8Array(xlsx));
     if (u.startsWith("https://media.test/")) return new Response(new Uint8Array(pdf(500)));
     const m = u.match(/\/(MEDIA\d\w*)$/);
     if (m) return new Response(JSON.stringify({ url: `https://media.test/${m[1]}`, mime_type: "x", file_size: 600 }));
@@ -284,11 +297,11 @@ async function main() {
   }) as typeof fetch;
   try {
     const done = await executePending(pend, bod);
-    assert.equal(done.ok, true, done.text); assert.match(done.text, /Guardé 3 archivos/);
+    assert.equal(done.ok, true, done.text); assert.match(done.text, /Guardé 4 archivos/); assert.match(done.text, /«Liquidación aduana\.xlsx» como Liquidación de aduana/);
     assert.match(done.text, /«Certificado de origen\.pdf» como certificado de ORIGEN/);
   } finally { globalThis.fetch = realFetch; }
   const saved = await db.select().from(shipmentFiles).where(and(eq(shipmentFiles.shipmentId, shipId), eq(shipmentFiles.source, "whatsapp")));
-  assert.equal(saved.length, 3); assert.ok(saved.every((f) => f.createdBy === bod.id && f.waMediaId));
+  assert.equal(saved.length, 4); assert.equal(saved.find((f) => f.name.endsWith(".xlsx"))!.mime, XLSX); assert.ok(saved.every((f) => f.createdBy === bod.id && f.waMediaId));
   const after = (await getShipment(shipId))!;
   assert.ok(after.docs.find((d) => d.id === blFresh.id)!.receivedOn, "the packing list is now received");
   assert.ok(after.docs.some((d) => d.label === "Póliza de seguro" && d.receivedOn), "new document created and received");
@@ -296,6 +309,9 @@ async function main() {
   const back = ctx(bod);
   await runTool("documentos_contenedor", { contenedor_id: shipId, documento: "certificado origen", enviar: true }, back);
   assert.equal(back.outbox!.length, 1); assert.equal((back.outbox![0] as Extract<Outgoing, { type: "doc" }>).name, "Certificado de origen.pdf");
+  const backX = ctx(bod);
+  await runTool("documentos_contenedor", { contenedor_id: shipId, documento: "liquidacion", enviar: true }, backX);
+  assert.equal(backX.outbox!.length, 1); assert.equal((backX.outbox![0] as Extract<Outgoing, { type: "doc" }>).mime, XLSX, "Excel goes back as Excel");
   // Saved files are not offered again.
   j = 0; seenReq.length = 0;
   await handleIncoming({ conv: convW, channel: "whatsapp", user: bod, text: "gracias", waId: "w5" + tag, model: spy });

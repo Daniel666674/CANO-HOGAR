@@ -1,6 +1,6 @@
-// A container document (PDF or photo). Private: only signed-in administrators and warehouse staff.
+// A container document (PDF, photo, Word or Excel). Private: only signed-in administrators and warehouse staff.
 import { currentUser, isWarehouse } from "@/lib/session";
-import { getShipmentFile } from "@/lib/shipment-files";
+import { getShipmentFile, isOffice } from "@/lib/shipment-files";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +11,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const id = Number((await params).id);
   const f = Number.isInteger(id) && id > 0 ? await getShipmentFile(id) : null;
   if (!f) return new Response("No encontrado", { status: 404 });
-  const download = new URL(req.url).searchParams.get("descargar") === "1";
+  // Word and Excel can't be shown in the browser: always downloaded.
+  const download = new URL(req.url).searchParams.get("descargar") === "1" || isOffice(f.mime);
   return new Response(new Uint8Array(f.data), {
     headers: {
       "Content-Type": f.mime,
