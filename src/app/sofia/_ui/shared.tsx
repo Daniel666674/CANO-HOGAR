@@ -5,6 +5,7 @@ import { formatPhone } from "@/lib/sofia/phone";
 import { rate } from "../actions";
 
 export const TOOL_LABEL: Record<string, string> = {
+  estado_camaras: "Estado de las cámaras", ver_camara: "Foto de una cámara", actividad_camaras: "Qué vieron las cámaras",
   buscar_productos: "Buscar productos", listar_bodegas: "Ver bodegas", proponer_entrada: "Preparar entrada",
   proponer_ajuste: "Preparar ajuste", proponer_traslado: "Preparar traslado", ultimos_movimientos: "Últimos movimientos",
   proponer_deshacer: "Preparar anulación", cartera: "Cartera", pedidos: "Pedidos",

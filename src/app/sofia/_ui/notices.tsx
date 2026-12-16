@@ -17,7 +17,7 @@ const STATUS: Record<string, [string, string]> = {
   sent: ["Enviado", "in"], delivered: ["Entregado al responder", "in"], queued: ["Plantilla enviada · espera respuesta", "low"],
   failed: ["Falló", "out"], expired: ["Venció sin respuesta", ""],
 };
-const KIND: Record<string, string> = { resumen: "Resumen", alerta: "Aviso urgente", manual: "Resumen (envío manual)", aviso: "Recordatorio o aviso pedido" };
+const KIND: Record<string, string> = { resumen: "Resumen", alerta: "Aviso urgente", manual: "Resumen (envío manual)", aviso: "Recordatorio o aviso pedido", camara: "Cámaras" };
 
 export const TEMPLATE_TEXT = "Hola {{1}}, Sofía tiene {{2}} novedades de Cano Hogar para ti. Responde *ver* para recibirlas.";
 

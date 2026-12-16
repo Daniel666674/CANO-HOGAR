@@ -14,6 +14,7 @@ export const GROUPS = {
   sofia: { title: "Sofía", sub: "Cómo trabaja la asistente por WhatsApp." },
   sofia_avisos: { title: "Avisos de Sofía", sub: "El resumen de la mañana y los avisos urgentes que Sofía envía por WhatsApp." },
   vendedores: { title: "Cotizaciones, comisiones y seguimiento", sub: "Cuánto dura una cotización, cómo se calcula la comisión de los vendedores y cuándo un cliente se considera dormido." },
+  camaras: { title: "Cámaras", sub: "Horario de la bodega, alertas de noche y cuánto se guardan las fotos. El video queda en el computador de la oficina." },
   tienda: { title: "Tienda en línea para clientes", sub: "El catálogo con precios de cada cliente, donde hacen pedidos y ven su cuenta a cualquier hora." },
 } as const;
 export type GroupKey = keyof typeof GROUPS;
@@ -52,6 +53,13 @@ export const DEFS = {
   sofia_fee: { group: "sofia", kind: "money", label: "Mensualidad de Sofía", help: "Se compara con el valor del tiempo ahorrado en el informe «Lo que Sofía hizo». 0 = no mostrar la comparación.", def: 1_500_000, min: 0, max: 1_000_000_000 },
   sofia_hour_value: { group: "sofia", kind: "money", label: "Valor de una hora de trabajo de oficina", help: "Lo que le cuesta a la empresa una hora de un auxiliar (sueldo con prestaciones ÷ horas del mes). Valora el tiempo que Sofía ahorra. 0 = mostrar solo horas.", def: 15_000, min: 0, max: 10_000_000 },
   sofia_human_cost: { group: "sofia", kind: "money", label: "Costo mensual de un asistente de oficina", help: "Sueldo + prestaciones + seguridad social de la persona que haría este trabajo. El informe compara a Sofía contra contratarla. 0 = no mostrar la comparación.", def: 2_600_000, min: 0, max: 1_000_000_000 },
+  cam_alerts: { group: "camaras", kind: "bool", label: "Alertas de noche por WhatsApp", help: "Si una cámara ve a una persona o un vehículo fuera del horario, Sofía les manda la foto a los administradores.", def: true },
+  cam_open: { group: "camaras", kind: "int", label: "La bodega abre a las (hora)", help: "De 0 a 23. Antes de esta hora cuenta como fuera de horario.", def: 7, min: 0, max: 23 },
+  cam_close: { group: "camaras", kind: "int", label: "Cierra a las (hora), lunes a viernes", def: 18, min: 1, max: 24 },
+  cam_sat_close: { group: "camaras", kind: "int", label: "Cierra los sábados a las (hora)", help: "0 = no abre los sábados.", def: 13, min: 0, max: 24 },
+  cam_sunday: { group: "camaras", kind: "bool", label: "Abre los domingos", help: "Apagado: todo el domingo cuenta como fuera de horario.", def: false },
+  cam_cooldown: { group: "camaras", kind: "int", label: "Minutos entre alertas de la misma cámara", help: "Para no mandar diez fotos de la misma persona.", def: 10, min: 1, max: 240 },
+  cam_days: { group: "camaras", kind: "int", label: "Días que se guardan las fotos en la app", help: "Las fotos viejas se borran solas. El video sigue en el computador de la oficina.", def: 30, min: 3, max: 120 },
   sofia_confirm_minutes: { group: "sofia", kind: "int", label: "Un cambio preparado vence a los", help: "Si la persona no responde «sí» en este tiempo, no se guarda.", def: 15, min: 3, max: 120 },
   sofia_notices: { group: "sofia_avisos", kind: "bool", label: "Sofía envía avisos por WhatsApp", help: "Apagado, no sale ningún resumen ni aviso, aunque las personas los tengan activos.", def: true },
   sofia_template: { group: "sofia_avisos", kind: "text", label: "Nombre de la plantilla aprobada en Meta", help: "Para escribirle a alguien que no ha hablado con Sofía en las últimas 24 horas. Vacío = solo escribe a quien habló hace poco.", def: "sofia_aviso", maxLen: 60, placeholder: "sofia_aviso" },

@@ -1,0 +1,67 @@
+# Configuración de Frigate para Cano Hogar. Copie un bloque por cámara en "cameras" y cambie la IP de cada una.
+# El nombre de cada cámara (muelle, bodega_1…) es el que aparece en la app; allá se le puede poner un nombre bonito.
+# La clave nunca se escribe aquí: Frigate la toma de CAMARAS_CLAVE en el archivo .env ({FRIGATE_RTSP_PASSWORD}).
+
+mqtt:
+  enabled: false
+
+# Quién reconoce personas y vehículos. "cpu" funciona en cualquier computador.
+# Si el procesador es Intel (8.ª generación o más nuevo) y el sistema es Linux, cambiar por:
+#   ov: { type: openvino, device: GPU }   (y quitar el # de "devices" en docker-compose.yml)
+detectors:
+  cpu1:
+    type: cpu
+    num_threads: 3
+
+objects:
+  track: [person, car, truck, motorcycle]
+
+# Graba cuando hay movimiento y guarda los días indicados. Las detecciones (personas, carros) se guardan más tiempo.
+record:
+  enabled: true
+  retain:
+    days: 7
+    mode: motion
+  events:
+    retain:
+      default: 15
+      mode: active_objects
+
+snapshots:
+  enabled: true
+  bounding_box: true
+  retain:
+    default: 15
+
+cameras:
+  # ── Ejemplo 1: cámara Hikvision (o grabador Hikvision, canal 1) ──
+  muelle:
+    ffmpeg:
+      inputs:
+        # Calidad baja para reconocer (gasta menos computador)
+        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.64:554/Streaming/Channels/102
+          roles: [detect]
+        # Calidad alta para grabar
+        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.64:554/Streaming/Channels/101
+          roles: [record]
+    detect:
+      width: 640
+      height: 360
+      fps: 5
+
+  # ── Ejemplo 2: cámara Dahua (o grabador Dahua, canal 1) ──
+  bodega_1:
+    ffmpeg:
+      inputs:
+        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.65:554/cam/realmonitor?channel=1&subtype=1
+          roles: [detect]
+        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.65:554/cam/realmonitor?channel=1&subtype=0
+          roles: [record]
+    detect:
+      width: 640
+      height: 360
+      fps: 5
+
+  # Si las cámaras llegan a un grabador (DVR/NVR), se usa la IP del grabador y se cambia el canal:
+  #   Hikvision: /Streaming/Channels/201, 301… (canal 2, 3…; terminado en 2 = calidad baja)
+  #   Dahua:     ?channel=2&subtype=1 …

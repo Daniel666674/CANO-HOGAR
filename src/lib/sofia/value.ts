@@ -37,7 +37,7 @@ const QUERY_GROUP: Record<string, string> = {
   pedidos: "Pedidos y despachos", ver_pedido: "Pedidos y despachos", pendientes_del_dia: "Pendientes del día", cotizaciones: "Cotizaciones",
   cartera: "Cartera y cobros", seguimiento_clientes: "Clientes", buscar_clientes: "Clientes", cuentas_de_dinero: "Caja y bancos",
   ventas_del_mes: "Ventas", ventas_periodo: "Ventas", importaciones: "Importaciones", documentos_contenedor: "Importaciones", leer_archivo: "Importaciones",
-  ordenes_de_compra: "Compras", aprobaciones_pendientes: "Aprobaciones", devoluciones_pendientes: "Devoluciones", mis_avisos: "Recordatorios",
+  ordenes_de_compra: "Compras", aprobaciones_pendientes: "Aprobaciones", devoluciones_pendientes: "Devoluciones", mis_avisos: "Recordatorios", ver_camara: "Cámaras", actividad_camaras: "Cámaras", estado_camaras: "Cámaras",
 };
 
 /** Real WhatsApp traffic of the team: not the simulator, not test mode. */

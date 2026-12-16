@@ -42,6 +42,7 @@ const I = {
   target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01",
   medal: "M8 3h8l-2 6h-4zM12 21a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM12 13v4",
   cube: "M12 2l9 5v10l-9 5-9-5V7l9-5zM3 7l9 5 9-5M12 12v10",
+  camera: "M23 7l-7 5 7 5V7zM3 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
   help: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
 };
 type NavItem = [string, string, keyof typeof I];
@@ -52,7 +53,7 @@ const GROUPS: { title?: string; links: NavItem[] }[] = [
   { title: "Operaciones", links: [["/bodega-virtual", "Bodega virtual", "cube"], ["/picking", "Alistamiento", "list"], ["/movements", "Movimientos", "swap"], ["/purchases", "Compras", "inbox"], ["/returns", "Devoluciones", "undo"], ["/transfers", "Traslados", "pin"], ["/adjustments", "Ajustes y mermas", "sliders"], ["/count", "Conteo físico", "check"], ["/close", "Cierre del día", "lock"]] },
   { title: "Abastecimiento", links: [["/imports", "Importaciones", "ship"], ["/payables", "Cuentas por pagar", "invoice"], ["/reorder", "Por reponer", "alert"], ["/purchase-orders", "Órdenes de compra", "cart"], ["/suppliers", "Proveedores", "truck"]] },
   { title: "Análisis", links: [["/reports", "Reportes", "chart"], ["/abc", "Análisis ABC", "trend"], ["/pricing", "Precios y márgenes", "percent"]] },
-  { title: "Administración", links: [["/sofia", "Sofía (WhatsApp)", "chat"], ["/locations", "Bodegas", "pin"], ["/users", "Usuarios", "user"], ["/settings", "Configuración", "gear"], ["/data", "Respaldo y datos", "db"], ["/scanner", "Probar lector", "barcode"], ["/help", "Ayuda", "help"]] },
+  { title: "Administración", links: [["/sofia", "Sofía (WhatsApp)", "chat"], ["/camaras", "Cámaras", "camera"], ["/locations", "Bodegas", "pin"], ["/users", "Usuarios", "user"], ["/settings", "Configuración", "gear"], ["/data", "Respaldo y datos", "db"], ["/scanner", "Probar lector", "barcode"], ["/help", "Ayuda", "help"]] },
 ];
 
 export function Nav({ role }: { role: Role }) {

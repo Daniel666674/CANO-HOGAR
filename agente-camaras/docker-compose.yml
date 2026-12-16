@@ -1,0 +1,41 @@
+# Cámaras de Cano Hogar en el computador de la oficina: Frigate (graba y reconoce) + el agente (habla con la app).
+# Arranque:  docker compose up -d      Ver qué pasa:  docker compose logs -f agente
+services:
+  frigate:
+    container_name: frigate
+    image: ghcr.io/blakeblackshear/frigate:0.14.1
+    restart: unless-stopped
+    shm_size: "256mb"
+    volumes:
+      - ./frigate:/config
+      - ${GRABACIONES:-./grabaciones}:/media/frigate
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    # Solo se abre en este mismo computador (http://localhost:8971). No queda expuesto a internet.
+    ports:
+      - "127.0.0.1:8971:8971"
+    environment:
+      TZ: America/Bogota
+      FRIGATE_RTSP_PASSWORD: ${CAMARAS_CLAVE:-}
+    # Procesador Intel en Linux: quitar el # de las dos líneas siguientes para detectar con la tarjeta gráfica.
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
+
+  agente:
+    container_name: agente-camaras
+    image: node:24-alpine
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "agente.ts"]
+    volumes:
+      - ./agente.ts:/app/agente.ts:ro
+      - ./datos:/data
+    environment:
+      TZ: America/Bogota
+      APP_URL: ${APP_URL}
+      CAMARAS_TOKEN: ${CAMARAS_TOKEN}
+      FRIGATE_URL: http://frigate:5000
+    depends_on:
+      - frigate

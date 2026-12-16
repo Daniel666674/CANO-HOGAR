@@ -19,6 +19,7 @@ import { db } from "@/db";
 import { orders } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getAllSettings } from "@/lib/settings";
+import { dispatchEvidence, orderEvidence } from "@/lib/cameras";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,8 @@ async function dispatch(formData: FormData) {
       quantities, verified: formData.get("verified") === "1", onlyLocationId: me.locationId,
     }));
   } catch (e) { if (e instanceof InventoryError) redirect(msg(`/orders/${id}`, "error", e.message)); throw e; }
+  // A photo of the dock as the goods leave (if the office computer is connected). Never blocks the dispatch.
+  await dispatchEvidence(id, me.id).catch(() => 0);
   redirect(msg(`/orders/${id}`, "ok", `Despachado con ${remisionLabel(n)}. Ya puedes imprimir la remisión.${backorderId ? ` Lo que faltó quedó apartado en ${orderLabel(backorderId)}.` : ""}`));
 }
 
@@ -83,6 +86,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   if (!o) notFound();
   if (me.role === "vendedor" && o.createdBy !== me.id) notFound(); // salespeople see their own orders
   const fin = seesFinance(me), prices = seesPrices(me), wh = isWarehouse(me);
+  const photos = me.role === "admin" && o.status === "dispatched" ? await orderEvidence(o.id).catch(() => []) : [];
   const load = loadOf(o.lines);
   const packs = o.status === "confirmed" && wh ? await activePacks() : [];
   const avail = o.status === "confirmed" ? await availability(o.id) : null;
@@ -207,6 +211,16 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               {fin && <><dt>Flete</dt><dd>{o.freightCents ? money(o.freightCents) : "—"}</dd></>}
               {fin && <><dt>Vence</dt><dd>{shortDate(o.dueDate)}</dd></>}
             </dl>
+            {photos.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <b>📷 El muelle cuando salió</b>
+                <div className="cctv-thumbs">
+                  {photos.map((p) => p.status === "done"
+                    ? <a key={p.id} href={`/api/camaras/foto/r${p.id}`} target="_blank" rel="noopener"><img src={`/api/camaras/foto/r${p.id}`} alt={`Cámara ${p.camera}`} loading="lazy" /><span className="small muted">{p.camera}{p.at ? ` · ${dateTime(p.at)}` : ""}</span></a>
+                    : <span key={p.id} className="small muted">{p.camera}: {p.status === "failed" || p.status === "expired" ? (p.error ?? "no se pudo tomar") : "tomando la foto…"}</span>)}
+                </div>
+              </div>
+            )}
             {fin && (
               <form action={invoice} className="inline" style={{ marginTop: 14 }}>
                 <input type="hidden" name="id" value={o.id} />

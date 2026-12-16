@@ -2,6 +2,7 @@
 // approvals, purchase orders, returns, bins, day close and containers. Each change is only PREPARED here
 // (propose) and saved when the person answers "sí" (OPS_EXEC). The same role rules as the app apply,
 // checked when preparing and again when saving.
+import { dispatchEvidence } from "@/lib/cameras";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { customerPricer } from "@/lib/price-lists";
 import { db } from "@/db";
@@ -552,6 +553,7 @@ export const OPS_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser,
     if (d.dispatchNow && isWh(u)) {
       try {
         const r = await dispatchOrder({ orderId: id, userId: u.id, onlyLocationId: u.locationId });
+        await dispatchEvidence(id, u.id).catch(() => 0);
         return `Listo ✅ ${orderLabel(id)} creado y despachado con la ${remisionLabel(r.n)}.`;
       } catch (e) {
         if (e instanceof InventoryError) return `${orderLabel(id)} quedó creado ✅ pero no se pudo despachar: ${e.message}`;
@@ -567,6 +569,7 @@ export const OPS_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser,
     // Lines not mentioned in a partial dispatch stay pending (0 now).
     const map = q.length && o ? new Map(o.lines.map((l) => [l.id, q.find((x) => x[0] === l.id)?.[1] ?? 0])) : undefined;
     const r = await dispatchOrder({ orderId: Number(d.orderId), userId: u.id, onlyLocationId: u.locationId, quantities: map, docType: d.invoice ? "factura" : "remision", invoiceNumber: (d.invoice as string) ?? null });
+    await dispatchEvidence(Number(d.orderId), u.id).catch(() => 0);
     return `Listo ✅ ${orderLabel(Number(d.orderId))} despachado con la ${remisionLabel(r.n)}.${r.backorderId ? ` Lo que faltó quedó en ${orderLabel(r.backorderId)}.` : ""}`;
   },
   async anular_pedido(d, u, summary) {

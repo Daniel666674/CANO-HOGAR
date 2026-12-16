@@ -757,6 +757,60 @@ export const sofiaWatches = pgTable("sofia_watches", {
   firedAt: timestamp("fired_at"),
 }, (t) => [index("sofia_watches_active").on(t.status, t.kind), index("sofia_watches_user").on(t.userId)]);
 
+/**
+ * Security cameras. The video stays on the office computer (Frigate); its agent reports each camera, the people and
+ * vehicles it detects (with a small photo when it matters) and answers requests for a photo. Only admins see them.
+ */
+export const cameras = pgTable("cameras", {
+  id: serial("id").primaryKey(),
+  key: text("key").notNull().unique(), // the camera's name on the office computer
+  name: text("name").notNull(), // how the team calls it
+  zone: text("zone").notNull().default("otra"), // muelle | bodega | entrada | oficina | parqueadero | otra
+  alerts: boolean("alerts").notNull().default(true), // night alerts with photo
+  dayPhotos: boolean("day_photos").notNull().default(false), // keep photos of daytime detections too
+  active: boolean("active").notNull().default(true),
+  lastSeenAt: timestamp("last_seen_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const cameraEvents = pgTable("camera_events", {
+  id: serial("id").primaryKey(),
+  cameraId: integer("camera_id").notNull().references(() => cameras.id, { onDelete: "cascade" }),
+  frigateId: text("frigate_id").notNull().unique(),
+  label: text("label").notNull(), // person | car | truck | motorcycle | bicycle | dog | …
+  score: integer("score"), // 0–100
+  startedAt: timestamp("started_at").notNull(),
+  endedAt: timestamp("ended_at"),
+  afterHours: boolean("after_hours").notNull().default(false),
+  snapshot: bytea("snapshot"), // a small JPEG, only for night events or cameras that keep daytime photos
+  hasClip: boolean("has_clip").notNull().default(false), // the video is on the office computer
+  alertedAt: timestamp("alerted_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("camera_events_started").on(t.startedAt), index("camera_events_camera").on(t.cameraId, t.startedAt)]);
+
+/** "Send me a photo of the dock": waits until the office computer takes it. Also used as evidence for dispatches. */
+export const cameraRequests = pgTable("camera_requests", {
+  id: serial("id").primaryKey(),
+  cameraId: integer("camera_id").notNull().references(() => cameras.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(), // app | sofia | despacho
+  userId: integer("user_id").references(() => users.id),
+  orderId: integer("order_id").references(() => orders.id),
+  status: text("status").notNull().default("pending"), // pending | taken | done | failed | expired
+  error: text("error"),
+  snapshot: bytea("snapshot"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  takenAt: timestamp("taken_at"),
+  doneAt: timestamp("done_at"),
+}, (t) => [index("camera_requests_status").on(t.status, t.createdAt), index("camera_requests_order").on(t.orderId)]);
+
+/** The office computer: one row, updated by every heartbeat. */
+export const cameraHub = pgTable("camera_hub", {
+  id: integer("id").primaryKey(),
+  lastSeenAt: timestamp("last_seen_at"),
+  version: text("version"),
+  info: jsonb("info").$type<{ frigate?: boolean; diskFreeGb?: number | null; diskTotalGb?: number | null; note?: string | null }>(),
+});
+
 export const assistantNotices = pgTable("assistant_notices", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull().references(() => users.id),

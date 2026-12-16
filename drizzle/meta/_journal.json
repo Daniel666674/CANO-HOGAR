@@ -204,6 +204,13 @@
       "when": 1797110937829,
       "tag": "0028_avisos_sofia",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797396467828,
+      "tag": "0029_camaras",
+      "breakpoints": true
     }
   ]
 }

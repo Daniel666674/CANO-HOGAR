@@ -9,6 +9,7 @@ import { msg, numParam, one, type SP } from "@/lib/params";
 import { Flash, PageHead } from "@/components/ui";
 import { PosOrder, type PosProduct } from "@/components/PosOrder";
 import { allRules } from "@/lib/price-lists";
+import { dispatchEvidence } from "@/lib/cameras";
 
 import { assertLocation } from "@/lib/scope";
 
@@ -43,6 +44,7 @@ async function saveOrder(formData: FormData) {
   let n = 0, why = "";
   try { n = (await dispatchOrder({ orderId: id, userId: me.id, onlyLocationId: me.locationId })).n; } catch (e) { if (e instanceof InventoryError) why = e.message; else throw e; }
   if (why) redirect(msg(`/orders/${id}`, "error", `El pedido quedó creado pero no se pudo despachar: ${why}`));
+  await dispatchEvidence(id, me.id).catch(() => 0);
   redirect(msg(`/orders/${id}`, "ok", `Despachado con ${remisionLabel(n)}. Ya puedes imprimir la remisión.`));
 }
 

@@ -15,27 +15,34 @@ import { sendDocument, sendTemplate, sendText, whatsappConfigured } from "@/lib/
 import { monthReportPdf, valueReportPdf } from "@/lib/documents";
 import { lastWeeks, monthName, pct, periodStats, previousMonth, topIn } from "@/lib/owner-report";
 import type { Role } from "@/db/schema";
+import { cameraPhoto } from "@/lib/cameras";
 
 export interface NoticeUser { id: number; name: string; role: Role; phone: string | null; locationId: number | null; digest?: boolean; alerts?: boolean }
 export interface Sender {
   text(to: string, body: string): Promise<void>;
   template(to: string, name: string, lang: string, params: string[]): Promise<void>;
-  doc?(to: string, bytes: Uint8Array, name: string, caption?: string): Promise<void>;
+  doc?(to: string, bytes: Uint8Array, name: string, caption?: string, mime?: string): Promise<void>;
 }
 export const realSender: Sender = { text: sendText, template: sendTemplate, doc: sendDocument };
 
 /* ───────────── Documents that go with a notice ───────────── */
 
 /** A PDF that goes with a notice. Stored as a marker in the queued text, so it is built fresh when it goes out. */
-export type DocRef = { kind: "informe_mes" | "valor_sofia"; ym: string };
-const DOC_MARK = /\n*\[\[doc:(informe_mes|valor_sofia):(\d{4}-\d{2})\]\]/g;
+/** A document a notice carries. For the reports `ym` is the month; for a camera photo it is the event ("e12") or request ("r7"). */
+export type DocRef = { kind: "informe_mes" | "valor_sofia" | "foto_camara"; ym: string };
+const DOC_MARK = /\n*\[\[doc:(informe_mes|valor_sofia|foto_camara):(\d{4}-\d{2}|[er]\d{1,12})\]\]/g;
 export const docMarks = (docs: DocRef[] = []) => docs.map((d) => `\n[[doc:${d.kind}:${d.ym}]]`).join("");
 /** Separates the text of a queued notice from the documents it carries. */
 export function splitDocs(body: string): { text: string; docs: DocRef[] } {
   const docs = [...body.matchAll(DOC_MARK)].map((x) => ({ kind: x[1] as DocRef["kind"], ym: x[2] }));
   return { text: body.replace(DOC_MARK, "").trimEnd(), docs };
 }
-export async function renderDoc(ref: DocRef) {
+export async function renderDoc(ref: DocRef): Promise<{ bytes: Uint8Array; name: string; caption: string; mime?: string }> {
+  if (ref.kind === "foto_camara") {
+    const p = await cameraPhoto(ref.ym);
+    if (!p) throw new Error("La foto ya no está guardada");
+    return { bytes: p.bytes, name: p.name, caption: p.caption, mime: "image/jpeg" };
+  }
   if (ref.kind === "valor_sofia") {
     const d = await valueReportPdf(ref.ym);
     return { bytes: d.bytes, name: d.name, caption: `🤖 Lo que Sofía hizo en ${monthName(ref.ym)}` };
@@ -222,7 +229,7 @@ export type Outcome = { status: "sent" | "queued" | "failed" | "skipped"; via?: 
  * Sends one notice: free text inside the 24-hour window, the template outside it (the text waits).
  * Everything is recorded, and what went out also appears in the person's conversation.
  */
-export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manual" | "aviso", b: Built, s: Settings, sender: Sender = realSender, force = false): Promise<Outcome> {
+export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manual" | "aviso" | "camara", b: Built, s: Settings, sender: Sender = realSender, force = false): Promise<Outcome> {
   if (!u.phone) return { status: "skipped", error: "Sin número de WhatsApp" };
   const open = await inWindow(u.phone);
   // A quiet morning is not worth a paid template: only people inside the window get "todo en orden".
@@ -247,7 +254,7 @@ export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manua
     for (const ref of b.docs ?? []) {
       try {
         const d = await renderDoc(ref);
-        if (sender.doc) await sender.doc(u.phone, d.bytes, d.name, d.caption);
+        if (sender.doc) await sender.doc(u.phone, d.bytes, d.name, d.caption, d.mime);
         await ev("out", `📄 ${d.name}`, { aviso: kind, documento: d.name });
       } catch (e) {
         await ev("error", `No se pudo enviar el documento: ${(e as Error).message}`.slice(0, 500));

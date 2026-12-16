@@ -21,6 +21,7 @@ import { OPS, OPS_EXEC, MONEY_KINDS, MONEY_TOOLS } from "@/lib/sofia/ops";
 import { DOC_TOOLS, DOC_EXEC } from "@/lib/sofia/docs";
 import { INVOICE_TOOLS, INVOICE_EXEC } from "@/lib/sofia/invoice";
 import { WATCH_TOOLS } from "@/lib/sofia/watches";
+import { CAMERA_TOOLS } from "@/lib/sofia/camera-tools";
 export { ToolError, type SofiaUser, type ToolCtx, type Outgoing, type Attachment } from "@/lib/sofia/toolkit";
 
 const BASE: ToolDef[] = [
@@ -285,7 +286,7 @@ const BASE: ToolDef[] = [
   },
 ];
 
-const TOOLS: ToolDef[] = [...BASE, ...OPS, ...DOC_TOOLS, ...INVOICE_TOOLS, ...WATCH_TOOLS];
+const TOOLS: ToolDef[] = [...BASE, ...OPS, ...DOC_TOOLS, ...INVOICE_TOOLS, ...WATCH_TOOLS, ...CAMERA_TOOLS];
 
 /** The tool definitions this user may use, in the API's format. The last one carries the cache breakpoint. */
 const isChange = (name: string) => name.startsWith("proponer_");

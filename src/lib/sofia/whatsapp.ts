@@ -47,7 +47,7 @@ export async function sendTemplate(to: string, name: string, lang: string, param
 }
 
 /**
- * Sends a PDF as a WhatsApp document. It is uploaded to Meta first (no public link to our data),
+ * Sends a PDF (or a photo, when `mime` is an image) as a WhatsApp document. It is uploaded to Meta first (no public link to our data),
  * then sent by its media id. WhatsApp accepts documents up to 100 MB; ours are a few KB.
  */
 export async function sendDocument(to: string, bytes: Uint8Array, filename: string, caption?: string, mime = "application/pdf") {
@@ -61,7 +61,10 @@ export async function sendDocument(to: string, bytes: Uint8Array, filename: stri
   if (!up.ok) throw new Error(`WhatsApp media ${up.status}: ${(await up.text()).slice(0, 300)}`);
   const { id } = (await up.json()) as { id?: string };
   if (!id) throw new Error("WhatsApp no devolvió el id del documento");
-  await graph({ messaging_product: "whatsapp", to, type: "document", document: { id, filename, ...(caption ? { caption: caption.slice(0, 1000) } : {}) } });
+  const cap = caption ? { caption: caption.slice(0, 1000) } : {};
+  // A photo goes as a photo (shown in the chat), anything else as a file.
+  if (mime.startsWith("image/")) await graph({ messaging_product: "whatsapp", to, type: "image", image: { id, ...cap } });
+  else await graph({ messaging_product: "whatsapp", to, type: "document", document: { id, filename, ...cap } });
 }
 
 /** Blue ticks + "escribiendo…" while Sofía thinks. Best effort. */
