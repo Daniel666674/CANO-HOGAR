@@ -50,7 +50,31 @@ const TASKS: Task[] = [
       return `creado usuario ${n.id} "juancano" administrador con contraseña temporal`;
     },
   },
+  {
+    // READ ONLY: how the «tela embosada» products stand after the unifications, to repair them exactly.
+    name: "2026-12-diag-embosada-1",
+    async run() { try { return await diag(); } catch (e) { return `diagnóstico falló: ${(e as Error).message}`; } },
+  },
 ];
+
+async function diag() {
+      const ps = await pg`select p.id, p.sku, p.name, p.unit, p.category, p.active, p.merged_into, p.merged_at, p.barcode, p.cost_cents, p.price_cents, p.created_at,
+          (select coalesce(sum(m.qty_change), 0) from stock_movements m where m.product_id = p.id)::float8 as stock,
+          (select count(*) from stock_movements m where m.product_id = p.id)::int as moves
+        from products p where p.name ilike '%embos%' or p.sku ilike '%embos%' or p.sku ilike 'TE1%' or p.sku ilike 'TE2%' or p.merged_into in (select id from products where name ilike '%embos%') order by p.id`;
+      for (const p of ps) console.log("DIAG P", JSON.stringify(p));
+      const ids = ps.map((p) => p.id as number);
+      const merges = await pg`select id, target_id, created_target, source_ids, before, created_at, undone_at from product_merges order by id`;
+      for (const m of merges) console.log("DIAG M", JSON.stringify(m));
+      if (ids.length) {
+        const mv = await pg`select id, product_id, location_id, type, qty_change::float8 as q, unit_cost_cents as c, reference, note, reason, source, created_at
+          from stock_movements where product_id in ${pg(ids)} order by id`;
+        for (const m of mv) console.log("DIAG V", JSON.stringify(m));
+        const ch = await pg`select * from product_cost_history where product_id in ${pg(ids)} order by id`;
+        for (const c of ch) console.log("DIAG C", JSON.stringify(c));
+      }
+      return `${ps.length} productos, ${merges.length} unificaciones registradas`;
+}
 
 async function main() {
   if (!process.env.DATABASE_URL && !process.env.POSTGRES_URL) { console.log("data tasks: no database, skipped"); return; }
