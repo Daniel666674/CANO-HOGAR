@@ -55,34 +55,40 @@ const dateOrNull = (v?: string | null) => (isDate(v) ? v! : null);
  * unreadable dates or TRM are left empty, a future "arrived" date is taken as the estimated arrival, and the
  * destination falls back to the main warehouse. Everything can be completed later in "Editar datos".
  */
-export async function createShipment(input: {
+export interface NewShipment {
   container: string; supplierId?: number | null; origin?: string | null; port?: string | null; blNumber?: string | null;
   eta?: string | null; arrivedOn?: string | null; locationId?: number | null; notes?: string | null; userId: number;
   orderedOn?: string | null; etd?: string | null; incoterm?: string | null; fxRate?: number | null; fxAuto?: boolean; nationalized?: boolean;
-}) {
+}
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export async function createShipment(input: NewShipment) {
+  let [loc] = input.locationId ? await db.select().from(locations).where(eq(locations.id, input.locationId)) : [];
+  if (!loc || !loc.active) [loc] = await db.select().from(locations).where(eq(locations.active, true)).orderBy(asc(locations.id)).limit(1);
+  if (!loc) throw new InventoryError("Primero crea una bodega activa.");
+  return db.transaction((tx) => insertShipmentTx(tx, input, loc.id));
+}
+
+/** Inserts one container with its three basic documents, inside a transaction (also used to create many at once). */
+export async function insertShipmentTx(tx: Tx, input: NewShipment, locationId: number) {
   const orderedOn = dateOrNull(input.orderedOn), etd = dateOrNull(input.etd);
   let eta = dateOrNull(input.eta), arrivedOn = dateOrNull(input.arrivedOn);
   if (arrivedOn && arrivedOn > todayISO()) { eta = eta ?? arrivedOn; arrivedOn = null; }
   const fxRate = input.fxRate != null && validFx(input.fxRate) ? input.fxRate : null;
   const incoterm = INCOTERMS.includes((input.incoterm ?? "").toUpperCase()) ? input.incoterm!.toUpperCase() : "FOB";
-  let [loc] = input.locationId ? await db.select().from(locations).where(eq(locations.id, input.locationId)) : [];
-  if (!loc || !loc.active) [loc] = await db.select().from(locations).where(eq(locations.active, true)).orderBy(asc(locations.id)).limit(1);
-  if (!loc) throw new InventoryError("Primero crea una bodega activa.");
-  return db.transaction(async (tx) => {
-    let container = input.container.trim().toUpperCase().replace(/\s+/g, " ");
-    if (!container) {
-      const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(shipments).where(sql`${shipments.container} like ${NO_NUMBER + "%"}`);
-      container = `${NO_NUMBER} ${r.n + 1}`;
-    }
-    const [s] = await tx.insert(shipments).values({
-      container, supplierId: input.supplierId || null, origin: opt(input.origin), port: opt(input.port) ?? "Buenaventura",
-      blNumber: opt(input.blNumber), eta, arrivedOn, status: arrivedOn ? "port" : "transit",
-      locationId: loc.id, notes: opt(input.notes), createdBy: input.userId,
-      orderedOn, etd, incoterm, nationalized: !!input.nationalized, fxRate, fxAuto: !!input.fxAuto || fxRate == null, // no usable fixed TRM: follow the official one
-    }).returning({ id: shipments.id });
-    await tx.insert(shipmentDocs).values(DEFAULT_DOCS.map(([kind, label]) => ({ shipmentId: s.id, kind, label })));
-    return s.id;
-  });
+  let container = input.container.trim().toUpperCase().replace(/\s+/g, " ");
+  if (!container) {
+    const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(shipments).where(sql`${shipments.container} like ${NO_NUMBER + "%"}`);
+    container = `${NO_NUMBER} ${r.n + 1}`;
+  }
+  const [s] = await tx.insert(shipments).values({
+    container, supplierId: input.supplierId || null, origin: opt(input.origin), port: opt(input.port) ?? "Buenaventura",
+    blNumber: opt(input.blNumber), eta, arrivedOn, status: arrivedOn ? "port" : "transit",
+    locationId, notes: opt(input.notes), createdBy: input.userId,
+    orderedOn, etd, incoterm, nationalized: !!input.nationalized, fxRate, fxAuto: !!input.fxAuto || fxRate == null, // no usable fixed TRM: follow the official one
+  }).returning({ id: shipments.id });
+  await tx.insert(shipmentDocs).values(DEFAULT_DOCS.map(([kind, label]) => ({ shipmentId: s.id, kind, label })));
+  return s.id;
 }
 
 const INCOTERMS = ["EXW", "FOB", "CFR", "CIF", "DAP", "DDP"];

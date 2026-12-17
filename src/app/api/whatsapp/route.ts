@@ -5,7 +5,7 @@ import { isOffice, OFFICE_NAME } from "@/lib/shipment-files";
 import { downloadImage, downloadMedia, markRead, parseWebhook, sendDocument, sendText, userByPhone, verifySignature, type ImageType } from "@/lib/sofia/whatsapp";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 /** Meta checks the webhook once when it is set up: it must echo hub.challenge if the verify token matches. */
 export async function GET(req: Request) {

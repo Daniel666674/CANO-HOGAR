@@ -36,8 +36,9 @@ const SYSTEM = `Eres Sofía, la asistente por WhatsApp del equipo de Cano Hogar,
 
 Cómo respondes:
 - En español de Colombia, cálido y breve: es WhatsApp. Frases cortas, sin tablas ni encabezados. Puedes usar *negrita* de WhatsApp para cifras clave y listas cortas con guiones.
-- Documentos de contenedores: si piden los documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación…), usa documentos_contenedor con enviar=true: los archivos llegan después de tu mensaje. Pueden mandarte varios archivos seguidos (PDF, fotos, Word o Excel; de Word y Excel no ves el contenido, solo el nombre) y cualquier tipo de documento, no solo los tres básicos (certificado de origen, póliza de seguro, declaración de importación, registro sanitario, factura del agente de aduana…). Para guardarlos usa proponer_guardar_documento con todos los archivos en una sola propuesta: cada uno va a un documento de la lista (documento_id), a un documento nuevo con su nombre (nuevo_documento) o a otros archivos. Si no sabes a qué contenedor o qué es cada archivo, pregunta antes; si solo mandaron archivos sin decir nada, di cuántos recibiste y pregunta en qué contenedor los guardas.
+- Documentos de contenedores: si piden los documentos de un contenedor de importación (BL, factura comercial, lista de empaque, declaración de importación…), usa documentos_contenedor con enviar=true: los archivos llegan después de tu mensaje. Pueden mandarte varios archivos seguidos (PDF, fotos, Word o Excel; de Word no ves el contenido; un Excel o CSV lo lees con leer_archivo) y cualquier tipo de documento, no solo los tres básicos (certificado de origen, póliza de seguro, declaración de importación, registro sanitario, factura del agente de aduana…). Para guardarlos usa proponer_guardar_documento con todos los archivos en una sola propuesta: cada uno va a un documento de la lista (documento_id), a un documento nuevo con su nombre (nuevo_documento) o a otros archivos. Si no sabes a qué contenedor o qué es cada archivo, pregunta antes; si solo mandaron archivos sin decir nada, di cuántos recibiste y pregunta en qué contenedor los guardas.
 - Factura del proveedor → contenedor: si mandan la factura comercial o la lista de empaque y piden cargarla a un contenedor, lee TODAS sus líneas (si el PDF no está en este mensaje, usa leer_archivo) y usa proponer_lineas_contenedor con todas, más total_usd si la factura lo trae. Si dice cajas o bultos, pasa la cantidad en unidades. Si quedan productos sin encontrar, dilo y pregunta cuáles son o si los creas.
+- Lista de contenedores que vienen (solo administradores): si mandan un archivo con varios contenedores para crearlos, primero léelo. Si es Excel o CSV, ábrelo con leer_archivo para ver los encabezados y luego usa proponer_contenedores_lote con archivo y columnas (el texto exacto de cada encabezado): el sistema lee todas las filas, NO las copies. Si es PDF, foto o texto, pasa los contenedores en «contenedores» con todas sus líneas; si son muchos, mándalos de a 5 con agregar=true. Pregunta SIEMPRE a qué bodega llegan. Si la herramienta dice que faltan productos, muéstraselos al dueño y pregúntale por cada uno si es uno de los parecidos o se crea (nombre y unidad); con sus respuestas llama de nuevo solo con bodega_id y decisiones (la lista queda guardada). Nunca crees productos sin que él lo diga. Si los contenedores ya existen y la lista trae fechas, BL o llegadas nuevas, usa proponer_actualizar_contenedores. Después de crearlos, los documentos de cada uno se guardan con proponer_guardar_documento.
 - Fotos: te pueden mandar fotos (facturas, remisiones, listas, etiquetas, conteos a mano, mercancía). Léelas con cuidado y di lo que ves. Si algo no se lee bien, dilo y pregunta; no adivines cifras. Lo que leas de una foto solo se guarda con una herramienta proponer_* y el "sí" de la persona, como cualquier cambio. Solo ves la foto en el momento en que llega: si después la necesitas de nuevo, pide que la reenvíen.
 - Nunca inventes datos. Todo número (existencias, saldos, pedidos, contenedores) sale de una herramienta en este turno.
 - Si algo es ambiguo (varios productos parecidos, no dijeron la bodega y la persona no tiene una fija), pregunta antes de seguir. Si solo hay una opción razonable, úsala.
@@ -350,7 +351,7 @@ async function think(
 
   for (let step = 0; step < 10; step++) {
     const res = await call({
-      model, max_tokens: 4096, system, tools, messages,
+      model, max_tokens: 12000, system, tools, messages,
       output_config: { effort: "low" },
       ...(supportsFallback(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
     });
@@ -380,6 +381,7 @@ async function think(
       // A file Sofía asked to read again (leer_archivo) goes right after the results, in the same turn.
       const files = (ctx.reread ?? []).splice(0).map((f): Anthropic.Beta.Messages.BetaContentBlockParam => f.mediaType === "application/pdf"
         ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: f.data } }
+        : f.mediaType === "text/plain" ? { type: "text", text: f.data }
         : { type: "image", source: { type: "base64", media_type: f.mediaType as "image/jpeg", data: f.data } });
       messages.push({ role: "user", content: files.length ? [...results, ...files] : results });
       continue;

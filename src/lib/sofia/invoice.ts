@@ -1,6 +1,7 @@
 // The supplier's commercial invoice or packing list becomes the container's lines. Sofía reads the PDF (or photo),
 // sends the lines here, and the code does the careful part: finds each product by reference, barcode or name,
 // spots lines already loaded, checks the total, and leaves everything waiting for "¿Confirmo?".
+import { readSheets, sheetsText } from "@/lib/sheet";
 import { and, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { products, shipmentLines, shipments } from "@/db/schema";
@@ -24,7 +25,7 @@ const qtyText = (q: number, unit: string) => `${q.toLocaleString("es-CO", { maxi
 type Prod = typeof products.$inferSelect;
 
 /** The product an invoice line means: its id, then exact reference or barcode, then a name that only one product has. */
-async function matchProduct(line: { producto_id?: number; referencia?: string; descripcion?: string }): Promise<{ p: Prod | null; options: Prod[] }> {
+export async function matchProduct(line: { producto_id?: number; referencia?: string; descripcion?: string }): Promise<{ p: Prod | null; options: Prod[] }> {
   const id = Number(line.producto_id) || 0;
   if (id) {
     const [p] = await db.select().from(products).where(and(eq(products.id, id), eq(products.active, true)));
@@ -50,7 +51,7 @@ async function matchProduct(line: { producto_id?: number; referencia?: string; d
 export const INVOICE_TOOLS: ToolDef[] = [
   {
     name: "leer_archivo",
-    description: "Vuelve a abrir un archivo para leerlo: uno de la lista «Archivos que te mandó» (archivo = su número) o uno guardado en un contenedor (contenedor_id + documento, ej. 'factura'). El contenido llega a continuación del resultado. Úsala cuando necesites leer un PDF o foto que no está en este mensaje, por ejemplo la factura del proveedor para cargar el contenedor. Word y Excel no se pueden leer.",
+    description: "Vuelve a abrir un archivo para leerlo: uno de la lista «Archivos que te mandó» (archivo = su número) o uno guardado en un contenedor (contenedor_id + documento, ej. 'factura'). El contenido llega a continuación del resultado. Úsala cuando necesites leer un PDF, foto, Excel (.xlsx) o CSV que no está en este mensaje, por ejemplo la factura del proveedor o la lista de contenedores que vienen. Word no se puede leer.",
     schema: obj({
       archivo: int("Número en la lista «Archivos que te mandó»; 0 si es de un contenedor"),
       contenedor_id: int("Si el archivo está guardado en un contenedor; 0 si no"),
@@ -82,7 +83,14 @@ export const INVOICE_TOOLS: ToolDef[] = [
         data = Buffer.from(full!.data); name = f.name;
       }
       const type = sniff(data);
-      if (type !== "application/pdf" && !type?.startsWith("image/")) throw new ToolError(`«${name}» no es PDF ni foto: no lo puedo leer (sí lo puedo guardar y enviar).`);
+      if (type !== "application/pdf" && !type?.startsWith("image/")) {
+        // Excel or CSV: read the cells as text.
+        let sheets: ReturnType<typeof readSheets> = null;
+        try { sheets = readSheets(data, name); } catch { sheets = null; }
+        if (!sheets) throw new ToolError(`«${name}» no es PDF, foto, Excel (.xlsx) ni CSV: no lo puedo leer (sí lo puedo guardar y enviar). Si es un Excel viejo (.xls), pide que lo guarden como .xlsx.`);
+        (ctx.reread ??= []).push({ mediaType: "text/plain", data: `Contenido de «${name}»:\n${sheetsText(sheets)}` });
+        return { abierto: name, tipo: "hoja de cálculo", nota: "El contenido (filas y columnas) va a continuación de este resultado." };
+      }
       (ctx.reread ??= []).push({ mediaType: type, data: data.toString("base64") });
       return { abierto: name, nota: "El contenido va a continuación de este resultado." };
     },

@@ -1,5 +1,5 @@
 // Everything the Sofía control center reads: today's numbers, trends, the inbox, the full log and the changes.
-import { and, asc, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lt, or, sql, type SQL, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { assistantConvs, assistantEvents, assistantPending, users } from "@/db/schema";
 import { costUsd, SOFIA_MODEL } from "@/lib/sofia/pricing";
@@ -213,6 +213,7 @@ export async function logPage(f: LogFilter) {
 
 export const PROPOSAL_STATUS = { pending: "Esperando «sí»", done: "Guardado", cancelled: "Cancelado", expired: "Vencido", failed: "Falló" } as const;
 export const KIND_LABEL: Record<string, string> = {
+  contenedores_lote: "Contenedores en lote", actualizar_contenedores: "Contenedores actualizados (lista)",
   entrada: "Entrada", ajuste: "Ajuste", traslado: "Traslado", deshacer: "Anulación", pedido: "Pedido", despacho: "Despacho",
   anular_pedido: "Anular pedido", pago: "Pago", abono_proveedor: "Abono a proveedor", comprobante: "Comprobante de pago", cliente: "Cliente nuevo", precio: "Precio", producto: "Producto nuevo",
   decidir_ajuste: "Aprobación", recibir_oc: "Recibir OC", devolucion: "Devolución", revisar_devolucion: "Revisar devolución",
@@ -232,6 +233,7 @@ export async function proposals(f: { status?: string; kind?: string; ensayo?: bo
       f.kind && f.kind in KIND_LABEL ? eq(assistantPending.kind, f.kind) : undefined,
       f.ensayo === undefined ? undefined : eq(assistantPending.dryRun, f.ensayo),
       f.user ? eq(assistantPending.userId, f.user) : undefined,
+      ne(assistantPending.status, "draft"), // a list being read, not a change yet
     )).orderBy(desc(assistantPending.id)).limit(200);
   const [tot] = await db.select({
     done: sql<number>`count(*) filter (where status = 'done' and not dry_run)::int`,

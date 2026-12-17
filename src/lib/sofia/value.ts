@@ -21,6 +21,7 @@ export const MINUTES = {
   resumen: { min: 10, label: "Resúmenes y alertas del día", how: "armar a mano el resumen de pendientes" },
   aviso: { min: 2, label: "Recordatorios y avisos pedidos", how: "estar pendiente y avisar a tiempo" },
   archivo: { min: 2, label: "Archivos guardados en contenedores", how: "descargar del WhatsApp y subirlo al contenedor" },
+  contenedor: { min: 10, label: "Contenedores creados desde la lista", how: "crear cada contenedor en la app con su BL, proveedor y fechas" },
   linea: { min: 0.5, label: "Líneas de factura cargadas a contenedores", how: "digitar cada producto de la factura del proveedor" },
   piloto: { min: 8, label: "Acciones del piloto automático", how: "revisar existencias, cotizaciones, clientes, despachos y pagos, y hacer el seguimiento (órdenes de compra, tareas, avisos)" },
   revision: { min: 20, label: "Revisiones de la noche con hallazgos", how: "revisar a mano ventas, descuentos, pagos y ajustes del día" },
@@ -30,7 +31,7 @@ export type WorkKind = keyof typeof MINUTES;
 const CHANGE_LABEL: Record<string, string> = {
   pedido: "Pedidos", cotizacion: "Cotizaciones", convertir_cotizacion: "Cotizaciones convertidas en pedido", pago: "Pagos registrados", abono_proveedor: "Abonos a proveedores", pagos_extracto: "Pagos registrados desde el extracto", comprobante: "Comprobantes adjuntados", despacho: "Despachos",
   entrada: "Entradas de mercancía", ajuste: "Ajustes de inventario", traslado: "Traslados entre bodegas", cliente: "Clientes", producto: "Productos", precio: "Precios",
-  devolucion: "Devoluciones", ubicacion: "Ubicaciones en bodega", guardar_documento: "Documentos guardados en contenedores", lineas_contenedor: "Facturas cargadas a contenedores",
+  devolucion: "Devoluciones", ubicacion: "Ubicaciones en bodega", guardar_documento: "Documentos guardados en contenedores", lineas_contenedor: "Facturas cargadas a contenedores", contenedores_lote: "Listas de contenedores creadas", actualizar_contenedores: "Contenedores actualizados desde la lista",
   contacto: "Llamadas y visitas registradas", recibir_oc: "Órdenes de compra recibidas", cierre_dia: "Cierres del día", contenedor: "Contenedores actualizados",
   anular_pedido: "Pedidos anulados", decidir_ajuste: "Ajustes aprobados o rechazados", revisar_devolucion: "Devoluciones revisadas", deshacer: "Correcciones",
 };
@@ -89,6 +90,11 @@ export async function valueReport(ym: string) {
     .from(assistantPending).where(and(eq(assistantPending.kind, "lineas_contenedor"), eq(assistantPending.status, "done"), eq(assistantPending.dryRun, false),
       gte(assistantPending.decidedAt, from), lt(assistantPending.decidedAt, to)));
 
+  // Containers Sofía created from the list, and their product lines (typed by hand otherwise).
+  const [{ boxes, boxLines }] = await db.execute<{ boxes: number; boxLines: number }>(sql`
+    select count(distinct s.id)::int as "boxes", count(l.id)::int as "boxLines" from shipments s left join shipment_lines l on l.shipment_id = s.id
+    where s.notes like '%Creado por Sofía desde la lista%' and s.created_at >= ${from.toISOString()}::timestamptz and s.created_at < ${to.toISOString()}::timestamptz`);
+
   const [{ acts }] = await db.select({ acts: sql<number>`count(*)::int` }).from(sofiaActions)
     .where(and(eq(sofiaActions.status, "done"), gte(sofiaActions.decidedAt, from), lt(sofiaActions.decidedAt, to)));
 
@@ -116,7 +122,7 @@ export async function valueReport(ym: string) {
   const changesTotal = a.changes.reduce((t, c) => t + c.n, 0);
   const work: { kind: WorkKind; count: number }[] = [
     { kind: "respuesta", count: a.replies }, { kind: "cambio", count: changesTotal }, { kind: "documento", count: a.docs }, { kind: "cobro", count: cobroMsgs },
-    { kind: "resumen", count: nOf(["resumen", "manual", "alerta"]) }, { kind: "aviso", count: nOf(["aviso"]) }, { kind: "archivo", count: files }, { kind: "linea", count: lines },
+    { kind: "resumen", count: nOf(["resumen", "manual", "alerta"]) }, { kind: "aviso", count: nOf(["aviso"]) }, { kind: "archivo", count: files }, { kind: "contenedor", count: Number(boxes) }, { kind: "linea", count: lines + Number(boxLines) },
     { kind: "piloto", count: acts }, { kind: "revision", count: nOf(["guardian"]) },
   ];
   const rows = work.map((w) => ({ ...w, ...MINUTES[w.kind], hours: (w.count * MINUTES[w.kind].min) / 60 }));

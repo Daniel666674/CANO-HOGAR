@@ -2,6 +2,7 @@
 // WhatsApp only lets a business write freely to someone who wrote in the last 24 hours. Outside that
 // window she sends the approved template ("Sofía tiene N novedades, responde *ver*") and keeps the full
 // text queued; it goes out as soon as the person answers.
+import { importNews } from "@/lib/shipment-batch";
 import { followUps } from "@/lib/crm";
 import { acceptedWaiting } from "@/lib/quotes";
 import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
@@ -169,7 +170,8 @@ export interface Built { body: string; keys: string[]; count: number; docs?: Doc
 /** The morning summary for one person. `count` is how many alerts it carries. */
 export async function buildDigest(u: NoticeUser, opts: { base?: string; now?: Date; cache?: Map<string, Alert[]>; noDocs?: boolean } = {}): Promise<Built> {
   const now = opts.now ?? new Date();
-  const [ayer, list, week] = await Promise.all([yesterday(u), alertsFor(u.role, opts.cache), isMonday(now) ? weekBlock(u, now) : Promise.resolve([])]);
+  const [ayer, list, week, imports] = await Promise.all([yesterday(u), alertsFor(u.role, opts.cache), isMonday(now) ? weekBlock(u, now) : Promise.resolve([]),
+    u.role === "admin" ? importNews(local(now)) : Promise.resolve([] as string[])]);
   const report = !opts.noDocs && u.role === "admin" && isReportDay(now) ? previousMonth(local(now)) : null;
   const bad = list.filter((a) => a.level === "bad");
   const warn = list.filter((a) => a.level === "warn");
@@ -181,6 +183,7 @@ export async function buildDigest(u: NoticeUser, opts: { base?: string; now?: Da
     parts.push("", title, ...xs.slice(0, MAX_LINES).map(line));
     left += Math.max(0, xs.length - MAX_LINES);
   };
+  if (imports.length) parts.push("", "*🚢 Importaciones*", ...imports.slice(0, MAX_LINES), ...(imports.length > MAX_LINES ? [`_y ${imports.length - MAX_LINES} más en la app_`] : []));
   block("*🔴 Urgente*", bad);
   block("*🟡 Para hoy*", warn);
   if (left) parts.push(`_y ${plural(left, "aviso más", "avisos más")} en la app_`);
@@ -192,7 +195,7 @@ export async function buildDigest(u: NoticeUser, opts: { base?: string; now?: Da
   // The week and the monthly report are news by themselves: they count, so they go out even on a quiet morning.
   return {
     body: parts.join("\n"), keys: list.filter(isUrgent).map(alertKey),
-    count: bad.length + warn.length + (week.length ? 1 : 0) + (report ? 1 : 0),
+    count: bad.length + warn.length + (week.length ? 1 : 0) + (report ? 1 : 0) + (imports.length ? 1 : 0),
     docs: report ? [{ kind: "informe_mes", ym: report }, { kind: "valor_sofia", ym: report }] : undefined,
   };
 }

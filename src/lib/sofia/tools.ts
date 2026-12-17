@@ -26,13 +26,15 @@ import { CAMERA_TOOLS } from "@/lib/sofia/camera-tools";
 import { PILOT_TOOLS } from "@/lib/sofia/autopilot";
 import { CASH_TOOLS } from "@/lib/sofia/cash";
 import { STATEMENT_EXEC, STATEMENT_TOOLS } from "@/lib/sofia/statement";
+import { SHIPMENT_EXEC, SHIPMENT_TOOLS } from "@/lib/sofia/shipment-tools";
+import { incoming } from "@/lib/shipment-batch";
 import { GUARDIAN_TOOLS } from "@/lib/sofia/guardian";
 export { ToolError, type SofiaUser, type ToolCtx, type Outgoing, type Attachment } from "@/lib/sofia/toolkit";
 
 const BASE: ToolDef[] = [
   {
     name: "buscar_productos",
-    description: "Busca productos por nombre, referencia (SKU) o código de barras. Devuelve id, existencias por bodega, ubicación (estantería) y presentaciones (bultos, cajas). Úsala antes de cualquier movimiento para obtener el producto_id. Si hay varios parecidos, pregunta cuál.",
+    description: "Busca productos por nombre, referencia (SKU) o código de barras. Devuelve id, existencias por bodega, ubicación (estantería), presentaciones (bultos, cajas) y lo que viene en camino en contenedores (en_camino, con la fecha estimada). Si preguntan por algo agotado o «¿cuándo llega?», menciona lo que viene en camino. Úsala antes de cualquier movimiento para obtener el producto_id. Si hay varios parecidos, pregunta cuál.",
     schema: obj({ texto: str("Palabras del nombre, SKU o código. Ej: 'cobija burbuja', 'CB-200'") }),
     allowed: () => true,
     async run({ texto }, { user }) {
@@ -54,6 +56,7 @@ const BASE: ToolDef[] = [
         .from(stockMovements).where(inArray(stockMovements.productId, ids)).groupBy(stockMovements.productId, stockMovements.locationId);
       const bins = await db.execute<{ product_id: number; location_id: number; bin: string }>(sql`select product_id, location_id, bin from product_bins where product_id in ${ids}`);
       const pk = await db.select().from(productPacks).where(and(inArray(productPacks.productId, ids), eq(productPacks.active, true)));
+      const coming = await incoming(ids);
       return {
         resultados: rows.map((p) => ({
           producto_id: p.id, sku: p.sku, nombre: p.name, unidad: p.unit,
@@ -64,6 +67,8 @@ const BASE: ToolDef[] = [
           })),
           total: round3(stock.filter((s) => s.productId === p.id).reduce((a, s) => a + s.q, 0)),
           minimo: p.reorderPoint,
+          // Stock on its way: what is coming in open containers, soonest first.
+          ...(coming.get(p.id)?.length ? { en_camino: coming.get(p.id)!.map((c) => ({ contenedor: c.container, cantidad: c.qty, llega: c.status === "port" ? "ya en puerto" : c.eta ?? "sin fecha estimada" })) } : {}),
           ...(seesPrices(user) ? { precio: money(p.priceCents) } : {}),
           ...(isAdmin(user) ? { costo: money(p.costCents) } : {}),
         })),
@@ -291,7 +296,7 @@ const BASE: ToolDef[] = [
   },
 ];
 
-const TOOLS: ToolDef[] = [...BASE, ...OPS, ...DOC_TOOLS, ...INVOICE_TOOLS, ...PAY_TOOLS, ...WATCH_TOOLS, ...CAMERA_TOOLS, ...PILOT_TOOLS, ...CASH_TOOLS, ...STATEMENT_TOOLS, ...GUARDIAN_TOOLS];
+const TOOLS: ToolDef[] = [...BASE, ...OPS, ...DOC_TOOLS, ...INVOICE_TOOLS, ...PAY_TOOLS, ...WATCH_TOOLS, ...CAMERA_TOOLS, ...PILOT_TOOLS, ...CASH_TOOLS, ...STATEMENT_TOOLS, ...GUARDIAN_TOOLS, ...SHIPMENT_TOOLS];
 
 /** The tool definitions this user may use, in the API's format. The last one carries the cache breakpoint. */
 const isChange = (name: string) => name.startsWith("proponer_");
@@ -340,7 +345,7 @@ export async function executePending(p: PendingRow, user: SofiaUser, allowChange
   if (!allowMoney && MONEY_KINDS.includes(p.kind)) return finish("failed", "Los pagos y precios por WhatsApp están desactivados en este momento: no se guardó nada.");
   if (p.dryRun) return finish("done", `Modo ensayo: no se guardó nada. Habría quedado: ${p.summary}`);
   try {
-    const op = OPS_EXEC[p.kind] ?? DOC_EXEC[p.kind] ?? INVOICE_EXEC[p.kind] ?? PAY_EXEC[p.kind] ?? STATEMENT_EXEC[p.kind];
+    const op = OPS_EXEC[p.kind] ?? DOC_EXEC[p.kind] ?? INVOICE_EXEC[p.kind] ?? PAY_EXEC[p.kind] ?? STATEMENT_EXEC[p.kind] ?? SHIPMENT_EXEC[p.kind];
     if (op) return finish("done", await op(d, user, p.summary));
     if (p.kind !== "deshacer" && !isWh(user)) throw new ToolError("Tu rol ya no registra movimientos.");
     if (p.kind === "entrada") {
