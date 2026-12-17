@@ -50,12 +50,12 @@ export interface Resolved { productId: number; qty: number; pack: { id: number; 
 export async function resolveCode(code: string): Promise<Resolved | null> {
   const c = code.trim();
   if (!c) return null;
-  const [p] = await db.select({ id: products.id }).from(products).where(eq(products.barcode, c)).limit(1);
-  if (p) return { productId: p.id, qty: 1, pack: null };
+  const [p] = await db.select({ id: products.id, to: products.mergedInto }).from(products).where(eq(products.barcode, c)).limit(1);
+  if (p) return { productId: p.to ?? p.id, qty: 1, pack: null };
   const [k] = await db.select().from(productPacks).where(and(eq(productPacks.barcode, c), eq(productPacks.active, true))).limit(1);
   if (k) return { productId: k.productId, qty: round3(k.qty), pack: { id: k.id, name: k.name, qty: round3(k.qty) } };
-  const [s] = await db.select({ id: products.id }).from(products).where(sql`lower(${products.sku}) = lower(${c})`).limit(1);
-  if (s) return { productId: s.id, qty: 1, pack: null };
+  const [s] = await db.select({ id: products.id, to: products.mergedInto }).from(products).where(sql`lower(${products.sku}) = lower(${c})`).limit(1);
+  if (s) return { productId: s.to ?? s.id, qty: 1, pack: null };
   return null;
 }
 

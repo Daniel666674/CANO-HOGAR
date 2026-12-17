@@ -115,6 +115,9 @@ export const products = pgTable("products", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   weightKg: numeric("weight_kg", { precision: 10, scale: 3, mode: "number" }),   // per unit
   volumeM3: numeric("volume_m3", { precision: 12, scale: 5, mode: "number" }),   // per unit
+  // Unified into another product (e.g. the colors of one fabric): inactive, and its old codes lead to that product.
+  mergedInto: integer("merged_into").references((): AnyPgColumn => products.id),
+  mergedAt: timestamp("merged_at"),
 });
 
 /** Where a product sits inside each warehouse (aisle, shelf, level): "A-03-2". */

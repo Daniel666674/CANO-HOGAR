@@ -44,6 +44,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
         {isWarehouse(me) && <Link className="btn" href="/products/new">Nuevo producto</Link>}
         {fin && <Link className="btn ghost" href="/products/import">Importar CSV</Link>}
         {fin && <a className="btn ghost" href="/api/export/products">Exportar</a>}
+        {me.role === "admin" && <Link className="btn ghost" href="/products/unificar">Unificar</Link>}
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
 

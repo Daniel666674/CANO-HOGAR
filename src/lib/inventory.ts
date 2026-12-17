@@ -203,9 +203,9 @@ export async function getProduct(id: number) {
 export async function findByCode(code: string) {
   const c = code.trim();
   if (!c) return null;
-  const [row] = await db.select({ id: products.id }).from(products)
+  const [row] = await db.select({ id: products.id, to: products.mergedInto }).from(products)
     .where(or(eq(products.barcode, c), sql`lower(${products.sku}) = lower(${c})`)).limit(1);
-  if (row) return row.id;
+  if (row) return row.to ?? row.id; // a product unified into another leads to the one that stayed
   const [pack] = await db.execute<{ product_id: number }>(sql`select product_id from product_packs where barcode = ${c} limit 1`);
   return pack?.product_id ?? null;
 }

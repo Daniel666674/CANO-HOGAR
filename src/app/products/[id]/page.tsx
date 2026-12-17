@@ -1,3 +1,4 @@
+import { current } from "@/lib/merge-products";
 import { nextInternalBarcode } from "@/lib/internal-barcode";
 import { addPack, assertCodeFree, packLabel, packsOf, PACK_NAMES, setPackActive } from "@/lib/codes";
 import { allowsDecimals } from "@/lib/units";
@@ -117,6 +118,8 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const [{ id: rawId }, sp] = await Promise.all([params, searchParams]);
   const id = Number(rawId);
   if (!Number.isInteger(id)) notFound();
+  const to = await current(id);
+  if (to !== id) redirect(`/products/${to}`);
   const p = await getProduct(id);
   if (!p) notFound();
   const fin = seesFinance(me), prices = seesPrices(me), wh = isWarehouse(me);
