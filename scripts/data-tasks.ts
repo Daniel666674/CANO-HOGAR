@@ -5,6 +5,7 @@ import { db, sql as pg } from "../src/db";
 import { dataTasks, loginEvents, productPacks, products, users } from "../src/db/schema";
 import { nextInternalBarcode } from "../src/lib/internal-barcode";
 import { defaultLocationId, recordMovement } from "../src/lib/inventory";
+import { repairEmbosada } from "./repair-embosada";
 
 type Task = { name: string; run: () => Promise<string> };
 
@@ -53,6 +54,19 @@ const TASKS: Task[] = [
   {
     // READ ONLY: how the «tela embosada» products stand after the unifications, to repair them exactly.
     name: "2026-12-diag-embosada-1",
+    async run() { try { return await diag(); } catch (e) { return `diagnóstico falló: ${(e as Error).message}`; } },
+  },
+  {
+    // The owner wants exactly two products, in rolls and without colors: «Tela embosada 1 cm» and «Tela embosada 2 cm».
+    name: "2026-12-embosada-1cm-2cm",
+    async run() {
+      const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.role, "admin")).orderBy(asc(users.id)).limit(1);
+      try { return await repairEmbosada({ sku: "TELA-EMBOSADA", rolloSku: "TELA-EMBOSADA-ROLLO", userId: admin?.id ?? null }); }
+      catch (e) { return `NO SE HIZO NADA (error): ${(e as Error).message}`; }
+    },
+  },
+  {
+    name: "2026-12-diag-embosada-2",
     async run() { try { return await diag(); } catch (e) { return `diagnóstico falló: ${(e as Error).message}`; } },
   },
 ];
