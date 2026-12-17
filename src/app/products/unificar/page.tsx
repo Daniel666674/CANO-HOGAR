@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/lib/session";
-import { history, productsByCodes, suggestions, unifyAsNew } from "@/lib/merge-products";
+import { history, productsByCodes, separate, suggestions, undoable, undoMerge, unifyAsNew } from "@/lib/merge-products";
+import { listLocations } from "@/lib/inventory";
 import { InventoryError } from "@/lib/errors";
 import { getAllSettings, saveSettings } from "@/lib/settings";
 import { parseAmount } from "@/lib/csv";
@@ -65,6 +66,29 @@ async function unifyManual(formData: FormData) {
   }
 }
 
+/** Undoes a recorded unification exactly. */
+async function undo(formData: FormData) {
+  "use server";
+  const me = await requireAdmin();
+  try {
+    const r = await undoMerge(Number(formData.get("merge")), me.id);
+    go(back(formData), "ok", `Listo: se deshizo la unificación. ${r.restored} productos volvieron con su SKU, código de barras, stock e historial.`);
+  } catch (e) { if (e instanceof InventoryError) go(back(formData), "error", e.message); throw e; }
+}
+
+/** Separates the old products of a unification made before the record existed, with the stock each one has. */
+async function split(formData: FormData) {
+  "use server";
+  const me = await requireAdmin();
+  const ids = formData.getAll("p").map(Number).filter(Boolean);
+  const parts = ids.map((id) => ({ productId: id, qty: parseAmount(String(formData.get(`q${id}`) ?? "0")) || 0 }));
+  if (parts.some((p) => p.qty < 0)) go(back(formData), "error", "Las cantidades no pueden ser negativas.");
+  try {
+    const r = await separate({ targetId: Number(formData.get("target")), parts, locationId: Number(formData.get("loc")), userId: me.id });
+    go(back(formData), "ok", `Listo: ${r.restored} productos volvieron a estar separados, con ${fmtQty(r.moved)} en stock entre todos.`);
+  } catch (e) { if (e instanceof InventoryError) go(back(formData), "error", e.message); throw e; }
+}
+
 async function saveIgnore(formData: FormData) {
   "use server";
   const me = await requireAdmin();
@@ -78,7 +102,8 @@ export default async function UnifyPage({ searchParams }: { searchParams: SP }) 
   const all = one(sp.all) === "1";
   const q = (one(sp.q) ?? "").slice(0, 60);
   const s = await getAllSettings();
-  const [groups, past] = await Promise.all([suggestions({ fabrics: !all, ignore: s.merge_ignore_words, q }), history(20)]);
+  const [groups, past, locs] = await Promise.all([suggestions({ fabrics: !all, ignore: s.merge_ignore_words, q }), history(20), listLocations()]);
+  const exact = await undoable(past.map((h) => h.id));
   const hidden = (
     <>
       <input type="hidden" name="all" value={all ? "1" : "0"} />
@@ -125,9 +150,10 @@ export default async function UnifyPage({ searchParams }: { searchParams: SP }) 
           {groups.map((g, i) => (
             <div className="card" key={g.key}>
               <h2 style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <input type="checkbox" name={`g${i}_on`} value="1" defaultChecked aria-label={`Unificar ${g.name}`} />
+                <input type="checkbox" name={`g${i}_on`} value="1" defaultChecked={!g.warn} aria-label={`Unificar ${g.name}`} />
                 {g.name} <span className="muted small">· {g.members.filter((m) => m.ok).length} productos · {fmtQty(g.qty)} {unitShort(g.unit)} · costo promedio {money(g.costCents)}</span>
               </h2>
+              {g.warn && <div className="flash error">{g.warn} Por eso este grupo viene sin marcar.</div>}
               <div className="table-wrap">
                 <table>
                   <thead><tr><th>Unir</th><th>Producto</th><th>SKU</th><th className="num">Stock</th><th className="num">Costo</th><th className="num">Precio</th></tr></thead>
@@ -174,18 +200,46 @@ export default async function UnifyPage({ searchParams }: { searchParams: SP }) 
       {past.length > 0 && (
         <div className="card">
           <h2>Ya unificados</h2>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Producto</th><th>Reúne</th><th>Fecha</th></tr></thead>
-              <tbody>{past.map((h) => (
-                <tr key={h.id}>
-                  <td><Link href={`/products/${h.id}`}>{h.name}</Link><div className="small muted">{h.sku}</div></td>
-                  <td className="small">{h.old.map((o) => `${o.name} (${o.sku})`).join(" · ")}</td>
-                  <td className="small">{h.at ? dateTime(h.at) : ""}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
+          <p className="muted small">Si una unificación quedó mal, aquí se devuelve. «Deshacer» la revierte exacta (stock, historial, pedidos, precios). Las hechas antes de que existiera el registro se «Separan»: cada producto vuelve con su SKU y código de barras, y le pasas el stock que tiene hoy.</p>
+          {past.map((h) => {
+            const mid = exact.get(h.id);
+            const last = h.old.reduce<number>((t, o) => Math.max(t, o.at ? new Date(o.at).getTime() : 0), 0);
+            return (
+              <div key={h.id} style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
+                <div style={{ display: "flex", gap: 12, alignItems: "baseline", flexWrap: "wrap" }}>
+                  <b><Link href={`/products/${h.id}`}>{h.name}</Link></b><span className="small muted">{h.sku} · {h.at ? dateTime(h.at) : ""}</span>
+                  {mid && (
+                    <form action={undo} style={{ marginLeft: "auto" }}>
+                      {hidden}<input type="hidden" name="merge" value={mid} />
+                      <button className="ghost sm">Deshacer esta unificación</button>
+                    </form>
+                  )}
+                </div>
+                <div className="small">Reúne: {h.old.map((o) => `${o.name} (${o.sku})`).join(" · ")}</div>
+                {!mid && (
+                  <details className="edit">
+                    <summary className="small">Separar</summary>
+                    <form action={split} className="fields">
+                      {hidden}<input type="hidden" name="target" value={h.id} />
+                      <div style={{ gridColumn: "1 / -1" }} className="table-wrap"><table>
+                        <thead><tr><th>Separar</th><th>Producto</th><th className="num">Stock que tiene hoy</th></tr></thead>
+                        <tbody>{h.old.map((o) => (
+                          <tr key={o.id}>
+                            <td><input type="checkbox" name="p" value={o.id} defaultChecked={!!o.at && Math.abs(new Date(o.at).getTime() - last) < 120_000} aria-label={`Separar ${o.name}`} /></td>
+                            <td>{o.name}<div className="small muted">{o.sku}{o.at ? ` · unificado ${dateTime(o.at)}` : ""}</div></td>
+                            <td className="num"><input name={`q${o.id}`} inputMode="decimal" defaultValue="0" style={{ maxWidth: 110 }} /></td>
+                          </tr>
+                        ))}</tbody>
+                      </table></div>
+                      <label>Bodega donde está ese stock<select name="loc">{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+                      <p className="muted small" style={{ gridColumn: "1 / -1" }}>Vienen marcados los de la última unificación. El stock que escribas sale de «{h.name}» y entra a cada producto. El historial anterior queda en «{h.name}».</p>
+                      <div><button>Separar los marcados</button></div>
+                    </form>
+                  </details>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </>

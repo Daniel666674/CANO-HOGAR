@@ -171,6 +171,31 @@ export type ProductPack = typeof productPacks.$inferSelect;
 
 // Append-only ledger. Current stock = SUM(qty_change). Never update or delete rows;
 // fix mistakes with a new "adjustment" movement.
+/**
+ * Each unification of products, so it can be undone exactly: what the product that stays was before, and every row
+ * that moved to it (product_merge_moves) with the product it came from.
+ */
+export const productMerges = pgTable("product_merges", {
+  id: serial("id").primaryKey(),
+  targetId: integer("target_id").notNull().references((): AnyPgColumn => products.id),
+  createdTarget: boolean("created_target").notNull().default(false), // the unified product was made by this unification
+  sourceIds: integer("source_ids").array().notNull(),
+  before: jsonb("before").notNull(), // the target's name, cost and reorder point before
+  userId: integer("user_id").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  undoneAt: timestamp("undone_at"),
+  undoneBy: integer("undone_by").references(() => users.id),
+});
+
+export const productMergeMoves = pgTable("product_merge_moves", {
+  id: serial("id").primaryKey(),
+  mergeId: integer("merge_id").notNull().references(() => productMerges.id),
+  tbl: text("tbl").notNull(),         // table, or a special action: po_sum, deleted
+  rowId: integer("row_id").notNull(), // the row (price lists: the list id)
+  fromProductId: integer("from_product_id").notNull(),
+  data: jsonb("data"),                // what is needed to put it back (a summed or deleted row)
+}, (t) => [index("product_merge_moves_merge_idx").on(t.mergeId)]);
+
 export const stockMovements = pgTable(
   "stock_movements",
   {
