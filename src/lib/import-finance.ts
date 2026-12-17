@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { importCosts, importPayments, moneyAccounts, products, shipmentLines, shipments, stockMovements, suppliers, users } from "@/db/schema";
 import { InventoryError, costTag } from "@/lib/inventory";
 import { todayISO } from "@/lib/format";
+import { applyAdvances } from "@/lib/supplier-payments";
 import {
   COST_CONCEPTS, agingBucket, conceptLabel, costShipment, isConcept, itemStatus, splitDeposit,
   type CostItem, type CostPayment, type Currency, type ItemStatus,
@@ -44,6 +45,7 @@ export async function addCost(c: NewCost) {
     amountCents: Math.round(c.amountCents), fxRate: c.currency === "USD" ? c.fxRate ?? null : null, dueOn: opt(c.dueOn),
     inCost: c.inCost ?? COST_CONCEPTS[c.concept as keyof typeof COST_CONCEPTS].inCost, createdBy: c.userId,
   }).returning({ id: importCosts.id });
+  await applyAdvances(c.supplierId || (await shipmentOf(c.shipmentId)).supplierId, c.currency); // an advance already paid to this supplier pays it
   return row.id;
 }
 
@@ -85,6 +87,10 @@ export async function updateCost(id: number, f: { dueOn?: string | null; fxRate?
     ...(f.description !== undefined ? { description: opt(f.description) } : {}), ...(f.supplierId !== undefined ? { supplierId: f.supplierId || null } : {}),
     ...(f.amountCents != null ? { amountCents: Math.round(f.amountCents) } : {}),
   }).where(eq(importCosts.id, id));
+  if (f.amountCents != null || f.supplierId !== undefined) {
+    const sup = f.supplierId !== undefined ? f.supplierId : c.supplierId;
+    await applyAdvances(sup || (await shipmentOf(c.shipmentId)).supplierId, c.currency as Currency);
+  }
 }
 
 async function paidOf(costId: number) {
@@ -136,6 +142,7 @@ export async function addPayment(p: {
 export async function voidPayment(id: number, userId: number) {
   const [p] = await db.select().from(importPayments).where(eq(importPayments.id, id));
   if (!p || p.voidedAt) throw new InventoryError("Abono no encontrado.");
+  if (p.supplierPaymentId) throw new InventoryError("Este abono salió de una transferencia al proveedor: anula la transferencia completa en Cuentas por pagar.");
   await db.update(importPayments).set({ voidedAt: new Date(), voidedBy: userId }).where(eq(importPayments.id, id));
 }
 
@@ -246,6 +253,8 @@ export async function recentPayments(limit = 30, supplierId?: number) {
     id: importPayments.id, paidOn: importPayments.paidOn, amountCents: importPayments.amountCents, fxRate: importPayments.fxRate, copCents: importPayments.copCents,
     reference: importPayments.reference, currency: importCosts.currency, concept: importCosts.concept, description: importCosts.description,
     container: shipments.container, shipmentId: shipments.id, supplier: suppliers.name, account: moneyAccounts.name,
+    supplierPaymentId: importPayments.supplierPaymentId,
+    proofId: sql<number | null>`(select sp.proof_id from supplier_payments sp where sp.id = "import_payments"."supplier_payment_id")`,
   }).from(importPayments)
     .innerJoin(importCosts, eq(importCosts.id, importPayments.costId))
     .innerJoin(shipments, eq(shipments.id, importCosts.shipmentId))

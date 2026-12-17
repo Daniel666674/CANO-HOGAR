@@ -10,7 +10,7 @@ import { customers, moneyAccounts, orders, products, purchaseOrders, suppliers }
 import { InventoryError } from "@/lib/inventory";
 import { approveAdjustment, listAdjustmentRequests, rejectAdjustment, ADJUST_REASONS } from "@/lib/control";
 import { countsWaiting } from "@/lib/counts";
-import { cancelOrder, createOrder, dispatchOrder, getOrder, orderLabel, ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, registerPayment, remisionLabel } from "@/lib/sales";
+import { cancelOrder, createOrder, dispatchOrder, getOrder, orderLabel, ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, registerPaymentTx, remisionLabel } from "@/lib/sales";
 import { getPurchaseOrder, poLabel, receivePurchaseOrder } from "@/lib/purchase-orders";
 import { closeDay, decideReturn, getClose, listReturns, registerReturn, returnLabel, setBin } from "@/lib/warehouse";
 import { markArrived, updateShipment } from "@/lib/imports";
@@ -18,6 +18,8 @@ import { monthPace } from "@/lib/home";
 import { convertQuote, createQuote, getQuote, listQuotes, QUOTE_LABEL, quoteLabel, quoteUrl } from "@/lib/quotes";
 import { ACTIVITY_KINDS, followUps, logActivity, portfolio } from "@/lib/crm";
 import { getAllSettings } from "@/lib/settings";
+import { saveProofTx } from "@/lib/supplier-payments";
+import { fetchProof, proofFile } from "@/lib/sofia/pay-tools";
 import { money, todayISO } from "@/lib/format";
 import { UNITS, round3, unitShort } from "@/lib/units";
 import {
@@ -62,8 +64,8 @@ export async function orderFor(u: SofiaUser, id: number) {
   return o;
 }
 
-export const MONEY_TOOLS = ["proponer_pago", "proponer_precio"];
-export const MONEY_KINDS = ["pago", "precio"];
+export const MONEY_TOOLS = ["proponer_pago", "proponer_precio", "proponer_abono_proveedor", "proponer_adjuntar_comprobante"];
+export const MONEY_KINDS = ["pago", "precio", "abono_proveedor", "comprobante"];
 
 export const OPS: ToolDef[] = [
   /* ─────────── Lookups ─────────── */
@@ -330,12 +332,13 @@ export const OPS: ToolDef[] = [
   },
   {
     name: "proponer_pago",
-    description: "Prepara el REGISTRO de un pago de un cliente (abona a sus remisiones más viejas, o primero a la que indiquen). Solo administradores. NO guarda hasta confirmar.",
+    description: "Prepara el REGISTRO de un pago de un cliente (abona a sus remisiones más viejas, o primero a la que indiquen), con la foto o PDF del comprobante si la mandaron (comprobante = número en «Archivos que te mandó»). Solo administradores. NO guarda hasta confirmar.",
     schema: obj({
       cliente_id: int("id de buscar_clientes"), valor: num("Valor en pesos"), fecha: str("AAAA-MM-DD; vacío = hoy"),
       metodo: enm(Object.keys(PAYMENT_METHOD_LABEL)), cuenta_id: int("id de cuentas_de_dinero; 0 = sin cuenta"),
       referencia: str("Número de la transferencia o consignación; vacío si no hay"), pedido_remision: str("Pedido (PED-…) cuya remisión se paga primero; vacío = las más viejas"),
-    }),
+      comprobante: int("Número del archivo con la foto o PDF del comprobante; 0 = sin comprobante"),
+    }, ["cliente_id", "valor", "fecha", "metodo", "cuenta_id", "referencia", "pedido_remision"]),
     allowed: isAdmin,
     async run(i, ctx) {
       if (!isAdmin(ctx.user)) throw new ToolError("Solo los administradores registran pagos.");
@@ -357,8 +360,11 @@ export const OPS: ToolDef[] = [
         const [o] = await db.select({ c: orders.customerId, s: orders.status }).from(orders).where(eq(orders.id, oid));
         if (!o || o.c !== c.id || o.s !== "dispatched") throw new ToolError("Ese pedido no es de este cliente o no está despachado.");
       }
-      return propose(ctx, "pago", { customerId: c.id, amountCents: cents, receivedOn: on, method, accountId: acc, reference: txt(i.referencia, 60), orderId: oid },
-        `Pago de ${c.name}: ${money(cents)} por ${PAYMENT_METHOD_LABEL[method].toLowerCase()}${accName ? ` a ${accName}` : ""} el ${on}${oid ? ` · primero a ${orderLabel(oid)}` : ""}`);
+      const n = Number(i.comprobante) || 0;
+      const f = n ? proofFile(ctx, n) : null;
+      return propose(ctx, "pago", { customerId: c.id, amountCents: cents, receivedOn: on, method, accountId: acc, reference: txt(i.referencia, 60), orderId: oid,
+        proof: f ? { mediaId: f.mediaId, name: `Pago ${c.name} ${on}` } : null },
+        `Pago de ${c.name}: ${money(cents)} por ${PAYMENT_METHOD_LABEL[method].toLowerCase()}${accName ? ` a ${accName}` : ""} el ${on}${oid ? ` · primero a ${orderLabel(oid)}` : ""} · ${f ? `comprobante: ${f.label}` : "sin comprobante"}`);
     },
   },
   {
@@ -579,9 +585,13 @@ export const OPS_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser,
   },
   async pago(d, u, summary) {
     if (!isAdmin(u)) throw new ToolError("Solo los administradores registran pagos.");
-    await registerPayment({ customerId: Number(d.customerId), amountCents: Number(d.amountCents), receivedOn: String(d.receivedOn), method: d.method as keyof typeof PAYMENT_METHOD_LABEL,
-      accountId: (d.accountId as number) ?? null, reference: (d.reference as string) ?? null, note: "Registrado por WhatsApp (Sofía)", orderId: (d.orderId as number) ?? null, userId: u.id });
-    return OK(summary);
+    const proof = d.proof ? await fetchProof(d.proof as { mediaId: string; name: string | null }) : null;
+    await db.transaction(async (tx) => {
+      const proofId = proof ? await saveProofTx(tx, { ...proof, userId: u.id }) : null;
+      await registerPaymentTx(tx, { customerId: Number(d.customerId), amountCents: Number(d.amountCents), receivedOn: String(d.receivedOn), method: d.method as keyof typeof PAYMENT_METHOD_LABEL,
+        accountId: (d.accountId as number) ?? null, reference: (d.reference as string) ?? null, note: "Registrado por WhatsApp (Sofía)", orderId: (d.orderId as number) ?? null, userId: u.id, proofId });
+    });
+    return OK(summary.replace(/ · comprobante: .*$/, " 📎 con comprobante").replace(/ · sin comprobante$/, ""));
   },
   async cliente(d, u, summary) {
     if (u.role === "bodega") throw new ToolError("Tu rol no crea clientes.");

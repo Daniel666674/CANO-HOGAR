@@ -370,6 +370,7 @@ export const payments = pgTable("payments", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   voidedAt: timestamp("voided_at"),
   voidedBy: integer("voided_by").references(() => users.id),
+  proofId: integer("proof_id").references((): AnyPgColumn => paymentProofs.id), // the transfer receipt (photo or PDF)
 }, (t) => [index("payments_customer_idx").on(t.customerId), check("payment_positive", sql`${t.amountCents} > 0`)]);
 
 // Which order each payment pays. A payment's unallocated remainder is the customer's credit.
@@ -490,7 +491,41 @@ export const importPayments = pgTable("import_payments", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   voidedAt: timestamp("voided_at"),
   voidedBy: integer("voided_by").references(() => users.id),
-}, (t) => [index("import_payments_cost_idx").on(t.costId), check("import_payment_positive", sql`${t.amountCents} > 0`)]);
+  supplierPaymentId: integer("supplier_payment_id").references((): AnyPgColumn => supplierPayments.id), // the transfer it came from, when one transfer paid several items
+}, (t) => [index("import_payments_cost_idx").on(t.costId), index("import_payments_sp_idx").on(t.supplierPaymentId), check("import_payment_positive", sql`${t.amountCents} > 0`)]);
+
+// The proof of a payment (bank transfer screenshot, consignment slip, SWIFT PDF), for customer and supplier payments.
+export const paymentProofs = pgTable("payment_proofs", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  bytes: integer("bytes").notNull(),
+  data: bytea("data").notNull(),
+  source: text("source").notNull().default("app"), // app | whatsapp
+  waMediaId: text("wa_media_id"), // so Sofía does not offer the same file again
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [index("payment_proofs_media_idx").on(t.waMediaId)]);
+
+// One transfer to a supplier. It pays its open items (import_payments point here); what is left over is an
+// advance (anticipo) that pays the supplier's next items in the same currency as they are registered.
+export const supplierPayments = pgTable("supplier_payments", {
+  id: serial("id").primaryKey(),
+  supplierId: integer("supplier_id").notNull().references(() => suppliers.id),
+  currency: text("currency").notNull(), // USD | COP
+  amountCents: cents("amount_cents").notNull(),
+  fxRate: numeric("fx_rate", { precision: 10, scale: 2, mode: "number" }), // TRM paid (USD only)
+  paidOn: date("paid_on", { mode: "string" }).notNull(),
+  accountId: integer("account_id").references(() => moneyAccounts.id),
+  reference: text("reference"),
+  note: text("note"),
+  proofId: integer("proof_id").references(() => paymentProofs.id),
+  createdBy: integer("created_by").references(() => users.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  voidedAt: timestamp("voided_at"),
+  voidedBy: integer("voided_by").references(() => users.id),
+}, (t) => [index("supplier_payments_supplier_idx").on(t.supplierId), check("supplier_payment_positive", sql`${t.amountCents} > 0`),
+  check("supplier_payment_currency", sql`${t.currency} in ('USD','COP')`)]);
 
 /* ───────────── Bank reconciliation (step 3) ───────────── */
 

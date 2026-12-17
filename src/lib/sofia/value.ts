@@ -26,7 +26,7 @@ export const MINUTES = {
 export type WorkKind = keyof typeof MINUTES;
 
 const CHANGE_LABEL: Record<string, string> = {
-  pedido: "Pedidos", cotizacion: "Cotizaciones", convertir_cotizacion: "Cotizaciones convertidas en pedido", pago: "Pagos registrados", despacho: "Despachos",
+  pedido: "Pedidos", cotizacion: "Cotizaciones", convertir_cotizacion: "Cotizaciones convertidas en pedido", pago: "Pagos registrados", abono_proveedor: "Abonos a proveedores", comprobante: "Comprobantes adjuntados", despacho: "Despachos",
   entrada: "Entradas de mercancía", ajuste: "Ajustes de inventario", traslado: "Traslados entre bodegas", cliente: "Clientes", producto: "Productos", precio: "Precios",
   devolucion: "Devoluciones", ubicacion: "Ubicaciones en bodega", guardar_documento: "Documentos guardados en contenedores", lineas_contenedor: "Facturas cargadas a contenedores",
   contacto: "Llamadas y visitas registradas", recibir_oc: "Órdenes de compra recibidas", cierre_dia: "Cierres del día", contenedor: "Contenedores actualizados",
@@ -35,7 +35,7 @@ const CHANGE_LABEL: Record<string, string> = {
 const QUERY_GROUP: Record<string, string> = {
   buscar_productos: "Existencias y productos", ultimos_movimientos: "Existencias y productos", listar_bodegas: "Existencias y productos",
   pedidos: "Pedidos y despachos", ver_pedido: "Pedidos y despachos", pendientes_del_dia: "Pendientes del día", cotizaciones: "Cotizaciones",
-  cartera: "Cartera y cobros", seguimiento_clientes: "Clientes", buscar_clientes: "Clientes", cuentas_de_dinero: "Caja y bancos",
+  cartera: "Cartera y cobros", seguimiento_clientes: "Clientes", buscar_clientes: "Clientes", cuentas_de_dinero: "Caja y bancos", cuentas_por_pagar: "Cuentas por pagar", pagos_registrados: "Cuentas por pagar",
   ventas_del_mes: "Ventas", ventas_periodo: "Ventas", importaciones: "Importaciones", documentos_contenedor: "Importaciones", leer_archivo: "Importaciones",
   ordenes_de_compra: "Compras", aprobaciones_pendientes: "Aprobaciones", devoluciones_pendientes: "Devoluciones", mis_avisos: "Recordatorios", ver_camara: "Cámaras", actividad_camaras: "Cámaras", estado_camaras: "Cámaras",
 };

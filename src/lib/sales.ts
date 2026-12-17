@@ -233,6 +233,7 @@ export async function applyCredit(tx: Tx, customerId: number) {
 export interface PaymentInput {
   customerId: number; amountCents: number; receivedOn: string; method: keyof typeof PAYMENT_METHOD_LABEL;
   accountId?: number | null; reference?: string | null; note?: string | null; orderId?: number | null; userId: number;
+  proofId?: number | null; // the receipt, saved first with saveProofTx
 }
 
 export function registerPayment(input: PaymentInput) {
@@ -249,7 +250,7 @@ export async function registerPaymentTx(tx: Tx, input: PaymentInput) {
     if (!c) throw new InventoryError("Cliente no encontrado.");
     const [p] = await tx.insert(payments).values({
       customerId: c.id, amountCents: Math.round(input.amountCents), receivedOn: input.receivedOn, method: input.method,
-      accountId: input.accountId || null, reference: input.reference || null, note: input.note || null, createdBy: input.userId,
+      accountId: input.accountId || null, reference: input.reference || null, note: input.note || null, createdBy: input.userId, proofId: input.proofId ?? null,
     }).returning({ id: payments.id });
     if (input.orderId) {
       // Pay the chosen remisión first; the rest goes to the oldest open ones.
@@ -414,7 +415,7 @@ export const listAccounts = (includeInactive = false) =>
 export async function listPayments(f: { customerId?: number; limit?: number; from?: string; to?: string } = {}) {
   return db.select({
     id: payments.id, receivedOn: payments.receivedOn, amountCents: payments.amountCents, method: payments.method,
-    reference: payments.reference, note: payments.note, voidedAt: payments.voidedAt, createdAt: payments.createdAt,
+    reference: payments.reference, note: payments.note, voidedAt: payments.voidedAt, createdAt: payments.createdAt, proofId: payments.proofId,
     customerId: customers.id, customer: customers.name, account: moneyAccounts.name, recordedBy: users.name,
     applied: sql<number>`coalesce((select sum(a.amount_cents) from ${paymentAllocations} a where a.payment_id = ${payments.id}), 0)::float8`,
     applyTo: sql<string | null>`(select string_agg('REM-' || lpad(o.remision_number::text, 5, '0'), ', ' order by o.remision_number)

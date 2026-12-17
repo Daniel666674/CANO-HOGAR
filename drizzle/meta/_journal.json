@@ -211,6 +211,13 @@
       "when": 1797396467828,
       "tag": "0029_camaras",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797487231132,
+      "tag": "0030_comprobantes",
+      "breakpoints": true
     }
   ]
 }

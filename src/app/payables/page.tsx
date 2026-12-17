@@ -12,6 +12,7 @@ import { Empty, Flash, PageHead } from "@/components/ui";
 import { shortDate } from "@/components/sales-ui";
 import { DueBadge, PayStatePill, TrmStat } from "@/components/import-finance-ui";
 import { ensureTodayTrm } from "@/lib/trm";
+import { advancesBySupplier, listSupplierPayments, paySupplier, proofFromForm, voidSupplierPayment } from "@/lib/supplier-payments";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,32 @@ async function pay(f: FormData) {
   redirect(msg(back, "ok", "Abono registrado."));
 }
 
+async function transfer(f: FormData) {
+  "use server";
+  const me = await requireAdmin();
+  const back = String(f.get("back") || "/payables");
+  const currency = f.get("currency") === "COP" ? "COP" : "USD";
+  let text = "";
+  try {
+    const r = await paySupplier({
+      supplierId: Number(f.get("supplier")), currency, amountCents: Math.round((num(f.get("amount")) ?? 0) * 100), fxRate: currency === "USD" ? num(f.get("fx")) : null,
+      paidOn: String(f.get("paidOn") ?? ""), accountId: Number(f.get("accountId")) || null, reference: String(f.get("reference") ?? ""),
+      proof: await proofFromForm(f, `Abono ${String(f.get("paidOn") ?? "")}`), userId: me.id,
+    });
+    text = `Transferencia registrada${r.parts.length ? `: pagó ${r.parts.length} ${r.parts.length === 1 ? "obligación" : "obligaciones"}` : ""}${r.advance > 0 ? `${r.parts.length ? " y" : ":"} ${inCurrency(r.advance, currency)} quedan de anticipo` : ""}.`;
+  } catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
+  redirect(msg(back, "ok", text));
+}
+
+async function voidTransfer(f: FormData) {
+  "use server";
+  const me = await requireAdmin();
+  const back = String(f.get("back") || "/payables");
+  try { await voidSupplierPayment(Number(f.get("id")), me.id); }
+  catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
+  redirect(msg(back, "ok", "Transferencia anulada: lo que pagaba vuelve a quedar por pagar."));
+}
+
 /** Monday of the week of an ISO date. */
 const weekOf = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
@@ -39,7 +66,8 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const supplierId = Number(one(sp.p)) || undefined;
   const trm = await ensureTodayTrm(); // first, so automatic containers already carry today's TRM
-  const [{ rows }, sups, accounts, recent] = await Promise.all([payables({ supplierId }), listSuppliers(true), listAccounts(), recentPayments(15, supplierId)]);
+  const [{ rows }, sups, accounts, recent, transfers, advances] = await Promise.all([payables({ supplierId }), listSuppliers(true), listAccounts(), recentPayments(15, supplierId),
+    listSupplierPayments({ supplierId, limit: 15 }), advancesBySupplier(supplierId)]);
   const back = `/payables${supplierId ? `?p=${supplierId}` : ""}`;
   const cop = (r: (typeof rows)[number]) => r.status.copPending ?? 0;
   const sum = (xs: typeof rows) => xs.reduce((t, r) => t + cop(r), 0);
@@ -153,6 +181,47 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
         </div>
       ))}
 
+      <div className="card flush" style={{ marginBottom: 12 }}>
+        <div className="card-head"><h2>Transferencias a proveedores</h2>
+          {advances.length > 0 && <span className="small muted">Anticipos sin aplicar: {advances.map((a) => `${a.supplier} ${inCurrency(a.cents, a.currency)}`).join(" · ")}</span>}</div>
+        <div style={{ padding: "0 16px 12px" }}>
+          <details className="edit">
+            <summary>Registrar transferencia con comprobante</summary>
+            <p className="muted small">Paga primero lo más viejo por vencer de ese proveedor en esa moneda. Lo que sobre queda de anticipo y paga solo sus próximas facturas.</p>
+            <form action={transfer} className="fields">
+              <input type="hidden" name="back" value={back} />
+              <label>Proveedor<select name="supplier" required defaultValue={supplierId ?? ""}><option value="" disabled>— Elegir —</option>{sups.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+              <label>Moneda<select name="currency" defaultValue="USD"><option value="USD">Dólares (US$)</option><option value="COP">Pesos</option></select></label>
+              <label>Valor<input name="amount" inputMode="decimal" required placeholder="30.000" /></label>
+              <label>TRM pagada (si es en dólares)<input name="fx" inputMode="decimal" defaultValue={trm?.rate ? String(trm.rate).replace(".", ",") : ""} /></label>
+              <label>Fecha<input type="date" name="paidOn" defaultValue={todayISO()} max={todayISO()} required /></label>
+              <label>Cuenta<select name="accountId" defaultValue=""><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+              <label>Referencia<input name="reference" placeholder="Swift, comprobante…" /></label>
+              <label>Comprobante (foto o PDF)<input type="file" name="proof" accept="image/*,application/pdf" /></label>
+              <button>Registrar transferencia</button>
+            </form>
+          </details>
+        </div>
+        {transfers.length === 0 ? <Empty title="Aún no hay transferencias registradas">También se registran por WhatsApp: «Sofía, abono de 30 mil dólares a SINOWWAY» con la foto del comprobante.</Empty> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Fecha</th><th>Proveedor</th><th className="num">Valor</th><th className="num hide-sm">TRM</th><th>Aplicado</th><th className="hide-sm">Cuenta</th><th /></tr></thead>
+            <tbody>{transfers.map((t) => (
+              <tr key={t.id}>
+                <td>{shortDate(t.paidOn)}</td>
+                <td>{t.supplier}{t.by && <div className="muted small">{t.by}</div>}</td>
+                <td className="num">{inCurrency(t.amountCents, t.currency)}{t.proofId ? <div className="small"><a href={`/api/comprobantes/${t.proofId}`} target="_blank" rel="noopener">📎 Comprobante</a></div> : <div className="muted small">Sin comprobante</div>}</td>
+                <td className="num hide-sm">{t.fxRate ? fxFmt(t.fxRate) : "—"}</td>
+                <td className="small">{inCurrency(t.used, t.currency)}{t.advance > 0 && <div style={{ color: "var(--in)" }}>Anticipo {inCurrency(t.advance, t.currency)}</div>}</td>
+                <td className="hide-sm">{[t.account, t.reference].filter(Boolean).join(" · ") || "—"}</td>
+                <td><details className="edit"><summary className="small">Anular</summary>
+                  <form action={voidTransfer}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="back" value={back} /><button className="danger sm">Anular todo lo que pagó</button></form>
+                </details></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+
       <div className="card flush">
         <div className="card-head"><h2>Últimos abonos</h2></div>
         {recent.length === 0 ? <Empty title="Aún no hay abonos" /> : (
@@ -166,7 +235,7 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
                 <td className="num">{inCurrency(p.amountCents, p.currency)}</td>
                 <td className="num hide-sm">{p.fxRate ? fxFmt(p.fxRate) : "—"}</td>
                 <td className="num">{money(p.copCents)}</td>
-                <td className="hide-sm">{[p.account, p.reference].filter(Boolean).join(" · ") || "—"}</td>
+                <td className="hide-sm">{[p.account, p.reference].filter(Boolean).join(" · ") || "—"}{p.proofId ? <div className="small"><a href={`/api/comprobantes/${p.proofId}`} target="_blank" rel="noopener">📎</a></div> : null}</td>
               </tr>
             ))}</tbody>
           </table></div>

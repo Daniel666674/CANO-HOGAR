@@ -5,7 +5,8 @@ import { db } from "@/db";
 import { moneyAccounts } from "@/db/schema";
 import { requireAdmin } from "@/lib/session";
 import { InventoryError } from "@/lib/inventory";
-import { listAccounts, listCustomers, listPayments, openReceivables, receivedByAccount, registerPayment, remisionLabel, voidPayment, PAYMENT_METHOD_LABEL } from "@/lib/sales";
+import { listAccounts, listCustomers, listPayments, openReceivables, receivedByAccount, registerPaymentTx, remisionLabel, voidPayment, PAYMENT_METHOD_LABEL } from "@/lib/sales";
+import { attachProof, proofFromForm, saveProofTx } from "@/lib/supplier-payments";
 import { parseAmount } from "@/lib/csv";
 import { daysAgoISO, money, todayISO } from "@/lib/format";
 import { msg, numParam, one, type SP } from "@/lib/params";
@@ -27,10 +28,14 @@ async function addPayment(formData: FormData) {
   if (!customerId) redirect(msg("/payments", "error", "Elige el cliente que pagó."));
   if (!METHODS.includes(method)) redirect(msg(back, "error", "Elige el medio de pago."));
   try {
-    await registerPayment({
-      customerId, amountCents: Math.round(amount * 100), receivedOn: s("receivedOn"), method,
-      accountId: Number(s("accountId")) || null, reference: s("reference") || null, note: s("note") || null,
-      orderId: Number(s("orderId")) || null, userId: me.id,
+    const proof = await proofFromForm(formData, `Pago ${s("receivedOn")}`);
+    await db.transaction(async (tx) => {
+      const proofId = proof ? await saveProofTx(tx, { ...proof, userId: me.id }) : null;
+      await registerPaymentTx(tx, {
+        customerId, amountCents: Math.round(amount * 100), receivedOn: s("receivedOn"), method,
+        accountId: Number(s("accountId")) || null, reference: s("reference") || null, note: s("note") || null,
+        orderId: Number(s("orderId")) || null, userId: me.id, proofId,
+      });
     });
   } catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
   redirect(msg(`/customers/${customerId}`, "ok", `Pago de ${money(Math.round(amount * 100))} registrado y aplicado a las remisiones más antiguas.`));
@@ -42,6 +47,17 @@ async function voidIt(formData: FormData) {
   try { await voidPayment(Number(formData.get("id")), me.id); }
   catch (e) { if (e instanceof InventoryError) redirect(msg("/payments", "error", e.message)); throw e; }
   redirect(msg("/payments", "ok", "Pago anulado. Las remisiones que cubría vuelven a quedar por cobrar."));
+}
+
+async function addProof(formData: FormData) {
+  "use server";
+  const me = await requireAdmin();
+  try {
+    const proof = await proofFromForm(formData);
+    if (!proof) redirect(msg("/payments", "error", "Elige la foto o el PDF del comprobante."));
+    await attachProof("cliente", Number(formData.get("id")), { ...proof, userId: me.id });
+  } catch (e) { if (e instanceof InventoryError) redirect(msg("/payments", "error", e.message)); throw e; }
+  redirect(msg("/payments", "ok", "Comprobante adjuntado."));
 }
 
 async function addAccount(formData: FormData) {
@@ -109,6 +125,7 @@ export default async function Payments({ searchParams }: { searchParams: SP }) {
               </label>
             ) : null}
             <label>Nota<input name="note" /></label>
+            <label>Comprobante (foto o PDF, opcional)<input type="file" name="proof" accept="image/*,application/pdf" /></label>
             <button>Registrar pago</button>
           </form>
           {!customerId && <p className="muted small" style={{ marginTop: 8 }}>Para elegir una remisión específica, entra desde la ficha del cliente o desde Cartera.</p>}
@@ -154,15 +171,21 @@ export default async function Payments({ searchParams }: { searchParams: SP }) {
                 <td>{shortDate(p.receivedOn)}</td>
                 <td><Link href={`/customers/${p.customerId}`}>{p.customer}</Link></td>
                 <td className="num" style={p.voidedAt ? { textDecoration: "line-through" } : undefined}>{money(p.amountCents)}{!p.voidedAt && p.applied < p.amountCents && <div className="small" style={{ color: "var(--in)" }}>A favor {money(p.amountCents - p.applied)}</div>}</td>
-                <td>{PAYMENT_METHOD_LABEL[p.method]}{p.reference && <div className="muted small">{p.reference}</div>}</td>
+                <td>{PAYMENT_METHOD_LABEL[p.method]}{p.reference && <div className="muted small">{p.reference}</div>}
+                  {p.proofId ? <div className="small"><a href={`/api/comprobantes/${p.proofId}`} target="_blank" rel="noopener">📎 Comprobante</a></div> : null}</td>
                 <td className="hide-sm">{p.account ?? "—"}</td>
                 <td className="hide-sm wrap small">{p.voidedAt ? "Anulado" : p.applyTo ?? "—"}</td>
                 <td className="hide-sm muted small">{p.recordedBy ?? "—"}</td>
-                <td>{!p.voidedAt && (
+                <td>{!p.voidedAt && (<>
+                  {!p.proofId && (
+                    <details className="edit"><summary className="small">Comprobante</summary>
+                      <form action={addProof}><input type="hidden" name="id" value={p.id} /><input type="file" name="proof" accept="image/*,application/pdf" required /><button className="sm">Adjuntar</button></form>
+                    </details>
+                  )}
                   <details className="edit"><summary className="small">Anular</summary>
                     <form action={voidIt}><input type="hidden" name="id" value={p.id} /><button className="danger sm">Confirmar anulación</button></form>
                   </details>
-                )}</td>
+                </>)}</td>
               </tr>
             ))}</tbody>
           </table></div>

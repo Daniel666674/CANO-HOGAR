@@ -3,6 +3,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { and, asc, desc, eq, gt, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { savedProofMedia } from "@/lib/supplier-payments";
 import { assistantConvs, assistantEvents, assistantPending, locations, shipmentFiles, users } from "@/db/schema";
 import { executePending, runTool, toolsFor, type Attachment, type Outgoing, type SofiaUser, type ToolCtx } from "@/lib/sofia/tools";
 import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, supportsFallback, type Tokens } from "@/lib/sofia/pricing";
@@ -51,6 +52,7 @@ Cambios (pedidos, cotizaciones, contactos con clientes, despachos, pagos, client
 - Cobros: si piden cobrar, "a quién le cobro" o "mensajes de cobro", usa preparar_cobros: cada mensaje sale aparte, listo para reenviar al cliente. Tú nunca le escribes a un cliente.
 - Para ventas de un periodo (la semana pasada, un mes, una quincena) usa ventas_periodo con las fechas exactas.
 - Cámaras de seguridad (solo administradores): "muéstrame el muelle", "¿cómo está la bodega?" → ver_camara; "¿qué pasó anoche?", "¿quién entró el sábado?" → actividad_camaras (con fotos si las pide). Nunca inventes lo que muestra una foto; si no la ves, di solo qué cámara y a qué hora. Si una alerta de noche llegó y preguntan "¿qué fue?", usa actividad_camaras con solo_fuera_de_horario.
+- Pagos con comprobante (solo administradores): un pago de cliente → proponer_pago; un abono o transferencia a un proveedor (en dólares o pesos) → cuentas_por_pagar para el proveedor_id y luego proponer_abono_proveedor, con TODAS las transferencias del mensaje en abonos (ej. "30 mil y 40 mil dólares" son dos). Si mandaron la foto o el PDF del comprobante, pásalo en comprobante (su número en «Archivos que te mandó»); lee del comprobante el valor, la fecha, la referencia y, en dólares, la TRM, y si algo no cuadra con lo que dijeron, pregunta. Si no mandaron comprobante, pídelo antes de preparar (si dicen que no lo tienen, sigue sin él). En dólares la TRM es obligatoria: pregúntala; si no la saben, ofrece la oficial del día (usar_trm_oficial). Si el comprobante llega después de registrar el pago, usa pagos_registrados y proponer_adjuntar_comprobante.
 - Si un administrador pregunta qué has hecho, cuánto tiempo has ahorrado, si vales lo que cuestas o si conviene más contratar a una persona, usa enviar_documento con tipo valor_sofia (el mes en curso si dice "este mes").
 - Recordatorios y avisos: si piden "recuérdame…", "avísame cuando llegue el contenedor…" o "avísame si X baja de N", usa crear_aviso (se guarda de una vez, sin «¿Confirmo?»). Convierte "mañana", "el jueves", "en dos horas" a fecha y hora exactas según la hora actual; si no dicen hora, usa 08:00. Confirma en una frase qué y cuándo, y aclara que puede llegar hasta una hora después. Para ver o quitar avisos: mis_avisos y cancelar_aviso. Solo para la persona que escribe.
 - Un cambio a la vez. Si piden varios, prepara el primero y avisa que sigues con el siguiente cuando confirme.
@@ -260,6 +262,7 @@ async function recentAttachments(conv: string): Promise<Attachment[]> {
   if (!uniq.length) return [];
   const saved = new Set((await db.select({ id: shipmentFiles.waMediaId }).from(shipmentFiles)
     .where(inArray(shipmentFiles.waMediaId, uniq.map((a) => a.mediaId)))).map((r) => r.id));
+  for (const id of await savedProofMedia(uniq.map((a) => a.mediaId))) saved.add(id); // already a payment receipt
   return uniq.filter((a) => !saved.has(a.mediaId)).slice(-MAX_PENDING_FILES);
 }
 const MAX_PENDING_FILES = 15;
@@ -314,7 +317,7 @@ async function think(
     m.dryRun ? "Esto es el simulador en modo ensayo: actúa normal; al confirmar el sistema no guardará nada." : "",
     allowChanges ? "" : "Hoy los cambios por WhatsApp están desactivados: si piden uno, explica que se hace en la app.",
     allowChanges && !allowMoney && user.role === "admin" ? "Hoy los pagos y cambios de precio por WhatsApp están desactivados: se registran en la app." : "",
-    ctx.attachments?.length ? `Archivos que te mandó (últimos 30 min) y aún no están guardados en ningún contenedor, del más viejo al más nuevo:\n${ctx.attachments.map(fileLine).join("\n")}` : "",
+    ctx.attachments?.length ? `Archivos que te mandó (últimos 30 min) y aún no están guardados en ningún contenedor ni como comprobante de pago, del más viejo al más nuevo:\n${ctx.attachments.map(fileLine).join("\n")}` : "",
     dropped ? `Antes habías preparado "${dropped}" y la persona respondió otra cosa, así que se descartó. Si su mensaje es una corrección, prepara el cambio de nuevo con lo corregido.` : "",
   ].filter(Boolean).join("\n");
 
