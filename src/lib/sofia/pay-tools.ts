@@ -6,6 +6,7 @@ import { customers, moneyAccounts, payments, shipments, suppliers } from "@/db/s
 import { InventoryError } from "@/lib/inventory";
 import { fxFmt, inCurrency, type Currency } from "@/lib/import-costing";
 import { payables } from "@/lib/import-finance";
+import { supplierHistory } from "@/lib/supplier-history";
 import { advancesBySupplier, attachProof, listSupplierPayments, MAX_PROOF_BYTES, openItems, paySupplier, spread } from "@/lib/supplier-payments";
 import { trmOn } from "@/lib/trm";
 import { money, todayISO } from "@/lib/format";
@@ -60,7 +61,7 @@ const cur = (v: unknown): Currency => (String(v ?? "").toUpperCase() === "COP" ?
 export const PAY_TOOLS: ToolDef[] = [
   {
     name: "cuentas_por_pagar",
-    description: "Lo que se le debe a cada proveedor (naviera, agencia, transportador…) por los contenedores: saldo por moneda, cada obligación con su contenedor y vencimiento, y los anticipos ya pagados que aún no se han aplicado. Con proveedor = nombre o parte; vacío = el resumen de todos. Úsala para encontrar el proveedor_id antes de registrar un abono. Solo administradores.",
+    description: "Lo que se le debe a cada proveedor (naviera, agencia, transportador…) por los contenedores: saldo por moneda, cada obligación con su contenedor y vencimiento, el saldo a favor de cada proveedor (lo pagado de más, que paga sus próximas facturas) y, al buscar uno por nombre, su historial completo: contenedores, facturado, pagado, TRM promedio pagada, tránsito y % a tiempo. Con proveedor = nombre o parte; vacío = el resumen de todos. Úsala para encontrar el proveedor_id antes de registrar un abono. Solo administradores.",
     schema: obj({ proveedor: str("Nombre o parte del nombre; vacío = todos") }),
     allowed: isAdmin,
     async run(i, { user }) {
@@ -70,6 +71,7 @@ export const PAY_TOOLS: ToolDef[] = [
       if (q && !found.length) return { proveedores: [], nota: `No hay un proveedor que se llame «${q}». Se crea en la app (Proveedores).` };
       const { rows } = await payables();
       const adv = await advancesBySupplier();
+      const hist = q ? await supplierHistory() : null;
       const ids = q ? new Set(found.map((s) => s.id)) : null;
       const bySup = new Map<number, { proveedor_id: number; proveedor: string; usd: number; cop: number; vencido: number; obligaciones: Record<string, unknown>[] }>();
       for (const r of rows) {
@@ -85,7 +87,12 @@ export const PAY_TOOLS: ToolDef[] = [
         proveedores: [...bySup.values()].slice(0, q ? 6 : 15).map((e) => ({
           proveedor_id: e.proveedor_id, proveedor: e.proveedor,
           saldo_usd: e.usd ? inCurrency(e.usd, "USD") : null, saldo_pesos: e.cop ? inCurrency(e.cop, "COP") : null, obligaciones_vencidas: e.vencido,
-          anticipos_sin_aplicar: adv.filter((a) => a.supplierId === e.proveedor_id).map((a) => inCurrency(a.cents, a.currency)),
+          saldo_a_favor: adv.filter((a) => a.supplierId === e.proveedor_id).map((a) => inCurrency(a.cents, a.currency)),
+          ...(hist?.get(e.proveedor_id) ? (({ containers, inTransit, atPort, received, firstOn, lastOn, billedUsd, billedCop, paidCop, units, products, transitDays, leadDays, onTime, fxPaid }) => ({ historial: {
+            contenedores: containers, en_camino: inTransit + atPort, recibidos: received, desde: firstOn, ultimo: lastOn,
+            facturado_usd: billedUsd ? inCurrency(billedUsd, "USD") : null, facturado_pesos: billedCop ? inCurrency(billedCop, "COP") : null, pagado_pesos: inCurrency(paidCop, "COP"),
+            trm_promedio_pagada: fxPaid, unidades_recibidas: units, productos: products, dias_transito: transitDays, dias_pedido_a_llegada: leadDays, a_tiempo_pct: onTime,
+          } }))(hist.get(e.proveedor_id)!) : {}),
           ...(q ? { obligaciones: e.obligaciones.slice(0, 12) } : { obligaciones: e.obligaciones.length }),
         })),
       };
@@ -102,7 +109,7 @@ export const PAY_TOOLS: ToolDef[] = [
       if (sid) {
         const rows = await listSupplierPayments({ supplierId: sid, limit: 10 });
         return { transferencias: rows.map((r) => ({ pago_id: r.id, fecha: r.paidOn, valor: inCurrency(r.amountCents, r.currency), trm: r.fxRate ? fxFmt(r.fxRate) : null,
-          aplicado: inCurrency(r.used, r.currency), anticipo_sin_aplicar: r.advance > 0 ? inCurrency(r.advance, r.currency) : null, referencia: r.reference, comprobante: !!r.proofId })) };
+          aplicado: inCurrency(r.used, r.currency), saldo_a_favor: r.advance > 0 ? inCurrency(r.advance, r.currency) : null, referencia: r.reference, comprobante: !!r.proofId })) };
       }
       if (!cid) throw new ToolError("Dime el cliente_id o el proveedor_id.");
       const rows = await db.select({ id: payments.id, on: payments.receivedOn, cents: payments.amountCents, ref: payments.reference, proof: payments.proofId })

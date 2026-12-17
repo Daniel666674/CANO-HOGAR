@@ -8,6 +8,7 @@ import { defaultLeadDays, replenishment, supplierMetrics } from "@/lib/replenish
 import { PO_STATUS_LABEL, listPurchaseOrders, poLabel } from "@/lib/purchase-orders";
 import { payables, recentPayments } from "@/lib/import-finance";
 import { advancesBySupplier } from "@/lib/supplier-payments";
+import { supplierHistory, supplierYears } from "@/lib/supplier-history";
 import { SUPPLIER_KINDS, conceptLabel, fxFmt, inCurrency, usd } from "@/lib/import-costing";
 import { supplierRow, supplierSchema } from "@/lib/supplier-form";
 import { fmtQty, money } from "@/lib/format";
@@ -61,12 +62,14 @@ export default async function SupplierPage({ params, searchParams }: { params: P
     .from(shipments).where(and(sql`${shipments.status} <> 'cancelled'`, or(eq(shipments.supplierId, id),
       sql`exists (select 1 from ${importCosts} c where c.shipment_id = ${shipments.id} and c.supplier_id = ${id} and c.voided_at is null)`)))
     .orderBy(desc(shipments.id));
-  const [stock, owed, paid, totals, metrics, pos, credit] = await Promise.all([
+  const [stock, owed, paid, totals, metrics, pos, credit, histMap, years] = await Promise.all([
     replenishment(), fin ? payables({ supplierId: id }) : Promise.resolve(null), fin ? recentPayments(20, id) : Promise.resolve([]),
     fin ? db.select({ currency: importCosts.currency, n: sql<number>`coalesce(sum(${importCosts.amountCents}), 0)::float8` }).from(importCosts)
       .where(and(eq(importCosts.supplierId, id), isNull(importCosts.voidedAt))).groupBy(importCosts.currency) : Promise.resolve([]),
     supplierMetrics(), listPurchaseOrders({ supplierId: id, limit: 10 }), fin ? advancesBySupplier(id) : Promise.resolve([]),
+    supplierHistory(id), supplierYears(id),
   ]);
+  const h = histMap.get(id);
   const m = metrics.get(id);
   const lead = s.leadTimeDays ?? m?.leadDays ?? defaultLeadDays(s);
   const items = stock.filter((p) => p.supplierId === id && p.active);
@@ -105,6 +108,31 @@ export default async function SupplierPage({ params, searchParams }: { params: P
         <div className={"stat" + (m?.late ? " warn" : "")}><span>Entregas tarde</span><b>{m?.late ?? 0}</b><small>órdenes de compra después de la fecha</small></div>
       </div>
 
+      {h && (
+        <div className="card flush" style={{ marginBottom: 16 }}>
+          <div className="card-head"><h2>Historial con Cano Hogar</h2><span className="muted small">{h.firstOn ? `Desde ${shortDate(h.firstOn)}` : ""}</span></div>
+          <div className="stats" style={{ padding: "0 16px" }}>
+            <div className="stat"><span>Contenedores</span><b>{h.containers}</b><small>{[h.received && `${h.received} recibidos`, h.inTransit && `${h.inTransit} navegando`, h.atPort && `${h.atPort} en puerto`].filter(Boolean).join(" · ") || "—"}</small></div>
+            {fin && <div className="stat"><span>Facturado total</span><b>{h.billedUsd ? usd(h.billedUsd) : money(h.billedCop)}</b><small>{h.billedUsd && h.billedCop ? `+ ${money(h.billedCop)}` : h.fobUsd ? `FOB de las líneas ${usd(h.fobUsd)}` : "todo su historial"}</small></div>}
+            {fin && <div className="stat"><span>Pagado total</span><b>{money(h.paidCop)}</b><small>{h.fxPaid ? `TRM promedio pagada ${fxFmt(h.fxPaid)}` : "en pesos"}</small></div>}
+            {h.units > 0 && <div className="stat"><span>Unidades recibidas</span><b>{fmtQty(h.units)}</b><small>{h.products} productos distintos</small></div>}
+            <div className={"stat" + (h.onTime == null ? "" : h.onTime >= 80 ? " good" : h.onTime >= 60 ? " warn" : " bad")} title="Contenedores que llegaron en o antes de la ETA"><span>Llegó a tiempo</span><b>{h.onTime == null ? "—" : `${h.onTime}%`}</b><small>{h.measured ? `de ${h.measured} con ETA y llegada` : "aún sin llegadas medidas"}</small></div>
+            <div className="stat" title="Desde que zarpa hasta que llega · desde el pedido hasta que llega"><span>Tránsito</span><b>{h.transitDays != null ? `${h.transitDays} días` : "—"}</b><small>{h.leadDays != null ? `${h.leadDays} días desde el pedido` : "pedido → llegada sin datos"}</small></div>
+          </div>
+          {years.length > 0 && (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Año</th><th className="num">Contenedores</th>{fin && <th className="num">Facturado</th>}{fin && <th className="num">Pagado</th>}<th className="num">Unidades</th></tr></thead>
+              <tbody>{years.map((y) => (
+                <tr key={y.year}><td>{y.year}</td><td className="num">{y.containers}</td>
+                  {fin && <td className="num">{y.billedUsd ? usd(y.billedUsd) : null}{y.billedCop ? <div className={y.billedUsd ? "muted small" : ""}>{y.billedUsd ? "+ " : ""}{money(y.billedCop)}</div> : null}{!y.billedUsd && !y.billedCop ? "—" : null}</td>}
+                  {fin && <td className="num">{y.paidCop ? money(y.paidCop) : "—"}</td>}
+                  <td className="num">{y.units ? fmtQty(y.units) : "—"}</td></tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </div>
+      )}
+
       <div className="grid2" style={{ marginBottom: 16 }}>
         <div className="card">
           <h2>Datos</h2>
@@ -120,7 +148,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
           </dl>
         </div>
         <div className="card flush">
-          <div className="card-head"><h2>Contenedores</h2></div>
+          <div className="card-head"><h2>Contenedores</h2>{ships.length > 0 && <span className="muted small">{ships.length} en total</span>}</div>
           {ships.length === 0 ? <Empty title="Sin contenedores" /> : (
             <div className="table-wrap"><table>
               <thead><tr><th>Contenedor</th><th>Estado</th><th className="hide-sm">Fecha</th></tr></thead>

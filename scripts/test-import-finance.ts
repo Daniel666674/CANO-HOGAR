@@ -151,6 +151,14 @@ async function main() {
   assert.ok(!(await payables({ supplierId: fwd.id })).rows.some((r) => r.id === next), "its next invoice is paid from the credit");
   assert.deepEqual((await advancesBySupplier(fwd.id)).map((a) => a.cents), [20_000_00]);
   console.log("supplier credit OK");
+  const { supplierHistory, supplierYears } = await import("../src/lib/supplier-history");
+  const hm = (await supplierHistory(maker.id)).get(maker.id)!;
+  assert.equal(hm.containers, 1); assert.equal(hm.billedUsd, 500_000); assert.equal(hm.products, 1);
+  assert.equal(hm.fxPaid, Math.round(((100_000 * 4000 + 50_000 * 4200 + 350_000 * 4300) / 500_000) * 100) / 100, "average TRM paid");
+  const hf = (await supplierHistory()).get(fwd.id)!;
+  assert.equal(hf.containers, 2, "freight on one container, trucking on another"); assert.equal(hf.billedCop, 130_000_00); assert.equal(hf.billedUsd, 50_000);
+  assert.equal((await supplierYears(fwd.id)).reduce((t, y) => t + y.containers, 0), 2);
+  console.log("supplier history OK");
   const changes = await closeCosting(id, u.id);
   assert.equal(changes.length, 1);
   assert.equal((await getProduct(blanket.id))!.costCents, 2_330_000, "the 500 still in stock carry the new cost");
