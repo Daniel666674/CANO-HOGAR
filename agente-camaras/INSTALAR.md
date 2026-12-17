@@ -18,6 +18,32 @@ Cámaras ──(red de la oficina)──► Computador de la oficina
 - Un disco con espacio para el video. Ocho cámaras, grabando solo cuando hay movimiento, usan entre 1 y 2 TB en dos semanas.
 - La IP de cada cámara (o del grabador) y su clave.
 
+## Antes de empezar, en el computador de Cano Hogar (Lenovo, Windows 11 Home, AMD A12, 8 GB)
+
+Sirve, con estos ajustes. El grabador ya graba el video, así que este computador solo reconoce personas y vehículos y
+manda la foto: no necesita disco grande.
+
+1. **Que nunca se duerma:** Configuración → Sistema → Energía → «Suspender» y «Apagar pantalla»: **Nunca** (enchufado).
+   Panel de control → Opciones de energía → «Elegir el comportamiento al cerrar la tapa»: **No hacer nada**.
+   Al ser portátil, su batería sirve de UPS si se va la luz un rato.
+2. **Virtualización activa** (la necesita Docker): Administrador de tareas → Rendimiento → CPU → «Virtualización:
+   Habilitado». Si dice «Deshabilitado», se activa en la BIOS (SVM / AMD-V).
+3. **Que arranque solo después de un reinicio de Windows:** Docker solo arranca cuando alguien inicia sesión. Use un
+   usuario de Windows con inicio de sesión automático (o pídale al técnico de sistemas que lo deje así).
+4. **Limitar la memoria de Docker** para que el equipo no se ponga lento: cree el archivo
+   `C:\Users\<usuario>\.wslconfig` con:
+   ```
+   [wsl2]
+   memory=3GB
+   processors=3
+   ```
+5. **En el grabador Hikvision (DS-7108HQHI-M1)**, con la clave de administrador (la tiene el técnico que lo instaló):
+   - Cree un usuario nuevo, por ejemplo `camaras`, tipo **Operador**, solo con permiso de **vista en vivo**. Así no hay
+     que usar ni conocer la clave del técnico, y se puede quitar en cualquier momento.
+   - Anote la **IP del grabador** (Configuración → Red, o con la herramienta SADP de Hikvision desde el computador).
+   - Revise que la **subtransmisión** (Sub Stream) de cada canal esté activa: es la que se usa para reconocer.
+   - No le quite internet al grabador: la app Hilook del celular lo necesita.
+
 ## Paso 1: la clave del agente (la crea el administrador de la app)
 
 1. Genere una clave larga al azar. En Windows, en PowerShell:
@@ -40,10 +66,10 @@ Cámaras ──(red de la oficina)──► Computador de la oficina
 2. Copie `.env.example` como `.env` y llénelo:
    - `APP_URL`: la dirección de la app.
    - `CAMARAS_TOKEN`: la clave del paso 1.
-   - `CAMARAS_CLAVE`: la clave de las cámaras o del grabador.
-   - `GRABACIONES`: dónde guardar el video (ideal: un disco aparte, por ejemplo `D:/grabaciones`).
-3. Abra `frigate/config.yml` y deje un bloque por cámara con su IP. Hay ejemplos para Hikvision y Dahua.
-   El nombre de cada bloque (`muelle`, `bodega_1`…) es el que aparece en la app.
+   - `DVR_IP`, `DVR_USUARIO` y `CAMARAS_CLAVE`: la IP del grabador y el usuario de solo vista en vivo (y su clave).
+   - `GRABACIONES`: solo si se graba video en este computador (en Cano Hogar no hace falta).
+3. Abra `frigate/config.yml`: ya viene listo para el grabador. Deje sin `#` un bloque por cada canal que tenga cámara
+   y póngale el nombre que debe aparecer en la app (`entrada`, `muelle`, `bodega`…).
 
 ## Paso 4: arrancar
 

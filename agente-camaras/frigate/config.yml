@@ -6,19 +6,22 @@ mqtt:
   enabled: false
 
 # Quién reconoce personas y vehículos. "cpu" funciona en cualquier computador.
+# Computador de Cano Hogar: AMD A12-9720P (4 núcleos) con 8 GB: 2 hilos y 3 cuadros por segundo dejan el equipo usable.
 # Si el procesador es Intel (8.ª generación o más nuevo) y el sistema es Linux, cambiar por:
 #   ov: { type: openvino, device: GPU }   (y quitar el # de "devices" en docker-compose.yml)
 detectors:
   cpu1:
     type: cpu
-    num_threads: 3
+    num_threads: 2
 
 objects:
   track: [person, car, truck, motorcycle]
 
-# Graba cuando hay movimiento y guarda los días indicados. Las detecciones (personas, carros) se guardan más tiempo.
+# El grabador Hikvision ya graba todo el día en su propio disco: este computador NO graba video (no le cabe y no hace
+# falta). Solo reconoce personas y vehículos y guarda la foto de cada detección, que es lo que va a la app y a Sofía.
+# Si algún día se pone un disco externo para guardar video aquí: enabled: true y GRABACIONES=E:/grabaciones en .env.
 record:
-  enabled: true
+  enabled: false
   retain:
     days: 7
     mode: motion
@@ -31,37 +34,38 @@ snapshots:
   enabled: true
   bounding_box: true
   retain:
-    default: 15
+    default: 30
 
+# Grabador Hikvision DS-7108HQHI-M1 (8 canales). Todas las cámaras se toman del grabador, cada una por su canal:
+#   canal 1 = /Streaming/Channels/101 (calidad alta) y 102 (calidad baja), canal 2 = 201 y 202, … canal 8 = 801 y 802.
+# La IP del grabador, su usuario y su clave van en .env (DVR_IP, DVR_USUARIO, CAMARAS_CLAVE): aquí no se escribe ninguna.
+# Deje sin # un bloque por cada canal que tenga cámara. El nombre (entrada, muelle…) es el que aparece en la app.
 cameras:
-  # ── Ejemplo 1: cámara Hikvision (o grabador Hikvision, canal 1) ──
-  muelle:
+  entrada:   # canal 1
     ffmpeg:
       inputs:
-        # Calidad baja para reconocer (gasta menos computador)
-        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.64:554/Streaming/Channels/102
+        - path: rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_DVR_IP}:554/Streaming/Channels/102
           roles: [detect]
-        # Calidad alta para grabar
-        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.64:554/Streaming/Channels/101
-          roles: [record]
     detect:
       width: 640
       height: 360
-      fps: 5
+      fps: 3
 
-  # ── Ejemplo 2: cámara Dahua (o grabador Dahua, canal 1) ──
-  bodega_1:
-    ffmpeg:
-      inputs:
-        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.65:554/cam/realmonitor?channel=1&subtype=1
-          roles: [detect]
-        - path: rtsp://admin:{FRIGATE_RTSP_PASSWORD}@192.168.1.65:554/cam/realmonitor?channel=1&subtype=0
-          roles: [record]
-    detect:
-      width: 640
-      height: 360
-      fps: 5
+  # canal_2:
+  #   ffmpeg:
+  #     inputs:
+  #       - path: rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_DVR_IP}:554/Streaming/Channels/202
+  #         roles: [detect]
+  #   detect: { width: 640, height: 360, fps: 3 }
 
-  # Si las cámaras llegan a un grabador (DVR/NVR), se usa la IP del grabador y se cambia el canal:
-  #   Hikvision: /Streaming/Channels/201, 301… (canal 2, 3…; terminado en 2 = calidad baja)
-  #   Dahua:     ?channel=2&subtype=1 …
+  # canal_3:
+  #   ffmpeg:
+  #     inputs:
+  #       - path: rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@{FRIGATE_DVR_IP}:554/Streaming/Channels/302
+  #         roles: [detect]
+  #   detect: { width: 640, height: 360, fps: 3 }
+
+  # canal_4 … canal_8: igual, con 402, 502, 602, 702 y 802.
+
+  # Una cámara IP suelta (que no pasa por el grabador) se agrega con su propia IP:
+  #   rtsp://{FRIGATE_RTSP_USER}:{FRIGATE_RTSP_PASSWORD}@192.168.1.64:554/Streaming/Channels/102

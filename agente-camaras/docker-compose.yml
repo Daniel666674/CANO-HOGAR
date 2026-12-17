@@ -19,6 +19,8 @@ services:
     environment:
       TZ: America/Bogota
       FRIGATE_RTSP_PASSWORD: ${CAMARAS_CLAVE:-}
+      FRIGATE_RTSP_USER: ${DVR_USUARIO:-admin}
+      FRIGATE_DVR_IP: ${DVR_IP:-192.168.1.64}
     # Procesador Intel en Linux: quitar el # de las dos líneas siguientes para detectar con la tarjeta gráfica.
     # devices:
     #   - /dev/dri/renderD128:/dev/dri/renderD128
