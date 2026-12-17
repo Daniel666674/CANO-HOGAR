@@ -20,7 +20,13 @@ const COLORS = [
   "mostaza", "dorado", "dorada", "plateado", "plateada", "plata", "oro", "hueso", "marfil", "perla", "arena", "camel", "chocolate", "terracota", "ocre",
   "durazno", "menta", "lavanda", "uva", "cereza", "bordo", "burdeos", "kaki", "caqui", "militar", "oliva", "petroleo", "rey", "cielo", "bebe", "palo",
   "claro", "clara", "oscuro", "oscura", "medio", "pastel", "neon", "grafito", "humo", "plomo", "nude", "tierra",
+  "botella", "esmeralda", "jade", "marino", "navy", "aqua", "lima", "limon", "manzana", "chicle", "magenta", "ladrillo", "tabaco", "carbon",
+  "ceniza", "acero", "hielo", "mora", "frambuesa", "rubi", "zafiro", "turqui", "indigo", "cobalto", "mandarina", "melon", "champana", "champagne",
+  "taupe", "vison", "capuccino", "cappuccino", "moka", "avellana", "canela", "miel", "trigo", "ivory", "white", "black", "grey", "gray",
+  "blue", "red", "green", "pink", "brown", "purple", "yellow", "orange",
 ];
+/** How it comes packed: not part of the fabric's name (except as the first word, "Rollo de lino"). */
+const PACKING = ["rollo", "rollos", "pieza", "piezas", "corte", "cortes", "bulto", "bultos", "paquete", "metro", "metros", "mts", "por", "x"];
 /** Finishes and variants of the same fabric. */
 const VARIANTS = [
   "estampado", "estampada", "estampados", "estampadas", "liso", "lisa", "lisos", "lisas", "jaspe", "jaspeado", "jaspeada", "surtido", "surtida", "surtidos",
@@ -49,6 +55,7 @@ export function baseName(name: string, ignore: Set<string> = new Set()) {
     if (afterNumber && UNITS.includes(b)) continue; // "2 cm": the unit after a removed number
     afterNumber = false;
     if (COLORS.includes(b) || VARIANTS.includes(b) || ignore.has(b)) continue;
+    if (kept.length && PACKING.includes(b)) continue;
     kept.push(w.replace(/[.,;:]+$/, ""));
   }
   while (kept.length && FILLER.includes(bare(kept[kept.length - 1]))) kept.pop();
@@ -107,7 +114,10 @@ export async function suggestions(opts: { fabrics?: boolean; ignore?: string | n
     const members = [...g.members].sort((a, b) => Number(b.ok) - Number(a.ok) || b.qty - a.qty);
     const units = ok.reduce((s, m) => s + Math.max(0, m.qty), 0);
     const cost = units > 0 ? Math.round(ok.reduce((s, m) => s + Math.max(0, m.qty) * m.costCents, 0) / units) : Math.round(ok.reduce((s, m) => s + m.costCents, 0) / ok.length);
-    out.push({ key, name: g.name, unit, sku: await suggestSku(g.name, taken), priceCents: members[0].priceCents, costCents: cost, members, qty: ok.reduce((s, m) => s + m.qty, 0) });
+    // A member that already has the clean SKU (an earlier unification) keeps it: the rest join it.
+    const root = norm(g.name).toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
+    const own = ok.find((m) => m.sku.toUpperCase() === root) ?? [...ok].sort((a, b) => a.sku.length - b.sku.length || b.qty - a.qty).find((m) => m.sku.toUpperCase().startsWith(root + "-"));
+    out.push({ key, name: g.name, unit, sku: own?.sku ?? await suggestSku(g.name, taken), priceCents: members[0].priceCents, costCents: cost, members, qty: ok.reduce((s, m) => s + m.qty, 0) });
   }
   return out.sort((a, b) => b.members.length - a.members.length || b.qty - a.qty);
 }
@@ -138,6 +148,12 @@ export function unifyAsNew(input: { ids: number[]; name: string; sku?: string | 
       .from(stockMovements).where(inArray(stockMovements.productId, ids)).groupBy(stockMovements.productId)).map((s) => [s.id, Number(s.q)]));
     const main = [...ps].sort((a, b) => (stock.get(b.id) ?? 0) - (stock.get(a.id) ?? 0))[0];
     const sku = (input.sku ?? "").trim().toUpperCase().replace(/\s+/g, "-").slice(0, 40) || await suggestSku(name);
+    // The SKU is one of the group's own (an earlier unification): everything joins that product, which keeps it.
+    const keep = ps.find((p) => p.sku.toUpperCase() === sku);
+    if (keep) {
+      if (input.priceCents != null && input.priceCents >= 0) await tx.update(products).set({ priceCents: Math.round(input.priceCents) }).where(eq(products.id, keep.id));
+      return mergeTx(tx, { targetId: keep.id, sourceIds: ids.filter((id) => id !== keep.id), name, userId: input.userId });
+    }
     const [clash] = await tx.select({ id: products.id, name: products.name }).from(products).where(sql`upper(${products.sku}) = ${sku}`).limit(1);
     if (clash) throw new InventoryError(`La referencia ${sku} ya la usa «${clash.name}». Escribe otra.`);
     const price = input.priceCents != null && input.priceCents >= 0 ? Math.round(input.priceCents) : main.priceCents;

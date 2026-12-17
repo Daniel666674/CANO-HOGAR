@@ -17,13 +17,16 @@ async function main() {
   assert.equal(baseName("Tela embosada 1cm"), "Tela embosada");
   assert.equal(baseName("Tela embosada 2 cm"), "Tela embosada");
   assert.equal(baseName("Tela embosada estampada"), "Tela embosada");
-  assert.equal(baseName("Rollo lino gris claro 1,50m"), "Rollo lino");
   assert.equal(baseName("Tela antifluido color vinotinto"), "Tela antifluido");
   assert.equal(baseName("Tela peluche - Beige"), "Tela peluche");
   assert.equal(baseName("Tela peluche #a1b2c3"), "Tela peluche");
   assert.equal(baseName("Tela toalla 150 x 200 lisa"), "Tela toalla");
   assert.equal(baseName("Tela premium polar", ignoreSet("premium, nueva")), "Tela polar");
   assert.equal(baseName("Rojo"), "Rojo", "never leaves an empty name");
+  // The owner's real products.
+  for (const n of ["Tela embosada", "Tela embosada 1 cm verde botella (rollo 100 m)", "Tela embosada 2 cm unicolor verde botella", "Tela embosada rollo"])
+    assert.equal(baseName(n), "Tela embosada", n);
+  assert.equal(baseName("Rollo lino gris claro 1,50m"), "Rollo lino", "packing as the first word stays");
   console.log("names OK");
 
   const tag = Date.now().toString().slice(-8);
@@ -131,9 +134,9 @@ async function main() {
   assert.equal(sg[0].members.length, 3);
   assert.equal(sg[0].sku, `TELA-EMBOSADA${tag}`);
   assert.equal(sg[0].priceCents, 18_000, "price of the one with most stock");
-  await db.insert(products).values({ sku: `TELA-EMBOSADA${tag}`, name: "Ocupa el SKU", unit: "m" });
+  await db.insert(products).values({ sku: `TELA-EMBOSADA${tag}`, name: `Ocupa el SKU ${tag}`, unit: "und", active: false });
   await assert.rejects(unifyAsNew({ ids: [e1.id, e2.id, e3.id], name: `Tela embosada${tag}`, sku: `tela-embosada${tag}`, userId: admin.id }), /ya la usa/);
-  assert.equal((await suggestions({ fabrics: true, q: `embosada${tag}` }))[0].sku, `TELA-EMBOSADA${tag}-2`, "a free SKU is suggested");
+  assert.equal((await suggestions({ fabrics: true, q: `embosada${tag}` })).find((x) => x.name === `Tela embosada${tag}`)?.sku, `TELA-EMBOSADA${tag}-2`, "a free SKU is suggested");
   const u = await unifyAsNew({ ids: [e1.id, e2.id, e3.id], name: `Tela embosada${tag}`, sku: "", priceCents: 20_000, userId: admin.id });
   assert.equal(u.sku, `TELA-EMBOSADA${tag}-2`);
   assert.equal(u.merged, 3);
@@ -149,7 +152,22 @@ async function main() {
   assert.equal((await resolveCode(e2.sku))?.productId, nu.id);
   const h = await history(50);
   assert.deepEqual(h.find((x) => x.id === nu.id)?.old.map((o) => o.sku).sort(), [e1.sku, e2.sku, e3.sku].sort());
-  assert.equal((await suggestions({ fabrics: true, q: `embosada${tag}` })).length, 0, "nothing left to unify");
+  const rest = await suggestions({ fabrics: true, q: `embosada${tag}` });
+  assert.equal(rest.length, 0, JSON.stringify(rest.map((g) => g.members.map((m) => m.name))));
+  // Leftovers join the product that already has the clean SKU (it keeps it), together with another earlier unification.
+  const [rolloU] = await db.insert(products).values({ sku: `TELA-EMBOSADA${tag}-2-ROLLO`, name: `Tela embosada${tag} rollo`, unit: "m", costCents: 10_000 }).returning();
+  const l1 = await mkE("1 cm verde botella (rollo 100 m)".replace(/ /g, " "), 9_500);
+  await recordMovement({ productId: rolloU.id, locationId: loc.id, type: "purchase", quantity: 400 });
+  await recordMovement({ productId: l1.id, locationId: loc.id, type: "purchase", quantity: 7 });
+  const again = (await suggestions({ fabrics: true, q: `embosada${tag}` }));
+  assert.equal(again.length, 1, JSON.stringify(again.map((g) => g.name)));
+  assert.equal(again[0].sku, nu.sku, "keeps the clean SKU already in use");
+  const u2 = await unifyAsNew({ ids: again[0].members.filter((m) => m.ok).map((m) => m.id), name: again[0].name, sku: again[0].sku, userId: admin.id });
+  assert.equal(u2.target, nu.id, "joins the existing product, no new one");
+  assert.equal(u2.qty, 527);
+  assert.equal(await findByCode(e1.sku), nu.id, "older codes still lead there");
+  assert.equal(await findByCode(rolloU.sku), nu.id);
+  assert.equal((await suggestions({ fabrics: true, q: `embosada${tag}` })).length, 0);
   // By hand: codes typed, unknown ones reported.
   const k1 = await mkE("A", 1_000), k2 = await mkE("B", 1_000);
   const byCode = await productsByCodes(`${k1.sku}, ${k2.sku.toLowerCase()}, NOEXISTE${tag}`);
