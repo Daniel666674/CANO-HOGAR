@@ -118,10 +118,10 @@ async function main() {
   /* ── Paying more than owed: the rest is an advance that pays the next invoice ── */
   const over = await runTool("proponer_abono_proveedor", { proveedor_id: sup.id, moneda: "USD", contenedor_id: 0, abonos: [{ valor: 50000, trm: 4000, comprobante: 0 }] }, ctx());
   assert.equal(over.ok, true, JSON.stringify(over.result));
-  assert.match((over.result as { resumen: string }).resumen, /US\$ 20\.000,00 queda como anticipo/);
+  assert.match((over.result as { resumen: string }).resumen, /US\$ 20\.000,00 queda como saldo a favor del proveedor/);
   assert.match(JSON.stringify(over.result), /sin comprobante/);
   const overDone = await executePending(await pending(), admin);
-  assert.equal(overDone.ok, true, overDone.text); assert.match(overDone.text, /US\$ 20\.000,00 de anticipo/); assert.match(overDone.text, /próxima factura/);
+  assert.equal(overDone.ok, true, overDone.text); assert.match(overDone.text, /US\$ 20\.000,00 de saldo a favor/); assert.match(overDone.text, /próxima factura/);
   assert.equal((await openItems(sup.id, "USD")).length, 0);
   const ship2 = await createShipment({ container: "MSCU" + tag.slice(-7), supplierId: sup.id, userId: admin.id, locationId: loc.id });
   const next = await addCost({ shipmentId: ship2, concept: "mercancia", supplierId: sup.id, currency: "USD", amountCents: 25_000_00, fxRate: 4000, userId: admin.id });

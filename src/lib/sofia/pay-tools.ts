@@ -112,7 +112,7 @@ export const PAY_TOOLS: ToolDef[] = [
   },
   {
     name: "proponer_abono_proveedor",
-    description: "Prepara el REGISTRO de uno o varios abonos (transferencias) a un proveedor, cada uno con la foto o PDF de su comprobante (número de la lista «Archivos que te mandó»). Cada transferencia paga primero el contenedor indicado (si lo dicen) y luego lo más viejo por vencer; si sobra, queda como anticipo y paga solo las próximas facturas de ese proveedor. En dólares pide la TRM a la que se pagó (está en el comprobante del banco); si no la saben, usar_trm_oficial = true usa la oficial de ese día. Solo administradores. NO guarda hasta confirmar.",
+    description: "Prepara el REGISTRO de uno o varios abonos (transferencias) a un proveedor, cada uno con la foto o PDF de su comprobante (número de la lista «Archivos que te mandó»). Cada transferencia paga primero el contenedor indicado (si lo dicen) y luego lo más viejo por vencer; si sobra, queda como saldo a favor de ESE proveedor y paga solo las próximas facturas de ese proveedor. En dólares pide la TRM a la que se pagó (está en el comprobante del banco); si no la saben, usar_trm_oficial = true usa la oficial de ese día. Solo administradores. NO guarda hasta confirmar.",
     schema: obj({
       proveedor_id: int("De cuentas_por_pagar"),
       moneda: enm(["USD", "COP"], "USD = dólares, COP = pesos"),
@@ -181,7 +181,7 @@ export const PAY_TOOLS: ToolDef[] = [
         list.push({ amountCents: cents, fxRate: fx, paidOn: on, accountId: acc?.id ?? null, reference: txt(a.referencia), proof });
         lines.push(`${raw.length > 1 ? `${k + 1}. ` : ""}${inCurrency(cents, currency)}${fx ? ` a TRM ${fxFmt(fx)}${fxNote} = ${money(Math.round(cents * fx))}` : ""} el ${on}${acc ? ` desde ${acc.name}` : ""}${txt(a.referencia) ? ` · ref. ${txt(a.referencia)}` : ""} · ${proofLabel}`);
         for (const p of parts) lines.push(`   → ${inCurrency(p.amount, currency)} a ${p.label} · ${p.container}`);
-        if (advance > 0) lines.push(`   → ${inCurrency(advance, currency)} queda como anticipo (paga sus próximas facturas en ${currency === "USD" ? "dólares" : "pesos"})`);
+        if (advance > 0) lines.push(`   → ${inCurrency(advance, currency)} queda como saldo a favor del proveedor (paga sus próximas facturas en ${currency === "USD" ? "dólares" : "pesos"})`);
       }
       const total = list.reduce((t, x) => t + Number(x.amountCents), 0);
       const head = `Abono${list.length > 1 ? "s" : ""} a ${s.name}${container ? ` (primero ${container})` : ""}: ${inCurrency(total, currency)}`;
@@ -235,7 +235,7 @@ export const PAY_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser,
         const r = await paySupplier({ supplierId: Number(d.supplierId), currency, amountCents: it.amountCents, fxRate: it.fxRate, paidOn: it.paidOn, accountId: it.accountId,
           reference: it.reference, note: "Registrado por WhatsApp (Sofía)", shipmentId: (d.shipmentId as number) ?? null, proof, userId: u.id });
         adv += r.advance;
-        ok.push(`${tag}${inCurrency(it.amountCents, currency)}${r.parts.length ? ` → ${r.parts.map((p) => `${p.label} ${p.container}`).join(", ")}` : ""}${r.advance > 0 ? `${r.parts.length ? " y" : ""} ${inCurrency(r.advance, currency)} de anticipo` : ""}${proof ? " 📎" : ""}`);
+        ok.push(`${tag}${inCurrency(it.amountCents, currency)}${r.parts.length ? ` → ${r.parts.map((p) => `${p.label} ${p.container}`).join(", ")}` : ""}${r.advance > 0 ? `${r.parts.length ? " y" : ""} ${inCurrency(r.advance, currency)} de saldo a favor` : ""}${proof ? " 📎" : ""}`);
       } catch (e) {
         if (e instanceof ToolError || e instanceof InventoryError) bad.push(`${tag}${inCurrency(it.amountCents, currency)}: ${e.message}`);
         else throw e;
@@ -244,7 +244,7 @@ export const PAY_EXEC: Record<string, (d: Record<string, unknown>, u: SofiaUser,
     if (!ok.length) throw new ToolError(bad.length === 1 ? bad[0].replace(/^\d+\. [^:]*: /, "") : `no se guardó ninguna:\n${bad.join("\n")}`);
     const [s] = await db.select({ name: suppliers.name }).from(suppliers).where(eq(suppliers.id, Number(d.supplierId)));
     return `Listo ✅ Abono${ok.length > 1 ? "s" : ""} a ${s?.name ?? "el proveedor"} registrado${ok.length > 1 ? "s" : ""}:\n${ok.map((x) => `• ${x}`).join("\n")}`
-      + (adv > 0 ? `\nEl anticipo se aplica solo cuando se registre la próxima factura de ${s?.name ?? "ese proveedor"}.` : "")
+      + (adv > 0 ? `\nEl saldo a favor se aplica solo cuando se registre la próxima factura de ${s?.name ?? "ese proveedor"}.` : "")
       + `\nYa está en la app, en Cuentas por pagar${ok.some((x) => x.endsWith("📎")) ? ", con el comprobante" : ""}.`
       + (bad.length ? `\n\nNo pude registrar:\n${bad.map((x) => `• ${x}`).join("\n")}` : "");
   },

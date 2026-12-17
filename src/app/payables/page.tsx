@@ -28,7 +28,7 @@ async function pay(f: FormData) {
       accountId: Number(f.get("accountId")) || null, reference: String(f.get("reference") ?? ""), userId: me.id,
     });
   } catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
-  redirect(msg(back, "ok", "Abono registrado."));
+  redirect(msg(back, "ok", "Abono registrado. Si pagaste más de lo que se debía, lo que sobra queda como saldo a favor del proveedor."));
 }
 
 async function transfer(f: FormData) {
@@ -43,7 +43,7 @@ async function transfer(f: FormData) {
       paidOn: String(f.get("paidOn") ?? ""), accountId: Number(f.get("accountId")) || null, reference: String(f.get("reference") ?? ""),
       proof: await proofFromForm(f, `Abono ${String(f.get("paidOn") ?? "")}`), userId: me.id,
     });
-    text = `Transferencia registrada${r.parts.length ? `: pagó ${r.parts.length} ${r.parts.length === 1 ? "obligación" : "obligaciones"}` : ""}${r.advance > 0 ? `${r.parts.length ? " y" : ":"} ${inCurrency(r.advance, currency)} quedan de anticipo` : ""}.`;
+    text = `Transferencia registrada${r.parts.length ? `: pagó ${r.parts.length} ${r.parts.length === 1 ? "obligación" : "obligaciones"}` : ""}${r.advance > 0 ? `${r.parts.length ? " y" : ":"} ${inCurrency(r.advance, currency)} quedan como saldo a favor del proveedor` : ""}.`;
   } catch (e) { if (e instanceof InventoryError) redirect(msg(back, "error", e.message)); throw e; }
   redirect(msg(back, "ok", text));
 }
@@ -84,13 +84,15 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
   const maxFlow = Math.max(1, ...flow.map((f) => f.cop));
 
   // By supplier.
-  const bySup = new Map<string, { name: string; id: number | null; n: number; usd: number; cop: number; late: number }>();
+  type Sup = { name: string; id: number | null; n: number; usd: number; cop: number; late: number; credit: string[] };
+  const bySup = new Map<string, Sup>();
+  const entry = (k: string, name: string, id: number | null) => { const e = bySup.get(k) ?? { name, id, n: 0, usd: 0, cop: 0, late: 0, credit: [] }; bySup.set(k, e); return e; };
   for (const r of rows) {
-    const k = String(r.supplierId ?? 0);
-    const e = bySup.get(k) ?? { name: r.supplier ?? "Sin beneficiario", id: r.supplierId, n: 0, usd: 0, cop: 0, late: 0 };
+    const e = entry(String(r.supplierId ?? 0), r.supplier ?? "Sin beneficiario", r.supplierId);
     e.n++; e.cop += cop(r); if (r.currency === "USD") e.usd += r.status.balance; if (r.bucket === "vencido") e.late += cop(r);
-    bySup.set(k, e);
   }
+  // What was paid over what is owed stays with its supplier (saldo a favor), and pays its next invoices.
+  for (const a of advances) entry(String(a.supplierId), a.supplier, a.supplierId).credit.push(inCurrency(a.cents, a.currency));
   const buckets = (["vencido", "semana", "mes", "despues", "sinfecha"] as const).map((b) => [b, rows.filter((r) => r.bucket === b)] as const).filter(([, xs]) => xs.length);
 
   return (
@@ -127,12 +129,13 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
           <div className="card-head"><h2>Por beneficiario</h2></div>
           {bySup.size === 0 ? <Empty title="No se debe nada" /> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Beneficiario</th><th className="num">US$</th><th className="num">Total en pesos</th></tr></thead>
+              <thead><tr><th>Beneficiario</th><th className="num">US$</th><th className="num">Total en pesos</th><th className="num">Saldo a favor</th></tr></thead>
               <tbody>{[...bySup.values()].sort((a, b) => b.cop - a.cop).map((e) => (
                 <tr key={e.name}>
-                  <td>{e.id ? <Link className="row" href={`/suppliers/${e.id}`}>{e.name}</Link> : e.name}<div className="muted small">{e.n} {e.n === 1 ? "obligación" : "obligaciones"}</div></td>
+                  <td>{e.id ? <Link className="row" href={`/suppliers/${e.id}`}>{e.name}</Link> : e.name}<div className="muted small">{e.n ? `${e.n} ${e.n === 1 ? "obligación" : "obligaciones"}` : "Sin deudas: tiene saldo a favor"}</div></td>
                   <td className="num">{e.usd ? usd(e.usd) : "—"}</td>
-                  <td className="num"><b>{money(e.cop)}</b>{e.late > 0 && <div className="small bad-text">Vencido {money(e.late)}</div>}</td>
+                  <td className="num">{e.n ? <b>{money(e.cop)}</b> : <span className="muted">—</span>}{e.late > 0 && <div className="small bad-text">Vencido {money(e.late)}</div>}</td>
+                  <td className="num">{e.credit.length ? <b style={{ color: "var(--in)" }}>{e.credit.join(" · ")}</b> : <span className="muted">—</span>}</td>
                 </tr>
               ))}</tbody>
             </table></div>
@@ -168,7 +171,7 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
                   <form action={pay} className="fields">
                     <input type="hidden" name="cost" value={r.id} /><input type="hidden" name="back" value={back} />
                     <label>Fecha<input type="date" name="paidOn" defaultValue={todayISO()} max={todayISO()} required /></label>
-                    <label>Valor ({r.currency === "USD" ? "US$" : "$"})<input name="amount" inputMode="decimal" required defaultValue={String(r.status.balance / 100).replace(".", ",")} /></label>
+                    <label title="Si pagas más, lo que sobra queda como saldo a favor de este proveedor">Valor ({r.currency === "USD" ? "US$" : "$"})<input name="amount" inputMode="decimal" required defaultValue={String(r.status.balance / 100).replace(".", ",")} /></label>
                     {r.currency === "USD" && <label>TRM pagada<input name="fx" inputMode="decimal" required defaultValue={(trm?.rate ?? r.status.fxUsed) ? String(trm?.rate ?? r.status.fxUsed).replace(".", ",") : ""} title="Sugerida: la TRM oficial de hoy. Escribe la que te dio el banco." /></label>}
                     <label>Cuenta<select name="accountId" defaultValue=""><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
                     <label>Referencia<input name="reference" placeholder="Swift, comprobante…" /></label>
@@ -183,11 +186,11 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
 
       <div className="card flush" style={{ marginBottom: 12 }}>
         <div className="card-head"><h2>Transferencias a proveedores</h2>
-          {advances.length > 0 && <span className="small muted">Anticipos sin aplicar: {advances.map((a) => `${a.supplier} ${inCurrency(a.cents, a.currency)}`).join(" · ")}</span>}</div>
+</div>
         <div style={{ padding: "0 16px 12px" }}>
           <details className="edit">
             <summary>Registrar transferencia con comprobante</summary>
-            <p className="muted small">Paga primero lo más viejo por vencer de ese proveedor en esa moneda. Lo que sobre queda de anticipo y paga solo sus próximas facturas.</p>
+            <p className="muted small">Paga primero lo más viejo por vencer de ese proveedor en esa moneda. Lo que sobre queda como saldo a favor de ese proveedor (se ve en su ficha) y paga solo sus próximas facturas.</p>
             <form action={transfer} className="fields">
               <input type="hidden" name="back" value={back} />
               <label>Proveedor<select name="supplier" required defaultValue={supplierId ?? ""}><option value="" disabled>— Elegir —</option>{sups.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
@@ -211,7 +214,7 @@ export default async function Payables({ searchParams }: { searchParams: SP }) {
                 <td>{t.supplier}{t.by && <div className="muted small">{t.by}</div>}</td>
                 <td className="num">{inCurrency(t.amountCents, t.currency)}{t.proofId ? <div className="small"><a href={`/api/comprobantes/${t.proofId}`} target="_blank" rel="noopener">📎 Comprobante</a></div> : <div className="muted small">Sin comprobante</div>}</td>
                 <td className="num hide-sm">{t.fxRate ? fxFmt(t.fxRate) : "—"}</td>
-                <td className="small">{inCurrency(t.used, t.currency)}{t.advance > 0 && <div style={{ color: "var(--in)" }}>Anticipo {inCurrency(t.advance, t.currency)}</div>}</td>
+                <td className="small">{inCurrency(t.used, t.currency)}{t.advance > 0 && <div style={{ color: "var(--in)" }}>Saldo a favor {inCurrency(t.advance, t.currency)}</div>}</td>
                 <td className="hide-sm">{[t.account, t.reference].filter(Boolean).join(" · ") || "—"}</td>
                 <td><details className="edit"><summary className="small">Anular</summary>
                   <form action={voidTransfer}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="back" value={back} /><button className="danger sm">Anular todo lo que pagó</button></form>

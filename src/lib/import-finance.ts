@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { importCosts, importPayments, moneyAccounts, products, shipmentLines, shipments, stockMovements, suppliers, users } from "@/db/schema";
 import { InventoryError, costTag } from "@/lib/inventory";
 import { todayISO } from "@/lib/format";
-import { applyAdvances } from "@/lib/supplier-payments";
+import { applyAdvances, paySupplier } from "@/lib/supplier-payments";
 import {
   COST_CONCEPTS, agingBucket, conceptLabel, costShipment, isConcept, itemStatus, splitDeposit,
   type CostItem, type CostPayment, type Currency, type ItemStatus,
@@ -115,6 +115,17 @@ export async function addPayment(p: {
   if (!ISO.test(p.paidOn)) throw new InventoryError("Fecha de pago inválida.");
   if (p.paidOn > todayISO()) throw new InventoryError("La fecha de pago no puede ser futura.");
   if (!Number.isFinite(p.amountCents) || p.amountCents <= 0) throw new InventoryError("El abono debe ser mayor que cero.");
+  // Paying more than the item owes: it becomes a transfer to that supplier. It pays this item first, then the
+  // supplier's other items, and whatever is left stays as the supplier's credit (saldo a favor), never a loose balance.
+  const [pre] = await db.select({ cost: importCosts, shipSupplier: shipments.supplierId,
+    paid: sql<number>`coalesce((select sum(x.amount_cents) from import_payments x where x.cost_id = ${importCosts.id} and x.voided_at is null), 0)::float8` })
+    .from(importCosts).innerJoin(shipments, eq(shipments.id, importCosts.shipmentId)).where(eq(importCosts.id, p.costId));
+  const owner = pre ? pre.cost.supplierId ?? (pre.cost.concept === "mercancia" ? pre.shipSupplier : null) : null;
+  if (pre && !pre.cost.voidedAt && owner && Math.round(p.amountCents) > pre.cost.amountCents - pre.paid) {
+    const r = await paySupplier({ supplierId: owner, currency: pre.cost.currency as Currency, amountCents: p.amountCents, fxRate: p.fxRate, paidOn: p.paidOn,
+      accountId: p.accountId, reference: p.reference, note: p.note, costId: pre.cost.id, shipmentId: pre.cost.shipmentId, userId: p.userId });
+    return r.id;
+  }
   return db.transaction(async (tx) => {
     const [c] = await tx.select().from(importCosts).where(eq(importCosts.id, p.costId)).for("update");
     if (!c || c.voidedAt) throw new InventoryError("Gasto no encontrado.");
@@ -128,7 +139,7 @@ export async function addPayment(p: {
     const balance = c.amountCents - r.n;
     const amount = Math.round(p.amountCents);
     if (amount > balance) {
-      throw new InventoryError(`El abono supera el saldo: quedan ${c.currency === "USD" ? "US$ " : "$ "}${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(balance / 100)}.`);
+      throw new InventoryError(`El abono supera el saldo y este gasto no tiene proveedor para guardar lo que sobra: quedan ${c.currency === "USD" ? "US$ " : "$ "}${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(balance / 100)}.`);
     }
     const fx = c.currency === "USD" ? p.fxRate! : null;
     const [row] = await tx.insert(importPayments).values({

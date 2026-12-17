@@ -7,6 +7,7 @@ import { currentUser, requireUser, seesFinance } from "@/lib/session";
 import { defaultLeadDays, replenishment, supplierMetrics } from "@/lib/replenish";
 import { PO_STATUS_LABEL, listPurchaseOrders, poLabel } from "@/lib/purchase-orders";
 import { payables, recentPayments } from "@/lib/import-finance";
+import { advancesBySupplier } from "@/lib/supplier-payments";
 import { SUPPLIER_KINDS, conceptLabel, fxFmt, inCurrency, usd } from "@/lib/import-costing";
 import { supplierRow, supplierSchema } from "@/lib/supplier-form";
 import { fmtQty, money } from "@/lib/format";
@@ -60,11 +61,11 @@ export default async function SupplierPage({ params, searchParams }: { params: P
     .from(shipments).where(and(sql`${shipments.status} <> 'cancelled'`, or(eq(shipments.supplierId, id),
       sql`exists (select 1 from ${importCosts} c where c.shipment_id = ${shipments.id} and c.supplier_id = ${id} and c.voided_at is null)`)))
     .orderBy(desc(shipments.id));
-  const [stock, owed, paid, totals, metrics, pos] = await Promise.all([
+  const [stock, owed, paid, totals, metrics, pos, credit] = await Promise.all([
     replenishment(), fin ? payables({ supplierId: id }) : Promise.resolve(null), fin ? recentPayments(20, id) : Promise.resolve([]),
     fin ? db.select({ currency: importCosts.currency, n: sql<number>`coalesce(sum(${importCosts.amountCents}), 0)::float8` }).from(importCosts)
       .where(and(eq(importCosts.supplierId, id), isNull(importCosts.voidedAt))).groupBy(importCosts.currency) : Promise.resolve([]),
-    supplierMetrics(), listPurchaseOrders({ supplierId: id, limit: 10 }),
+    supplierMetrics(), listPurchaseOrders({ supplierId: id, limit: 10 }), fin ? advancesBySupplier(id) : Promise.resolve([]),
   ]);
   const m = metrics.get(id);
   const lead = s.leadTimeDays ?? m?.leadDays ?? defaultLeadDays(s);
@@ -93,6 +94,7 @@ export default async function SupplierPage({ params, searchParams }: { params: P
           <div className={"stat" + (owedCop > 0 ? " warn" : "")}><span>Le debemos</span><b>{money(owedCop)}</b><small>{owedUsd ? usd(owedUsd) : "Nada en dólares"}</small></div>
           <div className={"stat" + (late.length ? " bad" : "")}><span>Vencido</span><b>{money(late.reduce((t, r) => t + (r.status.copPending ?? 0), 0))}</b><small>{late.length ? `${late.length} pagos atrasados` : "Al día"}</small></div>
           <div className="stat"><span>Facturado</span><b>{billedUsd ? usd(billedUsd) : money(billedCop)}</b><small>{billedUsd && billedCop ? `+ ${money(billedCop)}` : `${ships.length} contenedores`}</small></div>
+          <div className={"stat" + (credit.length ? " good" : "")} title="Lo pagado de más: se aplica solo a sus próximas facturas"><span>Saldo a favor</span><b>{credit.length ? credit.map((c) => inCurrency(c.cents, c.currency)).join(" · ") : "—"}</b><small>{credit.length ? "Paga sus próximas facturas" : "Nada pagado de más"}</small></div>
           <div className="stat"><span>Abonado (últimos)</span><b>{money(paidCop)}</b><small>{paid.length} abonos</small></div>
         </div>
       )}

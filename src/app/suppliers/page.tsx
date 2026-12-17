@@ -6,7 +6,8 @@ import { db } from "@/db";
 import { suppliers } from "@/db/schema";
 import { listStock, listSuppliers, stockStatus } from "@/lib/inventory";
 import { payables } from "@/lib/import-finance";
-import { SUPPLIER_KINDS, usd } from "@/lib/import-costing";
+import { SUPPLIER_KINDS, inCurrency, usd } from "@/lib/import-costing";
+import { advancesBySupplier } from "@/lib/supplier-payments";
 import { supplierRow, supplierSchema } from "@/lib/supplier-form";
 import { money } from "@/lib/format";
 import { msg, one, type SP } from "@/lib/params";
@@ -36,7 +37,7 @@ export default async function Suppliers({ searchParams }: { searchParams: SP }) 
   const fin = seesFinance(await currentUser());
   const sp = await searchParams;
   const kind = KINDS.find(([k]) => k === one(sp.k))?.[0];
-  const [list, stock, owed, metrics] = await Promise.all([listSuppliers(true), listStock(), fin ? payables() : Promise.resolve(null), supplierMetrics()]);
+  const [list, stock, owed, metrics, credits] = await Promise.all([listSuppliers(true), listStock(), fin ? payables() : Promise.resolve(null), supplierMetrics(), fin ? advancesBySupplier() : Promise.resolve([])]);
   const shown = list.filter((s) => !kind || s.kind === kind);
   const debt = new Map<number, { cop: number; usd: number; late: number; n: number }>();
   for (const r of owed?.rows ?? []) {
@@ -72,7 +73,8 @@ export default async function Suppliers({ searchParams }: { searchParams: SP }) 
                   <td className="hide-sm">{s.contactName ?? "—"}<div className="muted small">{[s.phone, s.email].filter(Boolean).join(" · ")}</div></td>
                   <td className="hide-sm wrap">{s.paymentTerms ?? <span className="muted">—</span>}<div className="muted small">Factura en {s.currency === "USD" ? "dólares" : "pesos"}</div></td>
                   <td className="num hide-sm">{(() => { const m = metrics.get(s.id); const lead = s.leadTimeDays ?? m?.leadDays; return <>{lead != null ? `${lead} d` : <span className="muted">—</span>}{m?.fillRate != null && <div className="muted small">cumple {Math.round(m.fillRate)}%</div>}</>; })()}</td>
-                  {fin && <td className="num">{d ? <><b>{money(d.cop)}</b>{d.usd > 0 && <div className="muted small">{usd(d.usd)}</div>}{d.late > 0 && <div><span className="pill out">Vencido {money(d.late)}</span></div>}</> : <span className="muted">—</span>}</td>}
+                  {fin && <td className="num">{d ? <><b>{money(d.cop)}</b>{d.usd > 0 && <div className="muted small">{usd(d.usd)}</div>}{d.late > 0 && <div><span className="pill out">Vencido {money(d.late)}</span></div>}</> : <span className="muted">—</span>}
+                    {credits.filter((c) => c.supplierId === s.id).map((c) => <div key={c.currency} className="small" style={{ color: "var(--in)" }}>A favor {inCurrency(c.cents, c.currency)}</div>)}</td>}
                   <td className="num">{items.length || "—"}{low > 0 && <div><span className="pill low">{low} por pedir</span></div>}</td>
                 </tr>
               );

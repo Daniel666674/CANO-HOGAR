@@ -102,7 +102,7 @@ async function main() {
   // Abonos
   await assert.rejects(addPayment({ costId: dep, paidOn: todayISO(), amountCents: 150_000, userId: u.id }), /TRM/, "USD needs the TRM paid");
   await assert.rejects(addPayment({ costId: dep, paidOn: iso(2), amountCents: 150_000, fxRate: 4000, userId: u.id }), /futura/);
-  await assert.rejects(addPayment({ costId: dep, paidOn: todayISO(), amountCents: 150_001, fxRate: 4000, userId: u.id }), /supera el saldo/);
+  await assert.rejects(addPayment({ costId: iva, paidOn: todayISO(), amountCents: 1_000_000_01, userId: u.id }), /supera el saldo/, "no supplier: nowhere to keep the extra");
   await addPayment({ costId: dep, paidOn: iso(-59), amountCents: 100_000, fxRate: 4000, userId: u.id });
   const p2 = await addPayment({ costId: dep, paidOn: iso(-50), amountCents: 50_000, fxRate: 4100, userId: u.id });
   await assert.rejects(voidCost(dep, u.id), /abonos/);
@@ -140,6 +140,17 @@ async function main() {
   const final = f.lines.values().next().value!.landed;
   assert.equal(final, 2_330_000, "real cost $23.300 per unit");
   assert.equal(f.pendingCop, 1_000_000_00, "only the VAT is left");
+  // Paying more than an item owes: the extra stays as that supplier's credit and pays its next invoice.
+  const other = await createShipment({ container: "IFCR " + tag, locationId: loc.id, userId: u.id });
+  const truck = await addCost({ shipmentId: other, concept: "transporte", supplierId: fwd.id, currency: "COP", amountCents: 100_000_00, userId: u.id });
+  await addPayment({ costId: truck, paidOn: todayISO(), amountCents: 150_000_00, userId: u.id });
+  const { advancesBySupplier } = await import("../src/lib/supplier-payments");
+  assert.deepEqual((await advancesBySupplier(fwd.id)).map((a) => [a.currency, a.cents]), [["COP", 50_000_00]], "the extra is the forwarder's credit");
+  assert.equal((await payables({ supplierId: fwd.id })).rows.filter((r) => r.currency === "COP").length, 0, "the trucking is paid");
+  const next = await addCost({ shipmentId: other, concept: "transporte", supplierId: fwd.id, currency: "COP", amountCents: 30_000_00, userId: u.id });
+  assert.ok(!(await payables({ supplierId: fwd.id })).rows.some((r) => r.id === next), "its next invoice is paid from the credit");
+  assert.deepEqual((await advancesBySupplier(fwd.id)).map((a) => a.cents), [20_000_00]);
+  console.log("supplier credit OK");
   const changes = await closeCosting(id, u.id);
   assert.equal(changes.length, 1);
   assert.equal((await getProduct(blanket.id))!.costCents, 2_330_000, "the 500 still in stock carry the new cost");
