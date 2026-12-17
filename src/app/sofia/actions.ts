@@ -166,12 +166,22 @@ export async function saveNoticeSettings(formData: FormData) {
   redirect(msg("/sofia?tab=avisos", "ok", n === 0 ? "No había cambios para guardar." : `${n} ${n === 1 ? "ajuste guardado" : "ajustes guardados"}.`));
 }
 
+export async function savePilotSettings(formData: FormData) {
+  const me = await requireAdmin();
+  let n = 0;
+  try { n = await saveGroup("sofia_piloto", formData, me.id); }
+  catch (e) { if (e instanceof SettingError) redirect(msg("/sofia?tab=avisos", "error", e.message)); throw e; }
+  revalidatePath("/sofia");
+  redirect(msg("/sofia?tab=avisos", "ok", n === 0 ? "No había cambios para guardar." : `${n} ${n === 1 ? "ajuste guardado" : "ajustes guardados"}.`));
+}
+
 /** Morning summary / urgent alerts on or off for one person. */
 export async function toggleNotice(formData: FormData) {
   await requireAdmin();
   const id = Number(formData.get("id"));
   const on = formData.get("on") === "1";
-  const field = formData.get("field") === "alerts" ? { sofiaAlerts: on } : { sofiaDigest: on };
+  const f = formData.get("field");
+  const field = f === "alerts" ? { sofiaAlerts: on } : f === "autopilot" ? { sofiaAutopilot: on } : { sofiaDigest: on };
   await db.update(users).set(field).where(eq(users.id, id));
   revalidatePath("/sofia");
   redirect(backOf(formData, "/sofia?tab=avisos"));

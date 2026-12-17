@@ -4,7 +4,7 @@
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, shipments } from "@/db/schema";
-import { monthReportPdf, orderPdf, quotePdf, statementPdf, valueReportPdf } from "@/lib/documents";
+import { monthReportPdf, orderPdf, purchaseOrderPdf, quotePdf, statementPdf, valueReportPdf } from "@/lib/documents";
 import { getQuote, quoteLabel } from "@/lib/quotes";
 import { customersToCall } from "@/lib/home";
 import { orderLabel, remisionLabel } from "@/lib/sales";
@@ -160,10 +160,10 @@ export const DOC_TOOLS: ToolDef[] = [
   },
   {
     name: "enviar_documento",
-    description: "Envía un PDF por este mismo WhatsApp a la persona que escribe (para que lo revise o se lo reenvíe al cliente): cotizacion (número COT), pedido (confirmación del pedido, número PED), remision (número PED o REM del pedido despachado), estado_cuenta (cliente_id), informe_mes (informe mensual del dueño, mes AAAA-MM; solo administradores) o valor_sofia («lo que Sofía hizo»: mensajes atendidos, horas ahorradas y su valor en el mes AAAA-MM; solo administradores). Después de usarla di en una frase qué le mandaste; el PDF llega justo después de tu mensaje.",
+    description: "Envía un PDF por este mismo WhatsApp a la persona que escribe (para que lo revise o se lo reenvíe al cliente): cotizacion (número COT), pedido (confirmación del pedido, número PED), remision (número PED o REM del pedido despachado), estado_cuenta (cliente_id), informe_mes (informe mensual del dueño, mes AAAA-MM; solo administradores) o valor_sofia («lo que Sofía hizo»: mensajes atendidos, horas ahorradas y su valor en el mes AAAA-MM; solo administradores), orden_compra (número OC, para revisarla y mandársela al proveedor; solo administradores). Después de usarla di en una frase qué le mandaste; el PDF llega justo después de tu mensaje.",
     schema: obj({
-      tipo: enm(["cotizacion", "pedido", "remision", "estado_cuenta", "informe_mes", "valor_sofia"]),
-      numero: str("Número de la cotización o del pedido (ej. 'COT-00030', 'PED-00145', '145'); vacío si no aplica"),
+      tipo: enm(["cotizacion", "pedido", "remision", "estado_cuenta", "informe_mes", "valor_sofia", "orden_compra"]),
+      numero: str("Número de la cotización, del pedido o de la orden de compra (ej. 'COT-00030', 'PED-00145', 'OC-00012', '145'); vacío si no aplica"),
       cliente_id: int("Para estado_cuenta; 0 si no aplica"),
       mes: str("Para informe_mes y valor_sofia: AAAA-MM; vacío = el mes pasado"),
     }, ["tipo"]),
@@ -213,6 +213,15 @@ export const DOC_TOOLS: ToolDef[] = [
         const doc = await monthReportPdf(ym);
         attach(ctx, doc, `📊 Informe de ${monthName(ym)}`);
         return { enviado: doc.name, mes: monthName(ym), parcial: ym === todayISO().slice(0, 7) };
+      }
+      if (tipo === "orden_compra") {
+        if (!isAdmin(u)) throw new ToolError("Las órdenes de compra (con costos) son solo para administradores.");
+        const id = Number(String(i.numero ?? "").replace(/\D/g, "")) || 0;
+        if (!id) throw new ToolError("¿Qué orden de compra? Dime el número (OC-00012).");
+        const doc = await purchaseOrderPdf(id);
+        if (!doc) throw new ToolError(`No existe la orden de compra ${id}.`);
+        attach(ctx, doc, `🧾 ${doc.name.replace(/\.pdf$/, "")}`);
+        return { enviado: doc.name };
       }
       throw new ToolError("Tipo de documento no válido.");
     },

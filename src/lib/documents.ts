@@ -9,6 +9,7 @@ import { daysAgoISO, todayISO } from "@/lib/format";
 import { unitShort } from "@/lib/units";
 import { company } from "@/lib/settings";
 import { getQuote, quoteLabel } from "@/lib/quotes";
+import { getPurchaseOrder, poLabel } from "@/lib/purchase-orders";
 import { monthReport } from "@/lib/owner-report";
 import { humanLine, humanRows, valueHeadline, valueReport } from "@/lib/sofia/value";
 
@@ -191,6 +192,27 @@ async function buildOrder(o: OrderDetail, kind: "rem" | "ped", prices: boolean) 
   }
   d.footer(kind === "rem" ? d.co.docFooter : "Confirmación de pedido. Los precios y la disponibilidad se confirman al despachar.");
   return { bytes: await d.bytes(), name: `${kind === "rem" ? remisionLabel(o.remisionNumber) : orderLabel(o.id)}.pdf`, title };
+}
+
+/** Purchase order for the supplier: what to bring, to which warehouse, by when. */
+export async function purchaseOrderPdf(id: number) {
+  const po = await getPurchaseOrder(id);
+  if (!po) return null;
+  const title = `Orden de compra ${poLabel(po.id)}`;
+  const d = await Doc.create(title);
+  d.header(title, [`Fecha ${dayTime(po.createdAt)}`, po.expectedOn ? `Entregar a más tardar ${day(po.expectedOn)}` : ""].filter(Boolean));
+  d.parties([
+    { label: "Proveedor", lines: [po.supplier, po.supplierPhone ?? ""] },
+    { label: "Entregar en", lines: [po.location] },
+    { label: "Pide", lines: [d.co.name, d.co.idLine, d.co.contactLine] },
+  ]);
+  const cols: Col[] = [{ title: "#", w: 24 }, { title: "Código", w: 80 }, { title: "Descripción", w: 210 }, { title: "Cantidad", w: 60, align: "right" }, { title: "Und", w: 40 }, { title: "Costo", w: 50, align: "right" }, { title: "Subtotal", w: 60, align: "right" }];
+  const rows = po.lines.map((l, i) => [String(i + 1), l.sku, l.name, qty(l.qtyOrdered), unitShort(l.unit), money(l.unitCostCents), money(Math.round(l.qtyOrdered * l.unitCostCents))]);
+  const total = po.lines.reduce((t, l) => t + Math.round(l.qtyOrdered * l.unitCostCents), 0);
+  d.table(cols, rows, { foot: [["", "", `${po.lines.length} ${po.lines.length === 1 ? "producto" : "productos"}`, "", "", "Total", money(total)]] });
+  if (po.notes) { d.y -= 4; d.para(`Notas: ${po.notes}`, M, W - 2 * M); }
+  d.footer("Por favor confirme disponibilidad, precio y fecha de entrega respondiendo a este mensaje.");
+  return { bytes: await d.bytes(), name: `${poLabel(po.id)}.pdf`, title };
 }
 
 /** Quote for the customer: prices, the discount over list price and until when they hold. */

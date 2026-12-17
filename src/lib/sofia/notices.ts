@@ -229,7 +229,7 @@ export type Outcome = { status: "sent" | "queued" | "failed" | "skipped"; via?: 
  * Sends one notice: free text inside the 24-hour window, the template outside it (the text waits).
  * Everything is recorded, and what went out also appears in the person's conversation.
  */
-export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manual" | "aviso" | "camara", b: Built, s: Settings, sender: Sender = realSender, force = false): Promise<Outcome> {
+export async function deliver(u: NoticeUser, kind: "resumen" | "alerta" | "manual" | "aviso" | "camara" | "piloto" | "guardian" | "caja", b: Built, s: Settings, sender: Sender = realSender, force = false): Promise<Outcome> {
   if (!u.phone) return { status: "skipped", error: "Sin número de WhatsApp" };
   const open = await inWindow(u.phone);
   // A quiet morning is not worth a paid template: only people inside the window get "todo en orden".
@@ -309,6 +309,35 @@ export async function runNotices(slot: "manana" | "tarde", opts: { sender?: Send
   if (!opts.sender && !whatsappConfigured()) return { ...res, skipped: "WhatsApp sin conectar" };
   if (!opts.ignoreSunday && isSunday(opts.now)) return { ...res, skipped: "Domingo: no se envían avisos" };
   const cache = new Map<string, Alert[]>();
+  // The owner's autopilot runs first: the tasks it leaves for the sellers show up in their own summary.
+  const pilots = new Map<number, { u: NoticeUser; b: Built }>();
+  if (slot === "manana" && s.sofia_autopilot) {
+    const ap = await import("@/lib/sofia/autopilot");
+    const extra = await import("@/lib/sofia/cash").then((c) => c.cashWarning(s)).catch(() => [] as string[]);
+    for (const o of await ap.owners()) {
+      try {
+        const r = await ap.runAutopilot(o, { sender: opts.sender, s, extra });
+        if (r) pilots.set(o.id, { u: o, b: { body: r.body, keys: [`piloto:${r.batch}`], count: r.count } });
+      } catch (e) {
+        res.failed++;
+        res.people.push({ name: o.name, kind: "piloto", status: "failed", error: (e as Error).message.slice(0, 200) });
+      }
+    }
+  }
+  const sendPilot = async (u: NoticeUser, digestQueued: boolean) => {
+    const p = pilots.get(u.id);
+    if (!p) return;
+    pilots.delete(u.id);
+    try {
+      const { sendPilot: send } = await import("@/lib/sofia/autopilot");
+      const o = await send(p.u, p.b, s, opts.sender ?? realSender, digestQueued);
+      if (o.status === "sent") res.sent++; else if (o.status === "queued") res.queued++; else if (o.status === "failed") res.failed++; else res.quiet++;
+      res.people.push({ name: u.name, kind: "piloto", status: o.status, error: "error" in o ? o.error : undefined });
+    } catch (e) {
+      res.failed++;
+      res.people.push({ name: u.name, kind: "piloto", status: "failed", error: (e as Error).message.slice(0, 200) });
+    }
+  };
   for (const u of await recipients()) {
     let kind: "resumen" | "alerta" | null = null;
     let b: Built | null = null;
@@ -320,11 +349,14 @@ export async function runNotices(slot: "manana" | "tarde", opts: { sender?: Send
       const o = await deliver(u, kind, b, s, opts.sender);
       if (o.status === "sent") res.sent++; else if (o.status === "queued") res.queued++; else if (o.status === "failed") res.failed++; else res.quiet++;
       res.people.push({ name: u.name, kind, status: o.status, error: o.error });
+      await sendPilot(u, o.status === "queued");
     } catch (e) {
       res.failed++;
       res.people.push({ name: u.name, kind, status: "failed", error: (e as Error).message.slice(0, 200) });
     }
   }
+  // Owners who don't get the summary (or had nothing in it) still get their list.
+  for (const { u } of [...pilots.values()]) await sendPilot(u, false);
   return res;
 }
 

@@ -3,7 +3,7 @@
 // valued with a deliberately low number of minutes, shown next to the result so anyone can check the math.
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { assistantEvents, assistantNotices, assistantPending, payments, shipmentFiles, users } from "@/db/schema";
+import { assistantEvents, assistantNotices, assistantPending, payments, shipmentFiles, sofiaActions, users } from "@/db/schema";
 import { getAllSettings } from "@/lib/settings";
 import { monthName, previousMonth } from "@/lib/owner-report";
 
@@ -22,11 +22,13 @@ export const MINUTES = {
   aviso: { min: 2, label: "Recordatorios y avisos pedidos", how: "estar pendiente y avisar a tiempo" },
   archivo: { min: 2, label: "Archivos guardados en contenedores", how: "descargar del WhatsApp y subirlo al contenedor" },
   linea: { min: 0.5, label: "Líneas de factura cargadas a contenedores", how: "digitar cada producto de la factura del proveedor" },
+  piloto: { min: 8, label: "Acciones del piloto automático", how: "revisar existencias, cotizaciones, clientes, despachos y pagos, y hacer el seguimiento (órdenes de compra, tareas, avisos)" },
+  revision: { min: 20, label: "Revisiones de la noche con hallazgos", how: "revisar a mano ventas, descuentos, pagos y ajustes del día" },
 } as const;
 export type WorkKind = keyof typeof MINUTES;
 
 const CHANGE_LABEL: Record<string, string> = {
-  pedido: "Pedidos", cotizacion: "Cotizaciones", convertir_cotizacion: "Cotizaciones convertidas en pedido", pago: "Pagos registrados", abono_proveedor: "Abonos a proveedores", comprobante: "Comprobantes adjuntados", despacho: "Despachos",
+  pedido: "Pedidos", cotizacion: "Cotizaciones", convertir_cotizacion: "Cotizaciones convertidas en pedido", pago: "Pagos registrados", abono_proveedor: "Abonos a proveedores", pagos_extracto: "Pagos registrados desde el extracto", comprobante: "Comprobantes adjuntados", despacho: "Despachos",
   entrada: "Entradas de mercancía", ajuste: "Ajustes de inventario", traslado: "Traslados entre bodegas", cliente: "Clientes", producto: "Productos", precio: "Precios",
   devolucion: "Devoluciones", ubicacion: "Ubicaciones en bodega", guardar_documento: "Documentos guardados en contenedores", lineas_contenedor: "Facturas cargadas a contenedores",
   contacto: "Llamadas y visitas registradas", recibir_oc: "Órdenes de compra recibidas", cierre_dia: "Cierres del día", contenedor: "Contenedores actualizados",
@@ -35,7 +37,7 @@ const CHANGE_LABEL: Record<string, string> = {
 const QUERY_GROUP: Record<string, string> = {
   buscar_productos: "Existencias y productos", ultimos_movimientos: "Existencias y productos", listar_bodegas: "Existencias y productos",
   pedidos: "Pedidos y despachos", ver_pedido: "Pedidos y despachos", pendientes_del_dia: "Pendientes del día", cotizaciones: "Cotizaciones",
-  cartera: "Cartera y cobros", seguimiento_clientes: "Clientes", buscar_clientes: "Clientes", cuentas_de_dinero: "Caja y bancos", cuentas_por_pagar: "Cuentas por pagar", pagos_registrados: "Cuentas por pagar",
+  cartera: "Cartera y cobros", seguimiento_clientes: "Clientes", buscar_clientes: "Clientes", cuentas_de_dinero: "Caja y bancos", cuentas_por_pagar: "Cuentas por pagar", pagos_registrados: "Cuentas por pagar", flujo_caja: "Caja y bancos", piloto_automatico: "Piloto automático", revision_del_dia: "Revisión del día",
   ventas_del_mes: "Ventas", ventas_periodo: "Ventas", importaciones: "Importaciones", documentos_contenedor: "Importaciones", leer_archivo: "Importaciones",
   ordenes_de_compra: "Compras", aprobaciones_pendientes: "Aprobaciones", devoluciones_pendientes: "Devoluciones", mis_avisos: "Recordatorios", ver_camara: "Cámaras", actividad_camaras: "Cámaras", estado_camaras: "Cámaras",
 };
@@ -87,6 +89,9 @@ export async function valueReport(ym: string) {
     .from(assistantPending).where(and(eq(assistantPending.kind, "lineas_contenedor"), eq(assistantPending.status, "done"), eq(assistantPending.dryRun, false),
       gte(assistantPending.decidedAt, from), lt(assistantPending.decidedAt, to)));
 
+  const [{ acts }] = await db.select({ acts: sql<number>`count(*)::int` }).from(sofiaActions)
+    .where(and(eq(sofiaActions.status, "done"), gte(sofiaActions.decidedAt, from), lt(sofiaActions.decidedAt, to)));
+
   // Collections: customers reminded by Sofía and what they paid in the next 15 days.
   const reminded = new Map<number, Date>();
   let cobroMsgs = 0;
@@ -112,6 +117,7 @@ export async function valueReport(ym: string) {
   const work: { kind: WorkKind; count: number }[] = [
     { kind: "respuesta", count: a.replies }, { kind: "cambio", count: changesTotal }, { kind: "documento", count: a.docs }, { kind: "cobro", count: cobroMsgs },
     { kind: "resumen", count: nOf(["resumen", "manual", "alerta"]) }, { kind: "aviso", count: nOf(["aviso"]) }, { kind: "archivo", count: files }, { kind: "linea", count: lines },
+    { kind: "piloto", count: acts }, { kind: "revision", count: nOf(["guardian"]) },
   ];
   const rows = work.map((w) => ({ ...w, ...MINUTES[w.kind], hours: (w.count * MINUTES[w.kind].min) / 60 }));
   const hours = rows.reduce((t, r) => t + r.hours, 0);

@@ -64,8 +64,8 @@ export async function orderFor(u: SofiaUser, id: number) {
   return o;
 }
 
-export const MONEY_TOOLS = ["proponer_pago", "proponer_precio", "proponer_abono_proveedor", "proponer_adjuntar_comprobante"];
-export const MONEY_KINDS = ["pago", "precio", "abono_proveedor", "comprobante"];
+export const MONEY_TOOLS = ["proponer_pago", "proponer_precio", "proponer_abono_proveedor", "proponer_adjuntar_comprobante", "proponer_pagos_extracto"];
+export const MONEY_KINDS = ["pago", "precio", "abono_proveedor", "comprobante", "pagos_extracto"];
 
 export const OPS: ToolDef[] = [
   /* ─────────── Lookups ─────────── */

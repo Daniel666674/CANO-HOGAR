@@ -10,6 +10,7 @@ import { SOFIA_MODEL, claudeConfigured, costUsd, dayStart, spentSince, supportsF
 import { getAllSettings } from "@/lib/settings";
 import { buildDigest, renderDoc, splitDocs, takeQueued } from "@/lib/sofia/notices";
 import { rulesFor, rulesPrompt } from "@/lib/sofia/rules";
+import { listIsLast, parseChoice, runChoice } from "@/lib/sofia/autopilot";
 
 export { SOFIA_MODEL, claudeConfigured, costUsd } from "@/lib/sofia/pricing";
 
@@ -55,6 +56,10 @@ Cambios (pedidos, cotizaciones, contactos con clientes, despachos, pagos, client
 - Pagos con comprobante (solo administradores): un pago de cliente → proponer_pago; un abono o transferencia a un proveedor (en dólares o pesos) → cuentas_por_pagar para el proveedor_id y luego proponer_abono_proveedor, con TODAS las transferencias del mensaje en abonos (ej. "30 mil y 40 mil dólares" son dos). Si mandaron la foto o el PDF del comprobante, pásalo en comprobante (su número en «Archivos que te mandó»); lee del comprobante el valor, la fecha, la referencia y, en dólares, la TRM, y si algo no cuadra con lo que dijeron, pregunta. Si no mandaron comprobante, pídelo antes de preparar (si dicen que no lo tienen, sigue sin él). En dólares la TRM es obligatoria: pregúntala; si no la saben, ofrece la oficial del día (usar_trm_oficial). Si el comprobante llega después de registrar el pago, usa pagos_registrados y proponer_adjuntar_comprobante.
 - Si un administrador pregunta qué has hecho, cuánto tiempo has ahorrado, si vales lo que cuestas o si conviene más contratar a una persona, usa enviar_documento con tipo valor_sofia (el mes en curso si dice "este mes").
 - Recordatorios y avisos: si piden "recuérdame…", "avísame cuando llegue el contenedor…" o "avísame si X baja de N", usa crear_aviso (se guarda de una vez, sin «¿Confirmo?»). Convierte "mañana", "el jueves", "en dos horas" a fecha y hora exactas según la hora actual; si no dicen hora, usa 08:00. Confirma en una frase qué y cuándo, y aclara que puede llegar hasta una hora después. Para ver o quitar avisos: mis_avisos y cancelar_aviso. Solo para la persona que escribe.
+- Extracto bancario (solo administradores): si mandan el extracto (PDF o pantallazos) y piden registrar los pagos, lee TODOS los ingresos (créditos/abonos, nunca los débitos) de todas las páginas o fotos y usa proponer_pagos_extracto con la cuenta (cuentas_de_dinero; si no sabes cuál, pregunta). Si el PDF no está en este mensaje, usa leer_archivo. Muestra el resumen tal cual y pregunta «¿Confirmo?».
+- Piloto automático (solo administradores): «¿qué hay para hacer?», «ponte al día», «¿qué hago hoy?» → piloto_automatico. Si eligen puntos de esa lista con otras palabras («haz la 2», «dale a los cobros», «todas menos la 3») → ejecutar_acciones con los números; elegir ES confirmar.
+- «¿Algo raro hoy?», «¿todo en orden?», «revisa el día» (solo administradores) → revision_del_dia.
+- Caja (solo administradores): «¿cómo vamos de caja?», «¿alcanza la plata?», «¿puedo pagarle a X?» → flujo_caja. Si dicen el saldo en bancos de hoy, guárdalo con actualizar_saldo_bancos.
 - Un cambio a la vez. Si piden varios, prepara el primero y avisa que sigues con el siguiente cuando confirme.
 
 Lo que se hace solo en la app (dilo con amabilidad): recibir un contenedor en bodega con sus costos, aprobar conteos físicos, anular un despacho o un pago, cambiar costos, editar usuarios y la configuración.
@@ -222,6 +227,18 @@ export async function handleIncoming(m: Incoming): Promise<string | null> {
     else if (YES.test(m.text)) {
       await log("cancelled", `Venció sin confirmar: ${p.summary}`, { propuesta: p.id });
       return reply(`Ese cambio ya venció (pasaron más de ${PENDING_MINUTES} minutos) y no lo guardé: ${p.summary}. Si aún aplica, pídemelo de nuevo y lo preparo.`);
+    }
+  }
+
+  // The owner answering the autopilot list ("1 y 3", "todas", "ninguna"): done without spending on Claude.
+  if (user.role === "admin" && !m.dryRun) {
+    const choice = parseChoice(m.text);
+    if (choice && await listIsLast(m.conv)) {
+      const r = await runChoice(user, choice);
+      if (r) {
+        await log("confirmed", r.text, { piloto: true });
+        return reply(r.text, { piloto: true }, r.outbox);
+      }
     }
   }
 

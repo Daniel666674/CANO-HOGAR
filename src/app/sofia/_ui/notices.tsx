@@ -7,17 +7,17 @@ import { whatsappConfigured } from "@/lib/sofia/whatsapp";
 import { formatPhone } from "@/lib/sofia/phone";
 import { buildDigest, buildUrgent, isSunday, lastNoticeByUser, noticeLog, recentKeys, splitDocs } from "@/lib/sofia/notices";
 import { SettingField } from "@/components/SettingField";
-import { cancelWatchAction, saveNoticeSettings, sendNoticeNow, toggleNotice } from "../actions";
+import { cancelWatchAction, saveNoticeSettings, savePilotSettings, sendNoticeNow, toggleNotice } from "../actions";
 import { activeWatches } from "@/lib/sofia/watches";
 import { ago, Chips, dayTime, WaText } from "./shared";
 
-type Person = { id: number; name: string; role: Role; phone: string | null; active: boolean; sofiaEnabled: boolean; sofiaDigest: boolean; sofiaAlerts: boolean; locationId: number | null };
+type Person = { id: number; name: string; role: Role; phone: string | null; active: boolean; sofiaEnabled: boolean; sofiaDigest: boolean; sofiaAlerts: boolean; sofiaAutopilot: boolean; locationId: number | null };
 
 const STATUS: Record<string, [string, string]> = {
   sent: ["Enviado", "in"], delivered: ["Entregado al responder", "in"], queued: ["Plantilla enviada · espera respuesta", "low"],
   failed: ["Falló", "out"], expired: ["Venció sin respuesta", ""],
 };
-const KIND: Record<string, string> = { resumen: "Resumen", alerta: "Aviso urgente", manual: "Resumen (envío manual)", aviso: "Recordatorio o aviso pedido", camara: "Cámaras" };
+const KIND: Record<string, string> = { resumen: "Resumen", alerta: "Aviso urgente", manual: "Resumen (envío manual)", aviso: "Recordatorio o aviso pedido", camara: "Cámaras", piloto: "Piloto automático", guardian: "Revisión de la noche", caja: "Caja" };
 
 export const TEMPLATE_TEXT = "Hola {{1}}, Sofía tiene {{2}} novedades de Cano Hogar para ti. Responde *ver* para recibirlas.";
 
@@ -72,7 +72,7 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
           <div className="card-head"><h2>Quién recibe qué</h2><Link href="/users" className="small">Números en Usuarios</Link></div>
           {people.length === 0 ? <div className="empty"><b>Nadie tiene WhatsApp registrado</b>Agrega el celular de cada persona en <Link href="/users">Usuarios</Link>.</div> : (
             <div className="table-wrap"><table className="table">
-              <thead><tr><th>Persona</th><th>Resumen</th><th>Urgentes</th><th>Último</th><th /></tr></thead>
+              <thead><tr><th>Persona</th><th>Resumen</th><th>Urgentes</th><th title="El dueño: lista de acciones de cada mañana, revisión de la noche y avisos de caja">Piloto</th><th>Último</th><th /></tr></thead>
               <tbody>{people.map((u) => {
                 const l = last.get(u.id);
                 return (
@@ -80,6 +80,7 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
                     <td><b>{u.name}</b><div className="small muted">{ROLE_LABEL[u.role]} · {formatPhone(u.phone!)}</div></td>
                     <td><Toggle id={u.id} field="digest" on={u.sofiaDigest} back={back} /></td>
                     <td>{u.role === "vendedor" ? <span className="small muted" title="Los vendedores reciben sus números en el resumen">solo resumen</span> : <Toggle id={u.id} field="alerts" on={u.sofiaAlerts} back={back} />}</td>
+                    <td>{u.role === "admin" ? <Toggle id={u.id} field="autopilot" on={u.sofiaAutopilot} back={back} /> : <span className="small muted">—</span>}</td>
                     <td className="small nowrap">{l ? <><span className={"dot " + (STATUS[l.status]?.[1] ?? "")} aria-hidden /> {ago(l.at)}</> : <span className="muted">nunca</span>}</td>
                     <td><Link href={`/sofia?tab=avisos&ver=${u.id}`} className="small nowrap">{pick?.id === u.id ? "Viendo ▸" : "Vista previa"}</Link></td>
                   </tr>
@@ -156,6 +157,11 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
           <div>{keysOf("sofia_avisos").map((k) => <SettingField key={k} k={k} v={s[k]} />)}</div>
           <div className="set-save"><button>Guardar ajustes de avisos</button></div>
         </form>
+        <form action={savePilotSettings} className="card set-form">
+          <div><h2 style={{ marginBottom: 2 }}>Piloto automático</h2><p className="muted small" style={{ margin: 0 }}>Solo le llega a quien tenga «Piloto» encendido arriba (el dueño). Nada con dinero se hace sin su «sí».</p></div>
+          <div>{keysOf("sofia_piloto").map((k) => <SettingField key={k} k={k} v={s[k]} />)}</div>
+          <div className="set-save"><button>Guardar piloto automático</button></div>
+        </form>
         <div className="card">
           <h2>Crear la plantilla en Meta (una sola vez)</h2>
           <p className="small">WhatsApp no deja que una empresa escriba primero con texto libre a alguien que no le ha escrito en las últimas 24 horas. Para eso se usa una plantilla aprobada; la persona responde «ver» y Sofía le manda el resumen completo.</p>
@@ -172,11 +178,11 @@ export async function NoticesTab({ team, s, sp }: { team: Person[]; s: Settings;
   );
 }
 
-function Toggle({ id, field, on, back }: { id: number; field: "digest" | "alerts"; on: boolean; back: string }) {
+function Toggle({ id, field, on, back }: { id: number; field: "digest" | "alerts" | "autopilot"; on: boolean; back: string }) {
   return (
     <form action={toggleNotice} className="inline">
       <input type="hidden" name="id" value={id} /><input type="hidden" name="field" value={field} /><input type="hidden" name="on" value={on ? "0" : "1"} /><input type="hidden" name="back" value={back} />
-      <button className={"tgl" + (on ? " on" : "")} role="switch" aria-checked={on} aria-label={field === "digest" ? "Resumen diario" : "Avisos urgentes"}><i /></button>
+      <button className={"tgl" + (on ? " on" : "")} role="switch" aria-checked={on} aria-label={field === "digest" ? "Resumen diario" : field === "autopilot" ? "Piloto automático" : "Avisos urgentes"}><i /></button>
     </form>
   );
 }

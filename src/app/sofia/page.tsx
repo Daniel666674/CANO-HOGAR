@@ -39,7 +39,7 @@ export default async function SofiaPage({ searchParams }: { searchParams: SP }) 
   const tab: Tab = (TABS.find(([t]) => t === sp.tab)?.[0] ?? "panel") as Tab;
 
   const [team, s, trm, recent, open, att, lastWa] = await Promise.all([
-    db.select({ id: users.id, name: users.name, role: users.role, phone: users.phone, active: users.active, sofiaEnabled: users.sofiaEnabled, sofiaDigest: users.sofiaDigest, sofiaAlerts: users.sofiaAlerts, locationId: users.locationId }).from(users).orderBy(users.name),
+    db.select({ id: users.id, name: users.name, role: users.role, phone: users.phone, active: users.active, sofiaEnabled: users.sofiaEnabled, sofiaDigest: users.sofiaDigest, sofiaAlerts: users.sofiaAlerts, sofiaAutopilot: users.sofiaAutopilot, locationId: users.locationId }).from(users).orderBy(users.name),
     getAllSettings(),
     trmOn().catch(() => null),
     db.select().from(assistantEvents).where(gte(assistantEvents.createdAt, new Date(Date.now() - 120e3))).orderBy(desc(assistantEvents.id)),

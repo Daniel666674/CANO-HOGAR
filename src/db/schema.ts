@@ -36,6 +36,7 @@ export const users = pgTable("users", {
   sofiaEnabled: boolean("sofia_enabled").notNull().default(true), // can write to Sofía by WhatsApp // WhatsApp number (digits with country code, e.g. 573001234567): lets Sofía recognize the person
   sofiaDigest: boolean("sofia_digest").notNull().default(false), // gets Sofía's morning summary by WhatsApp
   sofiaAlerts: boolean("sofia_alerts").notNull().default(false), // gets urgent alerts by WhatsApp during the day
+  sofiaAutopilot: boolean("sofia_autopilot").notNull().default(false), // the owner: gets the autopilot list, the night review and cash warnings
   /** Salesperson's commission % (null = the company default in Configuración). */
   commissionPct: numeric("commission_pct", { precision: 5, scale: 2, mode: "number" }),
 }, (t) => [uniqueIndex("users_phone_unique").on(t.phone)]);
@@ -845,6 +846,25 @@ export const cameraHub = pgTable("camera_hub", {
   version: text("version"),
   info: jsonb("info").$type<{ frigate?: boolean; diskFreeGb?: number | null; diskTotalGb?: number | null; note?: string | null }>(),
 });
+
+// Sofía's autopilot: each morning she looks at the business and PREPARES concrete actions (purchase orders, collection
+// messages, follow-ups for sellers, nudges to the warehouse). The person answers "1 y 3", "todas" or "ninguna".
+export const sofiaActions = pgTable("sofia_actions", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  batch: text("batch").notNull(),           // one list (a morning, or "¿qué hay para hacer?")
+  n: integer("n").notNull(),                // its number in the list
+  kind: text("kind").notNull(),             // orden_compra | cobros | seguimiento_cotizacion | reactivar_clientes | despacho_atrasado | pagar_proveedor
+  key: text("key").notNull(),               // what it is about, so the same thing is not proposed every day
+  title: text("title").notNull(),
+  detail: text("detail").notNull().default(""),
+  payload: jsonb("payload").notNull(),
+  auto: boolean("auto").notNull().default(false), // low-risk: done by itself when the setting allows
+  status: text("status").notNull().default("open"), // open | done | failed | skipped | expired
+  result: text("result"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  decidedAt: timestamp("decided_at"),
+}, (t) => [index("sofia_actions_user_idx").on(t.userId, t.status), index("sofia_actions_key_idx").on(t.key, t.createdAt)]);
 
 export const assistantNotices = pgTable("assistant_notices", {
   id: serial("id").primaryKey(),

@@ -218,6 +218,13 @@
       "when": 1797487231132,
       "tag": "0030_comprobantes",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797517640121,
+      "tag": "0031_piloto",
+      "breakpoints": true
     }
   ]
 }

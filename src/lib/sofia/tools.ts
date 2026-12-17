@@ -23,6 +23,10 @@ import { INVOICE_TOOLS, INVOICE_EXEC } from "@/lib/sofia/invoice";
 import { PAY_TOOLS, PAY_EXEC } from "@/lib/sofia/pay-tools";
 import { WATCH_TOOLS } from "@/lib/sofia/watches";
 import { CAMERA_TOOLS } from "@/lib/sofia/camera-tools";
+import { PILOT_TOOLS } from "@/lib/sofia/autopilot";
+import { CASH_TOOLS } from "@/lib/sofia/cash";
+import { STATEMENT_EXEC, STATEMENT_TOOLS } from "@/lib/sofia/statement";
+import { GUARDIAN_TOOLS } from "@/lib/sofia/guardian";
 export { ToolError, type SofiaUser, type ToolCtx, type Outgoing, type Attachment } from "@/lib/sofia/toolkit";
 
 const BASE: ToolDef[] = [
@@ -287,7 +291,7 @@ const BASE: ToolDef[] = [
   },
 ];
 
-const TOOLS: ToolDef[] = [...BASE, ...OPS, ...DOC_TOOLS, ...INVOICE_TOOLS, ...PAY_TOOLS, ...WATCH_TOOLS, ...CAMERA_TOOLS];
+const TOOLS: ToolDef[] = [...BASE, ...OPS, ...DOC_TOOLS, ...INVOICE_TOOLS, ...PAY_TOOLS, ...WATCH_TOOLS, ...CAMERA_TOOLS, ...PILOT_TOOLS, ...CASH_TOOLS, ...STATEMENT_TOOLS, ...GUARDIAN_TOOLS];
 
 /** The tool definitions this user may use, in the API's format. The last one carries the cache breakpoint. */
 const isChange = (name: string) => name.startsWith("proponer_");
@@ -336,7 +340,7 @@ export async function executePending(p: PendingRow, user: SofiaUser, allowChange
   if (!allowMoney && MONEY_KINDS.includes(p.kind)) return finish("failed", "Los pagos y precios por WhatsApp están desactivados en este momento: no se guardó nada.");
   if (p.dryRun) return finish("done", `Modo ensayo: no se guardó nada. Habría quedado: ${p.summary}`);
   try {
-    const op = OPS_EXEC[p.kind] ?? DOC_EXEC[p.kind] ?? INVOICE_EXEC[p.kind] ?? PAY_EXEC[p.kind];
+    const op = OPS_EXEC[p.kind] ?? DOC_EXEC[p.kind] ?? INVOICE_EXEC[p.kind] ?? PAY_EXEC[p.kind] ?? STATEMENT_EXEC[p.kind];
     if (op) return finish("done", await op(d, user, p.summary));
     if (p.kind !== "deshacer" && !isWh(user)) throw new ToolError("Tu rol ya no registra movimientos.");
     if (p.kind === "entrada") {
