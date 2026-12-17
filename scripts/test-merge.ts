@@ -9,15 +9,20 @@ import { hashPassword } from "../src/lib/password";
 import { recordMovement, findByCode, stockByLocation } from "../src/lib/inventory";
 import { resolveCode } from "../src/lib/codes";
 import { createOrder } from "../src/lib/sales";
-import { baseName, mergeProducts, suggestions, current } from "../src/lib/merge-products";
+import { baseName, ignoreSet, mergeProducts, suggestions, current, unifyAsNew, history, productsByCodes } from "../src/lib/merge-products";
 
 async function main() {
   /* ── Names ── */
   assert.equal(baseName("Tela Polar Azul Rey"), "Tela Polar");
-  assert.equal(baseName("Rollo lino gris claro 1,50m"), "Rollo lino 1,50m");
+  assert.equal(baseName("Tela embosada 1cm"), "Tela embosada");
+  assert.equal(baseName("Tela embosada 2 cm"), "Tela embosada");
+  assert.equal(baseName("Tela embosada estampada"), "Tela embosada");
+  assert.equal(baseName("Rollo lino gris claro 1,50m"), "Rollo lino");
   assert.equal(baseName("Tela antifluido color vinotinto"), "Tela antifluido");
   assert.equal(baseName("Tela peluche - Beige"), "Tela peluche");
   assert.equal(baseName("Tela peluche #a1b2c3"), "Tela peluche");
+  assert.equal(baseName("Tela toalla 150 x 200 lisa"), "Tela toalla");
+  assert.equal(baseName("Tela premium polar", ignoreSet("premium, nueva")), "Tela polar");
   assert.equal(baseName("Rojo"), "Rojo", "never leaves an empty name");
   console.log("names OK");
 
@@ -42,9 +47,10 @@ async function main() {
   const groups = await suggestions({ fabrics: true });
   const g = groups.find((x) => x.name === `Tela Merge${tag}` && x.unit === "m");
   assert.ok(g, "the three colors in meters form one group");
-  assert.deepEqual(g!.members.map((m) => m.id).sort(), [azul.id, rojo.id, verde.id].sort());
+  assert.deepEqual(g!.members.filter((m) => m.ok).map((m) => m.id).sort(), [azul.id, rojo.id, verde.id].sort());
   assert.equal(g!.qty, 200);
-  assert.ok(!groups.some((x) => x.members.some((m) => m.id === unidades.id)), "a different unit is not mixed in");
+  const odd = g!.members.find((m) => m.id === unidades.id);
+  assert.ok(odd && !odd.ok && /und/.test(odd.why ?? ""), "a different unit is shown but cannot be joined");
   console.log("suggestions OK");
 
   /* ── Documents that point to the colors ── */
@@ -110,6 +116,46 @@ async function main() {
   assert.equal(await current(rojo.id), morado.id, "chains collapse to the last product that stayed");
   assert.equal(await findByCode("77" + tag + "1"), morado.id);
   console.log("codes OK");
+
+  /* ── The owner's example: one new product with a new SKU, none of the old ones as main ── */
+  const mkE = (suffix: string, cost: number, extra: Partial<typeof products.$inferInsert> = {}) =>
+    db.insert(products).values({ sku: `EMB${tag}${suffix}`, name: `Tela embosada${tag} ${suffix}`, unit: "m", category: "Telas", costCents: cost, priceCents: 15_000, ...extra }).returning().then((r) => r[0]);
+  const e1 = await mkE("1cm", 8_000, { barcode: "88" + tag + "1" });
+  const e2 = await mkE("2cm", 11_000, { priceCents: 18_000 });
+  const e3 = await mkE("estampada", 9_000);
+  await recordMovement({ productId: e1.id, locationId: loc.id, type: "purchase", quantity: 30 });
+  await recordMovement({ productId: e2.id, locationId: loc.id, type: "purchase", quantity: 90 });
+  const sg = (await suggestions({ fabrics: true, q: `embosada${tag}` }));
+  assert.equal(sg.length, 1);
+  assert.equal(sg[0].name, `Tela embosada${tag}`);
+  assert.equal(sg[0].members.length, 3);
+  assert.equal(sg[0].sku, `TELA-EMBOSADA${tag}`);
+  assert.equal(sg[0].priceCents, 18_000, "price of the one with most stock");
+  await db.insert(products).values({ sku: `TELA-EMBOSADA${tag}`, name: "Ocupa el SKU", unit: "m" });
+  await assert.rejects(unifyAsNew({ ids: [e1.id, e2.id, e3.id], name: `Tela embosada${tag}`, sku: `tela-embosada${tag}`, userId: admin.id }), /ya la usa/);
+  assert.equal((await suggestions({ fabrics: true, q: `embosada${tag}` }))[0].sku, `TELA-EMBOSADA${tag}-2`, "a free SKU is suggested");
+  const u = await unifyAsNew({ ids: [e1.id, e2.id, e3.id], name: `Tela embosada${tag}`, sku: "", priceCents: 20_000, userId: admin.id });
+  assert.equal(u.sku, `TELA-EMBOSADA${tag}-2`);
+  assert.equal(u.merged, 3);
+  assert.equal(u.qty, 120);
+  const [nu] = await db.select().from(products).where(eq(products.id, u.target));
+  assert.ok(![e1.sku, e2.sku, e3.sku].includes(nu.sku), "none of the old SKUs is the main one");
+  assert.equal(nu.costCents, Math.round((30 * 8_000 + 90 * 11_000) / 120));
+  assert.equal(nu.priceCents, 20_000);
+  assert.equal(nu.category, "Telas");
+  assert.equal(nu.active, true);
+  assert.equal(await findByCode("88" + tag + "1"), nu.id, "old barcode still works");
+  assert.equal(await findByCode(e3.sku), nu.id, "old SKU still works");
+  assert.equal((await resolveCode(e2.sku))?.productId, nu.id);
+  const h = await history(50);
+  assert.deepEqual(h.find((x) => x.id === nu.id)?.old.map((o) => o.sku).sort(), [e1.sku, e2.sku, e3.sku].sort());
+  assert.equal((await suggestions({ fabrics: true, q: `embosada${tag}` })).length, 0, "nothing left to unify");
+  // By hand: codes typed, unknown ones reported.
+  const k1 = await mkE("A", 1_000), k2 = await mkE("B", 1_000);
+  const byCode = await productsByCodes(`${k1.sku}, ${k2.sku.toLowerCase()}, NOEXISTE${tag}`);
+  assert.deepEqual(byCode, { found: [k1.id, k2.id], unknown: [`NOEXISTE${tag}`] });
+  await assert.rejects(unifyAsNew({ ids: [k1.id], name: "Solo uno", userId: admin.id }), /al menos dos/);
+  console.log("unify as new OK");
   console.log("merge-products OK");
   process.exit(0);
 }
