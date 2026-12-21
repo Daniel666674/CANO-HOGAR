@@ -5,6 +5,7 @@ import { availability } from "@/lib/availability";
 import { int, fmtQty } from "@/lib/format";
 import { one, type SP } from "@/lib/params";
 import { Empty, PageHead } from "@/components/ui";
+import { metersText } from "@/lib/units";
 
 export const dynamic = "force-dynamic";
 
@@ -26,10 +27,10 @@ export default async function StockPage({ searchParams }: { searchParams: SP }) 
               <tr key={p.id}>
                 <td><Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}</div></td>
                 {locations.map((l) => { const n = qty(p.id, l.id); return <td className="num" key={l.id} style={n === 0 ? { color: "var(--muted)" } : undefined}>{fmtQty(n)}</td>; })}
-                <td className="num"><span className={"pill " + stockStatus(p)}>{fmtQty(p.qty)}</span></td>
+                <td className="num"><span className={"pill " + stockStatus(p)}>{fmtQty(p.qty)}</span>{p.unit === "rollo" && p.metersPerRoll ? <div className="muted small">{metersText(p.qty, p.unit, p.metersPerRoll)}</div> : null}</td>
                 {(() => { const a = av(p); return <>
                   <td className="num hide-sm">{a.reserved ? fmtQty(a.reserved) : <span className="muted">—</span>}</td>
-                  <td className="num"><b className={a.available < 0 ? "qty-out" : undefined}>{fmtQty(a.available)}</b></td>
+                  <td className="num"><b className={a.available < 0 ? "qty-out" : undefined}>{fmtQty(a.available)}</b>{p.unit === "rollo" && p.metersPerRoll ? <div className="muted small">{metersText(a.available, p.unit, p.metersPerRoll)}</div> : null}</td>
                   <td className="num hide-sm">{a.transit ? <span className="qty-in">+{fmtQty(a.transit)}</span> : <span className="muted">—</span>}</td>
                 </>; })()}
               </tr>

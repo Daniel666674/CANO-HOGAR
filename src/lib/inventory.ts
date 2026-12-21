@@ -178,7 +178,7 @@ export async function listStock(locationId?: number) {
       category: products.category, unit: products.unit, costCents: products.costCents,
       priceCents: products.priceCents, reorderPoint: products.reorderPoint, active: products.active,
       supplierId: products.supplierId, supplierName: suppliers.name, qty,
-      weightKg: products.weightKg, volumeM3: products.volumeM3,
+      weightKg: products.weightKg, volumeM3: products.volumeM3, metersPerRoll: products.metersPerRoll,
     })
     .from(products)
     .leftJoin(stockMovements, join)
@@ -374,9 +374,10 @@ const ALIASES: Record<string, string[]> = {
   barcode: ["codigo_de_barras", "barcode", "ean", "codigo_barras"],
   stock: ["stock", "cantidad", "existencias", "inventario", "stock_inicial"],
   supplier: ["proveedor", "supplier"],
+  meters: ["metros_por_rollo", "metros_rollo", "metros", "mts_por_rollo"],
 };
 
-export const IMPORT_HEADERS = ["sku", "nombre", "categoria", "unidad", "costo", "precio", "stock_minimo", "codigo_de_barras", "stock", "proveedor"];
+export const IMPORT_HEADERS = ["sku", "nombre", "categoria", "unidad", "costo", "precio", "stock_minimo", "codigo_de_barras", "stock", "proveedor", "metros_por_rollo"];
 
 export async function importProducts(table: string[][], locationId: number, userId?: number | null) {
   const result = { created: 0, skipped: [] as string[], errors: [] as string[] };
@@ -404,6 +405,9 @@ export async function importProducts(table: string[][], locationId: number, user
     const unit = rawUnit ? normalizeUnit(rawUnit) : "und";
     if (!unit) { result.errors.push(`Fila ${line} (${sku}): unidad «${rawUnit}» no reconocida. Usa metro, kilo, m2, rollo, unidad o paquete.`); continue; }
     if (!allowsDecimals(unit) && !Number.isInteger(stock)) { result.errors.push(`Fila ${line} (${sku}): el stock en ${unit} debe ser un número entero.`); continue; }
+    const rawMeters = get(r, "meters");
+    const metersPerRoll = rawMeters && unit === "rollo" ? round3(parseAmount(rawMeters)) : null;
+    if (metersPerRoll != null && (Number.isNaN(metersPerRoll) || metersPerRoll <= 0 || metersPerRoll > 100000)) { result.errors.push(`Fila ${line} (${sku}): metros por rollo inválidos.`); continue; }
     let supplierId: number | null = null;
     const sup = get(r, "supplier");
     if (sup) {
@@ -424,7 +428,7 @@ export async function importProducts(table: string[][], locationId: number, user
       const [p] = await db.insert(products).values({
         sku, name, category: get(r, "category") || null, unit,
         costCents: Math.round(cost * 100), priceCents: Math.round(price * 100), reorderPoint: reorder,
-        barcode: typed || await nextInternalBarcode(), supplierId,
+        barcode: typed || await nextInternalBarcode(), supplierId, metersPerRoll,
       }).returning();
       existing.add(sku.toLowerCase());
       if (stock > 0) await recordMovement({ productId: p.id, locationId, type: "purchase", quantity: stock, reference: "Importación", note: "Stock inicial", userId });

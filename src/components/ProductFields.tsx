@@ -16,6 +16,7 @@ export function ProductFields({ p, suppliers, finance = false }: { p?: StockRow;
           {p && !known && <option value={p.unit}>{p.unit}</option>}
         </select>
       </label>
+      <label>Metros por rollo<input name="metersPerRoll" type="number" min="0" step="any" defaultValue={p?.metersPerRoll ?? ""} placeholder="Solo si la unidad es Rollo. Ej. 100" inputMode="decimal" /></label>
       {finance && <label>Costo (COP)<input name="cost" type="number" min="0" step="any" required defaultValue={p ? p.costCents / 100 : 0} /></label>}
       {finance && <label>Precio de venta (COP)<input name="price" type="number" min="0" step="any" required defaultValue={p ? p.priceCents / 100 : 0} /></label>}
       <label>Stock mínimo (alerta)<input name="reorderPoint" type="number" min="0" step="any" required defaultValue={p?.reorderPoint ?? 0} /></label>

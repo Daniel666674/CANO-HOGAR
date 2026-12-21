@@ -1,4 +1,4 @@
-import { unitShort } from "@/lib/units";
+import { metersText, rollMeters, unitShort } from "@/lib/units";
 import Link from "next/link";
 import { listStock, stockStatus } from "@/lib/inventory";
 import { availability } from "@/lib/availability";
@@ -9,6 +9,8 @@ import { isWarehouse, seesFinance, seesPrices, requireUser } from "@/lib/session
 import { mainPhotos } from "@/lib/photos";
 
 export const dynamic = "force-dynamic";
+
+const plural = (n: number) => (n === 1 ? "1 producto en rollos" : `${n} productos en rollos`);
 
 const FILTERS = [["all", "Activos"], ["low", "Por reponer"], ["out", "Agotados"], ["inactive", "Inactivos"]] as const;
 const SORTS: Record<string, string> = { name: "Nombre", stock: "Stock (menor)", value: "Valor", margin: "Margen" };
@@ -37,6 +39,11 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
     return `/products?${p}`;
   };
   const totalCost = rows.reduce((s, p) => s + p.qty * p.costCents, 0);
+  // Fabric in rolls: how many rolls and how many meters this list holds, and rolls still missing their meters.
+  const rolls = rows.filter((p) => p.unit === "rollo");
+  const rollCount = rolls.reduce((s, p) => s + p.qty, 0);
+  const meters = rolls.reduce((s, p) => s + (rollMeters(p.qty, p.unit, p.metersPerRoll) ?? 0), 0);
+  const noMeters = rolls.filter((p) => !p.metersPerRoll).length;
 
   return (
     <>
@@ -45,8 +52,16 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
         {fin && <Link className="btn ghost" href="/products/import">Importar CSV</Link>}
         {fin && <a className="btn ghost" href="/api/export/products">Exportar</a>}
         {me.role === "admin" && <Link className="btn ghost" href="/products/unificar">Unificar</Link>}
+        {isWarehouse(me) && <Link className="btn ghost" href="/products/metros">Metros por rollo</Link>}
       </PageHead>
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
+      {rolls.length > 0 && (
+        <div className="stats">
+          <div className="stat"><span>Rollos en esta lista</span><b>{fmtQty(rollCount)}</b><small>{plural(rolls.length)}</small></div>
+          <div className={"stat" + (noMeters ? " warn" : "")}><span>Metros en esta lista</span><b>{fmtQty(Math.round(meters))} m</b>
+            <small>{noMeters ? <Link href="/products/metros">{noMeters === 1 ? "1 producto sin metros por rollo" : `${noMeters} productos sin metros por rollo`}</Link> : "Todos los rollos tienen sus metros"}</small></div>
+        </div>
+      )}
 
       <div className="chips">
         {FILTERS.map(([k, label]) => <Link key={k} className={"chip" + (f === k ? " on" : "")} href={href({ f: k })}>{label}</Link>)}
@@ -71,7 +86,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
               <tr key={p.id}>
                 <td>{photos.has(p.id) && <img className="thumb" src={`/api/photos/${photos.get(p.id)}`} alt="" loading="lazy" />}<Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.barcode ? ` · ${p.barcode}` : ""}</div></td>
                 <td className="hide-sm">{p.category ?? "—"}</td>
-                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}</td>
+                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}{p.unit === "rollo" && p.metersPerRoll ? <div className="muted small">{metersText(p.qty, p.unit, p.metersPerRoll)}</div> : null}</td>
                 {(() => { const a = av(p); return <>
                   <td className="num hide-sm">{a.reserved ? fmtQty(a.reserved) : <span className="muted">—</span>}</td>
                   <td className="num"><b className={a.available < 0 ? "qty-out" : undefined}>{fmtQty(a.available)}</b></td>

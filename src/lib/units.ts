@@ -33,3 +33,25 @@ export const unitShort = (unit: string) => (unit === "m2" ? "m²" : unit);
 
 /** Rounds to the 3 decimals the database stores. */
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * Meters in a quantity of rolls, for fabric where every roll of the product has the same length.
+ * Null when the product is not sold by the roll or its meters per roll are not set yet.
+ */
+export const rollMeters = (qty: number, unit: string, metersPerRoll: number | null | undefined) =>
+  unit === "rollo" && metersPerRoll && metersPerRoll > 0 ? round3(qty * metersPerRoll) : null;
+
+/** "1.800 m" for a quantity of rolls, or "" when there is nothing to show. */
+export function metersText(qty: number, unit: string, metersPerRoll: number | null | undefined) {
+  const m = rollMeters(qty, unit, metersPerRoll);
+  return m == null ? "" : `${m.toLocaleString("es-CO", { maximumFractionDigits: 2 })} m`;
+}
+
+/** Reads "rollo 100 m", "rollo de 100mts", "x 100 metros" from a product name: the meters of one roll, if stated. */
+export function metersFromName(name: string): number | null {
+  const t = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const m = t.match(/(?:rollo|rollos|rl|x)\s*(?:de\s*)?(\d{1,4}(?:[.,]\d+)?)\s*(?:m|mt|mts|metros?)\b/);
+  if (!m) return null;
+  const n = Number(m[1].replace(",", "."));
+  return n >= 5 && n <= 5000 ? n : null; // "1,50 m" is a width, not a roll length
+}

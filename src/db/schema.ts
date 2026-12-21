@@ -115,10 +115,12 @@ export const products = pgTable("products", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   weightKg: numeric("weight_kg", { precision: 10, scale: 3, mode: "number" }),   // per unit
   volumeM3: numeric("volume_m3", { precision: 12, scale: 5, mode: "number" }),   // per unit
+  // Fabric sold by the roll: every roll of this product has this many meters, so stock is also shown in meters.
+  metersPerRoll: numeric("meters_per_roll", { precision: 10, scale: 3, mode: "number" }),
   // Unified into another product (e.g. the colors of one fabric): inactive, and its old codes lead to that product.
   mergedInto: integer("merged_into").references((): AnyPgColumn => products.id),
   mergedAt: timestamp("merged_at"),
-});
+}, (t) => [check("meters_per_roll_positive", sql`${t.metersPerRoll} > 0`)]);
 
 /** Where a product sits inside each warehouse (aisle, shelf, level): "A-03-2". */
 export const productBins = pgTable("product_bins", {

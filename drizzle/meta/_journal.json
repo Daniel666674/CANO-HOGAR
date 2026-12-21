@@ -239,6 +239,13 @@
       "when": 1797531513710,
       "tag": "0033_deshacer_unificar",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797838438280,
+      "tag": "0034_metros_por_rollo",
+      "breakpoints": true
     }
   ]
 }

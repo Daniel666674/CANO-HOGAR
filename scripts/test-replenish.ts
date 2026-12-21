@@ -12,6 +12,7 @@ import { availability } from "../src/lib/availability";
 import { defaultLeadDays, replenishment, supplierMetrics } from "../src/lib/replenish";
 import { reverseMovement, setSetting } from "../src/lib/control";
 import { hashPassword } from "../src/lib/password";
+import { daysAgoISO } from "../src/lib/format";
 
 async function main() {
   const tag = Date.now().toString().slice(-8);
@@ -27,7 +28,7 @@ async function main() {
   await assert.rejects(createPurchaseOrder({ supplierId: nat.id, locationId: loc.id, userId: u.id, lines: [] }), /al menos un producto/);
   await assert.rejects(createPurchaseOrder({ supplierId: nat.id, locationId: loc.id, userId: u.id, lines: [{ productId: p.id, qty: 2.5 }] }), /entero/);
   const po = await createPurchaseOrder({
-    supplierId: nat.id, locationId: loc.id, userId: u.id, expectedOn: "2026-12-20", supplierRef: "COT-77",
+    supplierId: nat.id, locationId: loc.id, userId: u.id, expectedOn: daysAgoISO(-30), supplierRef: "COT-77",
     lines: [{ productId: p.id, qty: 100, unitCostCents: 1_800_000 }, { productId: t.id, qty: 40 }, { productId: p.id, qty: 20 }], // same product twice: merged
   });
   let o = (await getPurchaseOrder(po))!;

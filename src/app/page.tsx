@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { unitShort } from "@/lib/units";
 import { listStock, salesSummary } from "@/lib/inventory";
+import { rollTotals } from "@/lib/roll-meters";
 import { dateTime, int, money, shortDay, fmtQty } from "@/lib/format";
 import { Empty, Flash, PageHead } from "@/components/ui";
 import { currentUser, isWarehouse, requireAdmin, requireUser, seesFinance } from "@/lib/session";
@@ -55,13 +56,13 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
   const fin = seesFinance(me);
   const w = monthWindows();
   const goals = fin ? await getGoals() : null;
-  const [tasks, pace, cash, call, quiet, risk, topC, topP, pending, dpace, arriving, health, cycle, lossNow, lossPrev, stock, team] = await Promise.all([
+  const [tasks, pace, cash, call, quiet, risk, topC, topP, pending, dpace, arriving, health, cycle, lossNow, lossPrev, stock, team, rolls] = await Promise.all([
     todayTasks({ finance: fin, warehouse: isWarehouse(me), locationId: me.locationId }),
     fin ? monthPace(goals!.company) : null, fin ? cashFlow() : null, fin ? customersToCall() : [], fin ? quietCustomers() : [],
     bestSellersAtRisk(), fin ? topCustomers(w.start, w.today) : [], fin ? topSold(w.start, w.today, 5) : [],
     listOrders({ status: "confirmed", locationId: me.locationId, limit: 50 }), dispatchPace(me.locationId), arrivals(),
     warehouseHealth(), cycleSchedule(), salesSummary(w.start, w.today), salesSummary(w.prevStart, w.prevEnd),
-    fin ? listStock() : [], fin ? sellers() : [],
+    fin ? listStock() : [], fin ? sellers() : [], rollTotals(),
   ]);
   const cycleLate = cycle.filter((r) => r.state === "late").length;
   const active = stock.filter((p) => p.active);
@@ -191,6 +192,7 @@ export default async function Dashboard({ searchParams }: { searchParams: SP }) 
       <div className="stats">
         {fin && <div className="stat"><span>Valor a costo</span><b>{money(value)}</b><small>{int(active.filter((p) => p.qty > 0).length)} productos con existencias</small></div>}
         {fin && <div className="stat" title="Cuántas veces al año se vende el inventario completo, al ritmo de los últimos 90 días"><span>Rotación</span><b>{health.turnover == null ? "—" : `${health.turnover.toFixed(1)}×`}</b><small>{health.daysOfStock == null ? "sin ventas en 90 días" : `alcanza para ${int(health.daysOfStock)} días`}</small></div>}
+        {rolls.products > 0 && <Link href={isWarehouse(me) ? "/products/metros" : "/products"} className={"stat link" + (rolls.missing ? " warn" : "")}><span>Telas en rollos</span><b>{fmtQty(rolls.meters)} m</b><small>{fmtQty(rolls.rolls)} rollos{rolls.missing ? ` · ${rolls.missing === 1 ? "1 producto" : `${rolls.missing} productos`} sin metros por rollo` : ""}</small></Link>}
         <Link href="/count" className={"stat link" + (health.accuracy == null ? (cycleLate ? " warn" : "") : health.accuracy >= 97 ? " good" : health.accuracy >= 90 ? " warn" : " bad")}><span>Exactitud</span><b>{health.accuracy == null ? "—" : `${Math.round(health.accuracy)}%`}</b><small>{health.accuracy == null ? "sin conteos en 90 días" : `${health.accuracyCounts} conteos en 90 días`}{cycleLate ? ` · ${cycleLate} por contar` : ""}</small></Link>
         <Link href="/adjustments" className={"stat link" + (lossNow.lossUnits > 0 ? " warn" : " good")}><span>Merma del mes</span><b>{fin ? money(lossNow.lossValue) : fmtQty(lossNow.lossUnits)}</b>
           <Delta pct={change(fin ? lossNow.lossValue : lossNow.lossUnits, fin ? lossPrev.lossValue : lossPrev.lossUnits)} inverse /></Link>

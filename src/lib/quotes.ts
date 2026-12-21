@@ -90,7 +90,7 @@ export async function getQuote(id: number) {
   const [[c], lines, [seller], [order]] = await Promise.all([
     db.select().from(customers).where(eq(customers.id, q.customerId)),
     db.select({ id: quoteLines.id, productId: quoteLines.productId, qty: quoteLines.qty, unitPriceCents: quoteLines.unitPriceCents, listPriceCents: quoteLines.listPriceCents,
-      sku: products.sku, name: products.name, unit: products.unit, costCents: products.costCents, active: products.active })
+      sku: products.sku, name: products.name, unit: products.unit, metersPerRoll: products.metersPerRoll, costCents: products.costCents, active: products.active })
       .from(quoteLines).innerJoin(products, eq(products.id, quoteLines.productId)).where(eq(quoteLines.quoteId, id)).orderBy(quoteLines.id),
     q.sellerId ? db.select({ id: users.id, name: users.name, phone: users.phone }).from(users).where(eq(users.id, q.sellerId)) : Promise.resolve([]),
     q.orderId ? db.select({ id: orders.id, status: orders.status, remisionNumber: orders.remisionNumber }).from(orders).where(eq(orders.id, q.orderId)) : Promise.resolve([]),

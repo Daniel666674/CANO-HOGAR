@@ -323,7 +323,7 @@ export async function getOrder(id: number) {
   const [location] = await db.select().from(locations).where(eq(locations.id, o.locationId));
   const lines = await db.select({
     id: orderLines.id, productId: orderLines.productId, qty: orderLines.qty, unitPriceCents: orderLines.unitPriceCents,
-    sku: products.sku, name: products.name, unit: products.unit, barcode: products.barcode,
+    sku: products.sku, name: products.name, unit: products.unit, metersPerRoll: products.metersPerRoll, barcode: products.barcode,
     weightKg: products.weightKg, volumeM3: products.volumeM3,
     bin: sql<string | null>`(select b.bin from product_bins b where b.product_id = ${orderLines.productId} and b.location_id = ${o.locationId})`,
   }).from(orderLines).innerJoin(products, eq(products.id, orderLines.productId)).where(eq(orderLines.orderId, id)).orderBy(asc(orderLines.id));

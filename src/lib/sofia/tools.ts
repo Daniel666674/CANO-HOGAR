@@ -11,7 +11,7 @@ import { customerSummaries, listOrders, openReceivables, orderLabel, ORDER_STATU
 import { listShipments, SHIPMENT_STATUS_LABEL } from "@/lib/imports";
 import { todayTasks } from "@/lib/home";
 import { MOVEMENT_LABEL, money, qty as fq } from "@/lib/format";
-import { round3, unitShort } from "@/lib/units";
+import { rollMeters, round3, unitShort } from "@/lib/units";
 
 import {
   ToolError, amountText, checkLoc, checkQty, int, isAdmin, isWh, location, nf, norm, num, obj, product, propose, seesPrices, stockAt, str,
@@ -67,6 +67,12 @@ const BASE: ToolDef[] = [
           })),
           total: round3(stock.filter((s) => s.productId === p.id).reduce((a, s) => a + s.q, 0)),
           minimo: p.reorderPoint,
+          // Fabric by the roll: every roll measures the same, so the stock in meters is exact.
+          ...(p.unit === "rollo" && p.metersPerRoll ? {
+            metros_por_rollo: p.metersPerRoll,
+            metros_total: rollMeters(stock.filter((s) => s.productId === p.id).reduce((a, s) => a + s.q, 0), p.unit, p.metersPerRoll),
+            ...(seesPrices(user) ? { precio_por_metro: money(Math.round(p.priceCents / p.metersPerRoll)) } : {}),
+          } : {}),
           // Stock on its way: what is coming in open containers, soonest first.
           ...(coming.get(p.id)?.length ? { en_camino: coming.get(p.id)!.map((c) => ({ contenedor: c.container, cantidad: c.qty, llega: c.status === "port" ? "ya en puerto" : c.eta ?? "sin fecha estimada" })) } : {}),
           ...(seesPrices(user) ? { precio: money(p.priceCents) } : {}),

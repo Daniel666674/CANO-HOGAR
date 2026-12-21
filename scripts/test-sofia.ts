@@ -355,7 +355,8 @@ async function main() {
   assert.match(dg.body, /\*Ayer\*/);
   assert.match(dg.body, /https:\/\/x\.test\/alerts/);
   const dgV = await buildDigest({ ...ven, phone: null }, {});
-  assert.doesNotMatch(dgV.body, /Urgente|Cobrado/, "vendedor: no company-wide alerts, no collections");
+  // On Mondays the seller also gets their own week (with what they collected): only the daily part is checked here.
+  assert.doesNotMatch(dgV.body.split("La semana pasada")[0], /Urgente|Cobrado/, "vendedor: no company-wide alerts, no collections");
   assert.equal(alertKey({ key: "cartera", level: "bad", area: "Cartera", title: "X debe $ 1.200.000", detail: "", href: "/customers/1" }),
     alertKey({ key: "cartera", level: "bad", area: "Cartera", title: "X debe $ 900.000", detail: "", href: "/customers/1" }), "same alert when the amount changes");
   assert.equal(isUrgent({ key: "reorder", level: "warn", area: "Inventario", title: "", detail: "", href: "" }), true);

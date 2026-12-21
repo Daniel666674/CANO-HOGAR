@@ -170,6 +170,9 @@ export function unifyAsNew(input: { ids: number[]; name: string; sku?: string | 
     const stock = new Map((await tx.select({ id: stockMovements.productId, q: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8` })
       .from(stockMovements).where(inArray(stockMovements.productId, ids)).groupBy(stockMovements.productId)).map((s) => [s.id, Number(s.q)]));
     const main = [...ps].sort((a, b) => (stock.get(b.id) ?? 0) - (stock.get(a.id) ?? 0))[0];
+    // Rolls of different lengths cannot become one product: its stock in meters would be wrong.
+    const lengths = [...new Set(ps.filter((x) => x.unit === "rollo" && x.metersPerRoll).map((x) => Number(x.metersPerRoll)))];
+    if (lengths.length > 1) throw new InventoryError(`Estos rollos miden distinto (${lengths.map((m) => `${m} m`).join(", ")}): no se pueden unificar en un solo producto.`);
     const sku = (input.sku ?? "").trim().toUpperCase().replace(/\s+/g, "-").slice(0, 40) || await suggestSku(name);
     // The SKU is one of the group's own (an earlier unification): everything joins that product, which keeps it.
     const keep = ps.find((p) => p.sku.toUpperCase() === sku);
@@ -183,6 +186,7 @@ export function unifyAsNew(input: { ids: number[]; name: string; sku?: string | 
     const [p] = await tx.insert(products).values({
       sku, name, unit: main.unit, category: main.category ?? ps.find((x) => x.category)?.category ?? null, supplierId: main.supplierId ?? ps.find((x) => x.supplierId)?.supplierId ?? null,
       priceCents: price, costCents: 0, reorderPoint: 0, weightKg: main.weightKg, volumeM3: main.volumeM3,
+      metersPerRoll: main.unit === "rollo" ? lengths[0] ?? null : null,
     }).returning({ id: products.id });
     return mergeTx(tx, { targetId: p.id, sourceIds: ids, name, userId: input.userId, created: true });
   });

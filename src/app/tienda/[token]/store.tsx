@@ -105,6 +105,7 @@ export function Store({ token, customer, listName, welcome, minOrderCents, showQ
                       <b>{p.name}</b>
                       <small>{p.sku}</small>
                       <div className="store-price">{cop(p.priceCents)}<small> / {p.unit}</small>{p.priceCents < p.listCents && <s>{cop(p.listCents)}</s>}</div>
+                      {p.metersPerRoll ? <div className="muted small">Rollo de {nf(p.metersPerRoll)} m · {cop(Math.round(p.priceCents / p.metersPerRoll))} el metro</div> : null}
                     </div>
                     {canBuy(p) ? (inCart ? (
                       <div className="store-step">

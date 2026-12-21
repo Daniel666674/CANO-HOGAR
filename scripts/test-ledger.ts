@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db, sql } from "../src/db";
 import { locations, products, stockMovements, users } from "../src/db/schema";
 import { hashPassword, verifyPassword } from "../src/lib/password";
@@ -24,7 +24,7 @@ async function main() {
   assert.equal((await listStock()).find((r) => r.id === p.id)!.costCents, 1200, "purchase updates product cost");
 
   await recordMovement({ productId: p.id, locationId: a.id, type: "sale", quantity: 4 });
-  const [sale] = await db.select().from(stockMovements).where(eq(stockMovements.type, "sale")).orderBy(stockMovements.id).limit(1000).then((r) => r.filter((x) => x.productId === p.id));
+  const [sale] = await db.select().from(stockMovements).where(and(eq(stockMovements.type, "sale"), eq(stockMovements.productId, p.id))).orderBy(stockMovements.id);
   assert.equal(sale.unitPriceCents, 2500, "sale defaults to product price");
   assert.equal(sale.unitCostCents, 1200, "sale snapshots cost");
   assert.equal(await qty(a.id), 6);
