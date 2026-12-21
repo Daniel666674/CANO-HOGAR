@@ -69,6 +69,29 @@ const TASKS: Task[] = [
     name: "2026-12-diag-embosada-2",
     async run() { try { return await diag(); } catch (e) { return `diagnóstico falló: ${(e as Error).message}`; } },
   },
+  {
+    // «Colcha estampada doble» was left out of the initial inventory: 4 bultos × 30 + 42 sueltas = 162 und (confirmed
+    // by the owner). Cost and price unknown, like the other colchas; the owner sets them.
+    name: "2026-12-colcha-estampada-doble",
+    async run() {
+      const [exists] = await db.select({ id: products.id, name: products.name }).from(products)
+        .where(sql`${products.mergedInto} is null and translate(lower(${products.name}), 'áéíóú', 'aeiou') like '%colcha%estampad%doble%'`).limit(1);
+      if (exists) return `ya existía (producto ${exists.id} «${exists.name}»): no se cargó nada`;
+      const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.role, "admin")).orderBy(asc(users.id)).limit(1);
+      let sku = "COL-EST-DOBLE";
+      for (let i = 2; (await db.select({ id: products.id }).from(products).where(eq(products.sku, sku))).length; i++) sku = `COL-EST-DOBLE-${i}`;
+      const [p] = await db.insert(products).values({
+        sku, name: "Colcha estampada doble", category: "Colchas", unit: "und", barcode: await nextInternalBarcode(), reorderPoint: 0,
+      }).returning();
+      const [pack] = await db.insert(productPacks).values({ productId: p.id, name: "Bulto", qty: 30, barcode: await nextInternalBarcode() }).returning();
+      const locationId = await defaultLocationId();
+      await recordMovement({
+        productId: p.id, locationId, type: "purchase", quantity: 162,
+        reference: "Ingreso inicial", note: "4 bultos × 30 + 42 sueltas (faltaba en el inventario inicial)", userId: admin?.id ?? null,
+      });
+      return `producto ${p.id} ${sku} código ${p.barcode}, bulto ×30 código ${pack.barcode}, 162 und en bodega ${locationId}`;
+    },
+  },
 ];
 
 async function diag() {
