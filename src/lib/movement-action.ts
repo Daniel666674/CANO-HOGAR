@@ -7,6 +7,7 @@ import { msg } from "@/lib/params";
 import { MOVEMENT_LABEL, qty } from "@/lib/format";
 import { requireWarehouse, seesFinance } from "@/lib/session";
 import { unitShort } from "@/lib/units";
+import { parseAmount } from "@/lib/csv";
 import { assertLocation } from "@/lib/scope";
 import { registerReturn, returnLabel } from "@/lib/warehouse";
 import { REASON_LABEL, requestAdjustment } from "@/lib/control";
@@ -17,11 +18,19 @@ const schema = z.object({
   // Sales are not recorded here: they leave the warehouse only by dispatching an order (remisión + receivable).
   kind: z.enum(["purchase", "return", "adjust_add", "adjust_sub", "transfer"], { message: "Las ventas se registran con un pedido y su despacho." }),
   quantity: z.string().trim().transform((v) => Number(v.replace(",", "."))).pipe(z.number({ message: "Escribe una cantidad válida" }).positive("La cantidad debe ser mayor que cero")),
-  cost: z.string().optional(), price: z.string().optional(),
+  cost: z.string().optional(), price: z.string().optional(), meters: z.string().optional(),
   reference: z.string().trim().optional(), note: z.string().trim().optional(), reason: z.string().optional(),
 });
 
 const pesos = (v?: string) => { const n = v ? Number(v.replace(",", ".")) : NaN; return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null; };
+// «15.000», «15000 m», «15000,5»: the total meters of the rolls coming in (only used by fabric with average meters).
+function metersIn(v?: string) {
+  const t = (v ?? "").trim().toLowerCase().replace(/\s*(m|mts|metros?)$/, "");
+  if (!t) return null;
+  const n = parseAmount(t);
+  if (!Number.isFinite(n) || n <= 0) throw new InventoryError("Escribe los metros totales como un número mayor que 0.");
+  return n;
+}
 // Only allow redirects back into this app.
 const safeBack = (v: FormDataEntryValue | null) => { const s = String(v ?? ""); return s.startsWith("/") && !s.startsWith("//") ? s : "/movements"; };
 
@@ -65,6 +74,7 @@ export async function addMovement(formData: FormData) {
         quantity: d.quantity,
         // Only administrators may set costs and prices; everyone else uses the product's.
         unitCostCents: fin && d.kind === "purchase" ? pesos(d.cost) : null,
+        meters: metersIn(d.meters),
       });
       done = `${MOVEMENT_LABEL[type]}: ${amount} de ${product.name}`;
     }

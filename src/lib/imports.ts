@@ -221,7 +221,7 @@ export function landedCosts(lines: { id: number; qty: number; unitCostCents: num
 }
 
 /** Receives the goods in the destination warehouse in one transaction. `received` maps line id -> quantity counted. */
-export async function receiveShipment(id: number, received: Map<number, number>, userId: number) {
+export async function receiveShipment(id: number, received: Map<number, number>, userId: number, metersByLine: Map<number, number> = new Map()) {
   return db.transaction(async (tx) => {
     const [s] = await tx.select().from(shipments).where(eq(shipments.id, id)).for("update");
     if (!s) throw new InventoryError("Contenedor no encontrado.");
@@ -242,11 +242,12 @@ export async function receiveShipment(id: number, received: Map<number, number>,
     if (costing.missingFx) throw new InventoryError("Hay valores en dólares sin TRM: escribe la TRM estimada del contenedor antes de recibir.");
     for (const l of got) {
       const cost = costing.lines.get(l.id)?.landed ?? l.unitCostCents;
-      await tx.update(shipmentLines).set({ qtyReceived: l.qty, landedCents: l.qty > 0 && cost > 0 ? cost : null }).where(eq(shipmentLines.id, l.id));
+      const meters = l.qty > 0 ? metersByLine.get(l.id) ?? null : null;
+      await tx.update(shipmentLines).set({ qtyReceived: l.qty, landedCents: l.qty > 0 && cost > 0 ? cost : null, metersReceived: meters }).where(eq(shipmentLines.id, l.id));
       if (l.qty === 0) continue;
       await recordMovementTx(tx, {
         productId: l.productId, locationId: s.locationId, type: "purchase", quantity: l.qty,
-        unitCostCents: cost > 0 ? cost : null, reference: s.container, note: `Importación ${s.container}`, userId, source: "import",
+        unitCostCents: cost > 0 ? cost : null, reference: s.container, note: `Importación ${s.container}`, userId, source: "import", meters,
       });
     }
     await tx.update(shipments).set({ status: "received", receivedAt: new Date(), receivedBy: userId, arrivedOn: s.arrivedOn ?? todayISO() }).where(eq(shipments.id, id));
@@ -293,7 +294,7 @@ export async function getShipment(id: number) {
   const lines = await db.select({
     id: shipmentLines.id, productId: shipmentLines.productId, qtyExpected: shipmentLines.qtyExpected, qtyReceived: shipmentLines.qtyReceived,
     unitCostCents: shipmentLines.unitCostCents, unitPriceUsd: shipmentLines.unitPriceUsd, landedCents: shipmentLines.landedCents, priceCents: products.priceCents,
-    sku: products.sku, name: products.name, unit: products.unit, barcode: products.barcode,
+    sku: products.sku, name: products.name, unit: products.unit, barcode: products.barcode, metersAvg: products.metersAvg, metersReceived: shipmentLines.metersReceived,
   }).from(shipmentLines).innerJoin(products, eq(products.id, shipmentLines.productId)).where(eq(shipmentLines.shipmentId, id)).orderBy(asc(shipmentLines.id));
   const [rb] = s.receivedBy ? await db.select({ name: users.name }).from(users).where(eq(users.id, s.receivedBy)) : [null];
   const missing = docs.filter((d) => d.required && !d.receivedOn).length;

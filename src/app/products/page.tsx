@@ -44,6 +44,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
   const rollCount = rolls.reduce((s, p) => s + p.qty, 0);
   const meters = rolls.reduce((s, p) => s + (rollMeters(p.qty, p.unit, p.metersPerRoll) ?? 0), 0);
   const noMeters = rolls.filter((p) => !p.metersPerRoll).length;
+  const approxMeters = rolls.some((p) => p.metersAvg && p.metersPerRoll);
 
   return (
     <>
@@ -58,7 +59,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
       {rolls.length > 0 && (
         <div className="stats">
           <div className="stat"><span>Rollos en esta lista</span><b>{fmtQty(rollCount)}</b><small>{plural(rolls.length)}</small></div>
-          <div className={"stat" + (noMeters ? " warn" : "")}><span>Metros en esta lista</span><b>{fmtQty(Math.round(meters))} m</b>
+          <div className={"stat" + (noMeters ? " warn" : "")}><span>Metros en esta lista</span><b>{approxMeters ? "≈ " : ""}{fmtQty(Math.round(meters))} m</b>
             <small>{noMeters ? <Link href="/products/metros">{noMeters === 1 ? "1 producto sin metros por rollo" : `${noMeters} productos sin metros por rollo`}</Link> : "Todos los rollos tienen sus metros"}</small></div>
         </div>
       )}
@@ -86,7 +87,7 @@ export default async function Products({ searchParams }: { searchParams: SP }) {
               <tr key={p.id}>
                 <td>{photos.has(p.id) && <img className="thumb" src={`/api/photos/${photos.get(p.id)}`} alt="" loading="lazy" />}<Link className="row" href={`/products/${p.id}`}>{p.name}</Link><div className="muted small">{p.sku}{p.barcode ? ` · ${p.barcode}` : ""}</div></td>
                 <td className="hide-sm">{p.category ?? "—"}</td>
-                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}{p.unit === "rollo" && p.metersPerRoll ? <div className="muted small">{metersText(p.qty, p.unit, p.metersPerRoll)}</div> : null}</td>
+                <td className="num">{fmtQty(p.qty)} {unitShort(p.unit)}{p.unit === "rollo" && p.metersPerRoll ? <div className="muted small">{metersText(p.qty, p.unit, p.metersPerRoll, p.metersAvg)}</div> : null}</td>
                 {(() => { const a = av(p); return <>
                   <td className="num hide-sm">{a.reserved ? fmtQty(a.reserved) : <span className="muted">—</span>}</td>
                   <td className="num"><b className={a.available < 0 ? "qty-out" : undefined}>{fmtQty(a.available)}</b></td>

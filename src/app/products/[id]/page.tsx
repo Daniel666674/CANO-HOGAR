@@ -6,6 +6,7 @@ import { labelsFor, labelsHref } from "@/lib/labels";
 import { barcodeSvg } from "@/lib/barcode";
 import { InventoryError, costTag } from "@/lib/inventory";
 import { metersText, unitShort } from "@/lib/units";
+import { meterHistory } from "@/lib/roll-meters";
 import { isWarehouse, myLocations, requireUser, requireWarehouse, seesFinance, seesPrices } from "@/lib/session";
 import { binsOf, inspectionByProduct, setBin } from "@/lib/warehouse";
 import { addPhoto, deletePhoto, makeMainPhoto, MAX_PHOTOS, photoIds } from "@/lib/photos";
@@ -141,6 +142,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const printAll = labelsHref([{ kind: "p", id, n: Math.max(1, labelsFor(p.qty, whole)) }, ...activeP.map((k) => ({ kind: "k" as const, id: k.id, n: Math.max(1, Math.floor(p.qty / k.qty)) }))]);
   const status = stockStatus(p);
   const mpr = p.unit === "rollo" ? p.metersPerRoll : null;
+  const meterHist = p.unit === "rollo" ? await meterHistory(id) : [];
   const margin = p.priceCents > 0 ? (p.priceCents - p.costCents) / p.priceCents : null;
   const back = `/products/${id}`;
 
@@ -153,8 +155,8 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       <Flash ok={one(sp.ok)} error={one(sp.error)} />
 
       <div className="stats">
-        <div className={"stat" + (status === "ok" ? "" : status === "low" ? " warn" : " bad")}><span>Stock total</span><b>{fmtQty(p.qty)} {unitShort(p.unit)}</b>{mpr ? <small style={{ display: "block" }}><b>{metersText(p.qty, p.unit, mpr)}</b> · rollos de {fmtQty(mpr)} m</small> : null}<small>Mínimo {fmtQty(p.reorderPoint)} · <StockPill status={status} /></small></div>
-        <div className={"stat" + (a.available < 0 ? " bad" : "")}><span>Disponible para vender</span><b>{fmtQty(a.available)} {unitShort(p.unit)}</b>{mpr ? <small style={{ display: "block" }}><b>{metersText(a.available, p.unit, mpr)}</b></small> : null}<small>{a.reserved ? `${fmtQty(a.reserved)} apartados en pedidos` : "Nada apartado"}{a.transit ? ` · +${fmtQty(a.transit)} en camino` : ""}{inInspection ? <> · <Link href="/returns">{fmtQty(inInspection)} en revisión</Link></> : ""}</small></div>
+        <div className={"stat" + (status === "ok" ? "" : status === "low" ? " warn" : " bad")}><span>Stock total</span><b>{fmtQty(p.qty)} {unitShort(p.unit)}</b>{mpr ? <small style={{ display: "block" }}><b>{metersText(p.qty, p.unit, mpr, p.metersAvg)}</b> · {p.metersAvg ? `promedio ${fmtQty(mpr)} m por rollo` : `rollos de ${fmtQty(mpr)} m`}</small> : null}<small>Mínimo {fmtQty(p.reorderPoint)} · <StockPill status={status} /></small></div>
+        <div className={"stat" + (a.available < 0 ? " bad" : "")}><span>Disponible para vender</span><b>{fmtQty(a.available)} {unitShort(p.unit)}</b>{mpr ? <small style={{ display: "block" }}><b>{metersText(a.available, p.unit, mpr, p.metersAvg)}</b></small> : null}<small>{a.reserved ? `${fmtQty(a.reserved)} apartados en pedidos` : "Nada apartado"}{a.transit ? ` · +${fmtQty(a.transit)} en camino` : ""}{inInspection ? <> · <Link href="/returns">{fmtQty(inInspection)} en revisión</Link></> : ""}</small></div>
         {fin && <div className="stat"><span>Valor a costo</span><b>{money(p.qty * p.costCents)}</b><small>Costo unitario {money(p.costCents)}</small></div>}
         {prices && !fin && <div className="stat"><span>Precio de lista</span><b>{money(p.priceCents)}</b><small>por {unitShort(p.unit)}{mpr ? ` · ${money(Math.round(p.priceCents / mpr))} por metro` : ""}</small></div>}
         {fin && <div className="stat"><span>Precio de venta</span><b>{money(p.priceCents)}</b><small>{margin == null ? "Sin precio" : `Margen ${Math.round(margin * 100)}% · ${money(p.priceCents - p.costCents)} por ${unitShort(p.unit)}${mpr ? ` · ${money(Math.round(p.priceCents / mpr))} el metro` : ""}`}</small></div>}
@@ -204,7 +206,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                     <button className="ghost sm">Guardar</button>
                   </form>
                 ) : binOf(l.id) ? <span className="tag bin">{binOf(l.id)}</span> : <span className="muted">—</span>}</td>
-                <td className="num">{fmtQty(l.qty)}</td>{mpr ? <td className="num">{metersText(l.qty, p.unit, mpr)}</td> : null}
+                <td className="num">{fmtQty(l.qty)}</td>{mpr ? <td className="num">{metersText(l.qty, p.unit, mpr, p.metersAvg)}</td> : null}
               </tr>
             ))}</tbody>
           </table></div>
@@ -274,6 +276,22 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           </table></div>
         )}
       </div>}
+
+      {meterHist.length > 0 && (
+        <div className="card flush">
+          <div className="card-head"><h2>Historial de metros por rollo</h2><span className="muted small">Cada cambio del promedio: entradas con sus metros, mediciones y ediciones</span></div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Fecha</th><th className="num">Antes</th><th className="num">Después</th><th className="num hide-sm">Rollos</th><th>Por qué</th><th className="hide-sm">Quién</th></tr></thead>
+            <tbody>{meterHist.map((h) => (
+              <tr key={h.id}>
+                <td className="small">{dateTime(h.changedAt)}</td><td className="num">{h.oldMeters == null ? "—" : `${fmtQty(h.oldMeters)} m`}</td>
+                <td className="num"><b>{fmtQty(h.newMeters)} m</b></td><td className="num hide-sm">{h.rolls == null ? "—" : fmtQty(h.rolls)}</td>
+                <td className="small">{h.ref ?? "—"}</td><td className="hide-sm small">{h.userName ?? "—"}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </div>
+      )}
 
       {fin && costHist.length > 0 && (
         <div className="card flush">

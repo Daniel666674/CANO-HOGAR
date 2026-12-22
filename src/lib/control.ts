@@ -148,7 +148,7 @@ export async function reverseMovement(id: number, userId: number, why: string) {
       await insertRawMovementTx(tx, {
         productId: r.productId, locationId: r.locationId, type: r.type, quantity: Math.abs(r.qtyChange),
         unitCostCents: r.unitCostCents, unitPriceCents: r.unitPriceCents, reference: `ANULA ${movementLabel(r.id)}`,
-        note: reason, userId, reason: "anulacion", source: "reversal",
+        note: reason, userId, reason: "anulacion", source: "reversal", meters: r.meters,
       }, { delta: -r.qtyChange, reversesId: r.id, transferGroup: r.transferGroup ? `anula-${r.transferGroup}` : undefined });
     }
     return rows.length;

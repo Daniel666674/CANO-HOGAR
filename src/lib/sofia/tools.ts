@@ -67,10 +67,13 @@ const BASE: ToolDef[] = [
           })),
           total: round3(stock.filter((s) => s.productId === p.id).reduce((a, s) => a + s.q, 0)),
           minimo: p.reorderPoint,
-          // Fabric by the roll: every roll measures the same, so the stock in meters is exact.
+          // Fabric by the roll: with a fixed length the meters are exact; with rolls that vary they are an average estimate.
           ...(p.unit === "rollo" && p.metersPerRoll ? {
             metros_por_rollo: p.metersPerRoll,
-            metros_total: rollMeters(stock.filter((s) => s.productId === p.id).reduce((a, s) => a + s.q, 0), p.unit, p.metersPerRoll),
+            metraje: p.metersAvg ? "promedio (los rollos varían: los metros son aproximados)" : "fijo (todos los rollos miden igual)",
+            metros_total: p.metersAvg
+              ? Math.round(rollMeters(stock.filter((s) => s.productId === p.id).reduce((a, s) => a + s.q, 0), p.unit, p.metersPerRoll) ?? 0)
+              : rollMeters(stock.filter((s) => s.productId === p.id).reduce((a, s) => a + s.q, 0), p.unit, p.metersPerRoll),
             ...(seesPrices(user) ? { precio_por_metro: money(Math.round(p.priceCents / p.metersPerRoll)) } : {}),
           } : {}),
           // Stock on its way: what is coming in open containers, soonest first.

@@ -4,7 +4,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { db, sql as pg } from "../src/db";
 import { dataTasks, loginEvents, productPacks, products, users } from "../src/db/schema";
 import { nextInternalBarcode } from "../src/lib/internal-barcode";
-import { defaultLocationId, recordMovement } from "../src/lib/inventory";
+import { defaultLocationId, recordMovement, setMetersPerRoll } from "../src/lib/inventory";
 import { repairEmbosada } from "./repair-embosada";
 
 type Task = { name: string; run: () => Promise<string> };
@@ -90,6 +90,24 @@ const TASKS: Task[] = [
         reference: "Ingreso inicial", note: "4 bultos × 30 + 42 sueltas (faltaba en el inventario inicial)", userId: admin?.id ?? null,
       });
       return `producto ${p.id} ${sku} código ${p.barcode}, bulto ×30 código ${pack.barcode}, 162 und en bodega ${locationId}`;
+    },
+  },
+  {
+    // The owner: the jacquard rolls vary in length; 845 rolls hold 61.000 m. Average meters per roll from that figure
+    // (72,189 m), and from now on each entry with its meters blends into the average.
+    name: "2026-12-jacquard-metraje-promedio",
+    async run() {
+      const found = await pg`select p.id, p.name, p.unit, p.meters_per_roll,
+          coalesce((select sum(m.qty_change) from stock_movements m where m.product_id = p.id), 0)::float8 as qty
+        from products p where p.active and p.merged_into is null and p.unit = 'rollo'
+          and (translate(lower(p.name), 'áéíóú', 'aeiou') similar to '%(yacar|jacar|jacquard|jaquard|jacard|yacard)%')`;
+      if (found.length !== 1) return `NO SE HIZO NADA: ${found.length} productos parecen jacquard (${found.map((f) => `${f.id} «${f.name}»`).join(", ") || "ninguno"})`;
+      const p = found[0];
+      const [admin] = await db.select({ id: users.id }).from(users).where(eq(users.role, "admin")).orderBy(asc(users.id)).limit(1);
+      const avg = Math.round((61000 / 845) * 1000) / 1000;
+      await db.update(products).set({ unit: "rollo", metersAvg: true }).where(eq(products.id, p.id));
+      await setMetersPerRoll(db, p.id, p.meters_per_roll == null ? null : Number(p.meters_per_roll), avg, p.qty, "Dato del dueño: 61.000 m en 845 rollos", admin?.id ?? null);
+      return `producto ${p.id} «${p.name}» (antes unidad ${p.unit}): metraje promedio ${avg} m por rollo · hoy tiene ${p.qty} rollos ≈ ${Math.round(p.qty * avg)} m`;
     },
   },
 ];

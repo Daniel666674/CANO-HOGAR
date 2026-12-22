@@ -2,7 +2,7 @@ import { nextInternalBarcode } from "@/lib/internal-barcode";
 import { codeProblem } from "@/lib/code-check";
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { locations, products, stockMovements, suppliers, movementType, users } from "@/db/schema";
+import { locations, products, productMeterHistory, stockMovements, suppliers, movementType, users } from "@/db/schema";
 import { parseAmount } from "@/lib/csv";
 import { allowsDecimals, normalizeUnit, round3, unitShort } from "@/lib/units";
 
@@ -57,12 +57,20 @@ export interface MovementInput {
   reason?: string | null;
   /** Which part of the app made it (manual, order, import, count, reversal). */
   source?: string;
+  /** Fabric with average meters per roll: the total meters of the rolls coming in (blends the average). */
+  meters?: number | null;
 }
 
 /** Internal: a reversal stores the exact opposite of a row, whatever its type's usual sign. */
 interface RawOpts { transferGroup?: string; delta?: number; reversesId?: number }
 
 const fmt = (n: number) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 3 }).format(n);
+
+/** Changes the meters per roll of a product and records why in product_meter_history. */
+export async function setMetersPerRoll(tx: Tx | typeof db, productId: number, old: number | null, next: number, rolls: number | null, ref: string, userId?: number | null) {
+  await tx.update(products).set({ metersPerRoll: next }).where(eq(products.id, productId));
+  await tx.insert(productMeterHistory).values({ productId, oldMeters: old, newMeters: next, rolls: rolls == null ? null : round3(rolls), ref: ref.slice(0, 200), userId: userId ?? null });
+}
 
 async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
   const q = round3(m.quantity);
@@ -78,7 +86,7 @@ async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
 
   // Lock the product row so concurrent movements for it are serialized.
   const [prod] = await tx
-    .select({ cost: products.costCents, price: products.priceCents, active: products.active, unit: products.unit })
+    .select({ cost: products.costCents, price: products.priceCents, active: products.active, unit: products.unit, mpr: products.metersPerRoll, metersAvg: products.metersAvg })
     .from(products).where(eq(products.id, m.productId)).for("update");
   if (!prod) throw new InventoryError("Producto no encontrado.");
   if (!allowsDecimals(prod.unit) && !Number.isInteger(q)) {
@@ -121,6 +129,28 @@ async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
     }
   }
 
+  // Average meters per roll (fabric whose rolls vary): an entry with its total meters blends into the average, the
+  // same way as the average cost; undoing it takes them back out. Everything else moves rolls at the average.
+  let meters: number | null = null;
+  if (prod.unit === "rollo" && prod.metersAvg && m.meters != null) {
+    meters = round3(m.meters);
+    if (!Number.isFinite(meters) || meters <= 0) throw new InventoryError("Los metros deben ser un número mayor que 0.");
+    const [all] = await tx.select({ qty: sql<number>`coalesce(sum(${stockMovements.qtyChange}), 0)::float8` })
+      .from(stockMovements).where(eq(stockMovements.productId, m.productId));
+    const label = `${m.reference ? " " + m.reference : ""}: ${fmt(Math.abs(delta))} rollos, ${fmt(meters)} m`;
+    if (delta > 0 && !opts.reversesId) {
+      const per = meters / delta;
+      if (per > 100000) throw new InventoryError(`Revisa los metros: saldrían ${fmt(round3(per))} m por rollo.`);
+      const before = Math.max(0, all.qty);
+      const avg = round3(prod.mpr && before > 0 ? (before * prod.mpr + meters) / (before + delta) : per);
+      if (avg > 0 && avg !== prod.mpr) await setMetersPerRoll(tx, m.productId, prod.mpr, avg, all.qty + delta, `Entrada${label}`, m.userId);
+    } else if (opts.reversesId && delta < 0 && prod.mpr) {
+      const after = all.qty + delta;
+      const avg = after > 0 ? round3((all.qty * prod.mpr - meters) / after) : prod.mpr;
+      if (avg > 0 && avg !== prod.mpr) await setMetersPerRoll(tx, m.productId, prod.mpr, avg, after, `Anulación${label}`, m.userId);
+    }
+  }
+
   const [row] = await tx.insert(stockMovements).values({
     productId: m.productId,
     locationId: m.locationId,
@@ -135,6 +165,7 @@ async function insertMovement(tx: Tx, m: MovementInput, opts: RawOpts = {}) {
     reason: m.reason || null,
     source: m.source ?? "manual",
     reversesId: opts.reversesId ?? null,
+    meters,
   }).returning({ id: stockMovements.id });
   return row.id;
 }
@@ -178,7 +209,7 @@ export async function listStock(locationId?: number) {
       category: products.category, unit: products.unit, costCents: products.costCents,
       priceCents: products.priceCents, reorderPoint: products.reorderPoint, active: products.active,
       supplierId: products.supplierId, supplierName: suppliers.name, qty,
-      weightKg: products.weightKg, volumeM3: products.volumeM3, metersPerRoll: products.metersPerRoll,
+      weightKg: products.weightKg, volumeM3: products.volumeM3, metersPerRoll: products.metersPerRoll, metersAvg: products.metersAvg,
     })
     .from(products)
     .leftJoin(stockMovements, join)

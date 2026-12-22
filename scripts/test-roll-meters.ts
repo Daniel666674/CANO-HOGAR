@@ -8,7 +8,8 @@ import { locations, products, stockMovements } from "../src/db/schema";
 import { recordMovement } from "../src/lib/inventory";
 import { metersFromName, metersText, rollMeters } from "../src/lib/units";
 import { productSchema, toRow } from "../src/lib/product-form";
-import { rollProducts, rollTotals, saveRollMeters } from "../src/lib/roll-meters";
+import { meterHistory, rollProducts, rollTotals, saveRollMeters } from "../src/lib/roll-meters";
+import { reverseMovement } from "../src/lib/control";
 import { unifyAsNew } from "../src/lib/merge-products";
 import { InventoryError } from "../src/lib/errors";
 
@@ -95,6 +96,52 @@ async function main() {
   assert.equal(u.metersPerRoll, 100);
   assert.equal(rollMeters(20, u.unit, u.metersPerRoll), 2000);
   console.log("unify OK");
+
+  /* ── Average meters per roll (rolls that vary, e.g. jacquard) ── */
+  assert.equal(metersText(845, "rollo", 72.189, true), "≈ 61.000 m");
+  const J = await mk("Jacquard prueba", "rollo", 845);
+  await saveRollMeters([{ id: J.id, mode: "promedio", metersPerRoll: null, totalMeters: 61000 }]);
+  const cur = async () => (await db.select().from(products).where(eq(products.id, J.id)))[0];
+  let j = await cur();
+  assert.equal(j.metersAvg, true);
+  assert.equal(j.metersPerRoll, 72.189, "61.000 m ÷ 845 rollos");
+  // An entry with its total meters blends into the average, like the average cost.
+  const entry = await recordMovement({ productId: J.id, locationId: loc.id, type: "purchase", quantity: 200, meters: 15000, reference: "CONT-1" });
+  j = await cur();
+  const blended = Math.round(((845 * 72.189 + 15000) / 1045) * 1000) / 1000;
+  assert.equal(j.metersPerRoll, blended);
+  const [em] = await db.select().from(stockMovements).where(eq(stockMovements.id, entry));
+  assert.equal(em.meters, 15000, "the movement keeps its meters");
+  // An entry without meters, and rolls going out, keep the average.
+  await recordMovement({ productId: J.id, locationId: loc.id, type: "purchase", quantity: 5 });
+  await recordMovement({ productId: J.id, locationId: loc.id, type: "adjustment", quantity: -50, reason: "dano" });
+  assert.equal((await cur()).metersPerRoll, blended);
+  // Undoing the entry takes its meters back out of what is left (1000 rolls → 800).
+  await reverseMovement(entry, null as never, "prueba de anulación");
+  j = await cur();
+  assert.equal(j.metersPerRoll, Math.round(((1000 * blended - 15000) / 800) * 1000) / 1000);
+  // Measuring the real total recalibrates; bad meters are refused.
+  await saveRollMeters([{ id: J.id, mode: "promedio", metersPerRoll: j.metersPerRoll, totalMeters: 56000 }]);
+  assert.equal((await cur()).metersPerRoll, 70);
+  await assert.rejects(recordMovement({ productId: J.id, locationId: loc.id, type: "purchase", quantity: 2, meters: 0 }), InventoryError);
+  await assert.rejects(recordMovement({ productId: J.id, locationId: loc.id, type: "purchase", quantity: 1, meters: 500000 }), /por rollo/);
+  const empty = await mk("Jacquard vacío", "rollo", 0);
+  await assert.rejects(saveRollMeters([{ id: empty.id, mode: "promedio", metersPerRoll: null, totalMeters: 100 }]), /no tiene rollos/);
+  const hist = await meterHistory(J.id);
+  assert.ok(hist.length >= 4, "measure, entry, reversal, measure");
+  assert.match(hist.at(-1)!.ref!, /Medición: 61\.000 m en 845 rollos/);
+  assert.ok(hist.some((h) => /Entrada CONT-1: 200 rollos, 15\.000 m/.test(h.ref ?? "")));
+  assert.equal((await rollTotals()).approx, true);
+  // A fixed-length fabric ignores meters on entries.
+  const beforeA = (await db.select().from(products).where(eq(products.id, d.id)))[0].metersPerRoll;
+  const fm = await recordMovement({ productId: d.id, locationId: loc.id, type: "purchase", quantity: 3, meters: 999 });
+  assert.equal((await db.select().from(products).where(eq(products.id, d.id)))[0].metersPerRoll, beforeA);
+  assert.equal((await db.select().from(stockMovements).where(eq(stockMovements.id, fm)))[0].meters, null);
+  // Back to fixed keeps the number but stops blending.
+  await saveRollMeters([{ id: J.id, mode: "fijo", metersPerRoll: 70 }]);
+  j = await cur();
+  assert.equal(j.metersAvg, false);
+  console.log("average OK");
 
   console.log("roll meters OK");
   process.exit(0);

@@ -41,10 +41,14 @@ export const round3 = (n: number) => Math.round(n * 1000) / 1000;
 export const rollMeters = (qty: number, unit: string, metersPerRoll: number | null | undefined) =>
   unit === "rollo" && metersPerRoll && metersPerRoll > 0 ? round3(qty * metersPerRoll) : null;
 
-/** "1.800 m" for a quantity of rolls, or "" when there is nothing to show. */
-export function metersText(qty: number, unit: string, metersPerRoll: number | null | undefined) {
+/**
+ * "1.800 m" for a quantity of rolls, or "" when there is nothing to show. With an average length per roll (rolls that
+ * vary) it is an estimate: "≈ 61.000 m", rounded to whole meters.
+ */
+export function metersText(qty: number, unit: string, metersPerRoll: number | null | undefined, approx = false) {
   const m = rollMeters(qty, unit, metersPerRoll);
-  return m == null ? "" : `${m.toLocaleString("es-CO", { maximumFractionDigits: 2 })} m`;
+  if (m == null) return "";
+  return approx ? `≈ ${Math.round(m).toLocaleString("es-CO")} m` : `${m.toLocaleString("es-CO", { maximumFractionDigits: 2 })} m`;
 }
 
 /** Reads "rollo 100 m", "rollo de 100mts", "x 100 metros" from a product name: the meters of one roll, if stated. */

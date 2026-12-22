@@ -117,6 +117,9 @@ export const products = pgTable("products", {
   volumeM3: numeric("volume_m3", { precision: 12, scale: 5, mode: "number" }),   // per unit
   // Fabric sold by the roll: every roll of this product has this many meters, so stock is also shown in meters.
   metersPerRoll: numeric("meters_per_roll", { precision: 10, scale: 3, mode: "number" }),
+  // The rolls vary in length: metersPerRoll is then a weighted average, blended with the meters of each entry
+  // (like the average cost) and recalibrated when the warehouse measures the real total. Meters are shown as «≈».
+  metersAvg: boolean("meters_avg").notNull().default(false),
   // Unified into another product (e.g. the colors of one fabric): inactive, and its old codes lead to that product.
   mergedInto: integer("merged_into").references((): AnyPgColumn => products.id),
   mergedAt: timestamp("merged_at"),
@@ -155,6 +158,18 @@ export const productCostHistory = pgTable("product_cost_history", {
   userId: integer("user_id").references(() => users.id),
   changedAt: timestamp("changed_at").notNull().defaultNow(),
 }, (t) => [index("product_cost_history_product_idx").on(t.productId, t.changedAt)]);
+
+/** Every change of the meters per roll of a fabric with average meters: by an entry, a measured total or by hand. */
+export const productMeterHistory = pgTable("product_meter_history", {
+  id: serial("id").primaryKey(),
+  productId: integer("product_id").notNull().references(() => products.id),
+  oldMeters: numeric("old_meters", { precision: 10, scale: 3, mode: "number" }),
+  newMeters: numeric("new_meters", { precision: 10, scale: 3, mode: "number" }).notNull(),
+  rolls: qty("rolls"),                      // rolls in stock at the time
+  ref: text("ref"),                         // «Entrada CONT-123: 200 rollos, 15.000 m», «Medición: 61.000 m»
+  userId: integer("user_id").references(() => users.id),
+  changedAt: timestamp("changed_at").notNull().defaultNow(),
+}, (t) => [index("product_meter_history_product_idx").on(t.productId, t.changedAt)]);
 
 /**
  * Packaging with its own barcode: a box of 24 towels, a bale of 30 comforters, a 100 m roll.
@@ -217,6 +232,7 @@ export const stockMovements = pgTable(
     // manual (forms and scanner) · order (dispatches and their voids) · import (container receipt) · count (approved counts) · reversal
     source: text("source").notNull().default("manual"),
     reversesId: integer("reverses_id").references((): AnyPgColumn => stockMovements.id), // the movement this one undoes
+    meters: numeric("meters", { precision: 14, scale: 3, mode: "number" }), // entries of fabric with average meters: total meters that came in
   },
   (t) => [
     index("movements_product_location_idx").on(t.productId, t.locationId),
@@ -483,6 +499,7 @@ export const shipmentLines = pgTable("shipment_lines", {
   unitCostCents: integer("unit_cost_cents").notNull().default(0), // supplier cost per unit in COP, before freight and duties
   unitPriceUsd: numeric("unit_price_usd", { precision: 12, scale: 4, mode: "number" }), // supplier price per unit (FOB) in USD
   landedCents: integer("landed_cents"), // landed unit cost applied to inventory (at receipt, then at each cost close)
+  metersReceived: numeric("meters_received", { precision: 14, scale: 3, mode: "number" }), // fabric with average meters: total meters received
 }, (t) => [index("shipment_lines_shipment_idx").on(t.shipmentId), check("shipment_line_qty_positive", sql`${t.qtyExpected} > 0`)]);
 
 /* ───────────── Import costs and supplier payables ───────────── */

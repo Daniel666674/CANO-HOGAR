@@ -50,7 +50,7 @@ export default async function Remision({ params, searchParams }: { params: Promi
       <table className="doc-table">
         <thead><tr><th>#</th><th>Código</th><th>Descripción</th><th className="num">Cantidad</th><th>Unidad</th>{prices && <><th className="num">Precio</th><th className="num">Subtotal</th></>}</tr></thead>
         <tbody>{o.lines.map((l, i) => (
-          <tr key={l.id}><td>{i + 1}</td><td>{l.sku}</td><td>{l.name}{metersText(l.qty, l.unit, l.metersPerRoll) ? ` · ${metersText(l.qty, l.unit, l.metersPerRoll)}` : ""}</td><td className="num">{fmtQty(l.qty)}</td><td>{unitShort(l.unit)}</td>
+          <tr key={l.id}><td>{i + 1}</td><td>{l.sku}</td><td>{l.name}{metersText(l.qty, l.unit, l.metersPerRoll, l.metersAvg) ? ` · ${metersText(l.qty, l.unit, l.metersPerRoll, l.metersAvg)}` : ""}</td><td className="num">{fmtQty(l.qty)}</td><td>{unitShort(l.unit)}</td>
             {prices && <><td className="num">{money(l.unitPriceCents)}</td><td className="num">{money(Math.round(l.qty * l.unitPriceCents))}</td></>}</tr>
         ))}</tbody>
         {prices && <tfoot><tr><td colSpan={6} className="num"><b>Total</b></td><td className="num"><b>{money(o.totalCents)}</b></td></tr></tfoot>}

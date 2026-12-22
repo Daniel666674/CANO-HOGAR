@@ -9,8 +9,8 @@ import { daysAgoISO, todayISO } from "@/lib/format";
 import { metersText, unitShort } from "@/lib/units";
 
 /** "Tela embosada 1 cm · 2.000 m" when the line is fabric in rolls with known meters per roll. */
-const withMeters = (name: string, q: number, unit: string, mpr: number | null | undefined) => {
-  const m = metersText(q, unit, mpr);
+const withMeters = (name: string, q: number, unit: string, mpr: number | null | undefined, approx = false) => {
+  const m = metersText(q, unit, mpr, approx);
   return m ? `${name} · ${m}` : name;
 };
 import { company } from "@/lib/settings";
@@ -175,7 +175,7 @@ async function buildOrder(o: OrderDetail, kind: "rem" | "ped", prices: boolean) 
   const cols: Col[] = [{ title: "#", w: 24 }, { title: "Código", w: 80 }, { title: "Descripción", w: prices ? 200 : 300 }, { title: "Cantidad", w: 60, align: "right" }, { title: "Unidad", w: 46 }];
   if (prices) cols.push({ title: "Precio", w: 70, align: "right" }, { title: "Subtotal", w: 80, align: "right" });
   const rows = o.lines.map((l, i) => {
-    const r = [String(i + 1), l.sku, withMeters(l.name, l.qty, l.unit, l.metersPerRoll), qty(l.qty), unitShort(l.unit)];
+    const r = [String(i + 1), l.sku, withMeters(l.name, l.qty, l.unit, l.metersPerRoll, l.metersAvg), qty(l.qty), unitShort(l.unit)];
     if (prices) r.push(money(l.unitPriceCents), money(Math.round(l.qty * l.unitPriceCents)));
     return r;
   });
@@ -240,7 +240,7 @@ export async function quotePdf(id: number) {
   if (disc) cols.push({ title: "Precio lista", w: 66, align: "right" }, { title: "Dcto", w: 40, align: "right" });
   cols.push({ title: "Su precio", w: 66, align: "right" }, { title: "Subtotal", w: 76, align: "right" });
   const rows = q.lines.map((l, i) => {
-    const r = [String(i + 1), l.sku, withMeters(l.name, l.qty, l.unit, l.metersPerRoll), qty(l.qty), unitShort(l.unit)];
+    const r = [String(i + 1), l.sku, withMeters(l.name, l.qty, l.unit, l.metersPerRoll, l.metersAvg), qty(l.qty), unitShort(l.unit)];
     if (disc) r.push(l.listPriceCents > l.unitPriceCents ? money(l.listPriceCents) : "", l.listPriceCents > l.unitPriceCents ? `${Math.round((1 - l.unitPriceCents / l.listPriceCents) * 100)}%` : "");
     r.push(money(l.unitPriceCents), money(Math.round(l.qty * l.unitPriceCents)));
     return r;

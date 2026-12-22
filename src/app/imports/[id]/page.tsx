@@ -114,12 +114,21 @@ async function receive(f: FormData) {
   "use server";
   const me = await requireWarehouse();
   const got = new Map<number, number>();
+  const meters = new Map<number, number>();
   for (const [k, v] of f.entries()) if (k.startsWith("r_")) got.set(Number(k.slice(2)), Number(String(v).replace(",", ".") || 0));
   let n = 0;
   try {
+    for (const [k, v] of f.entries()) {
+      if (!k.startsWith("m_")) continue;
+      const t = String(v).trim().toLowerCase().replace(/\s*(m|mts|metros?)$/, "");
+      if (!t) continue;
+      const x = parseAmount(t);
+      if (!Number.isFinite(x) || x <= 0) throw new InventoryError("Escribe los metros totales como un número mayor que 0.");
+      meters.set(Number(k.slice(2)), x);
+    }
     const [sh] = await db.select({ loc: shipments.locationId }).from(shipments).where(eq(shipments.id, Number(f.get("id"))));
     assertLocation(me, sh?.loc);
-    n = await receiveShipment(Number(f.get("id")), got, me.id);
+    n = await receiveShipment(Number(f.get("id")), got, me.id, meters);
   }
   catch (e) { if (e instanceof InventoryError) redirect(msg(back(f), "error", e.message)); throw e; }
   redirect(msg(back(f), "ok", `Recibido en bodega: ${n} productos entraron al inventario al costo puesto en bodega.`));
@@ -582,16 +591,19 @@ export default async function ShipmentPage({ params, searchParams }: { params: P
           {open && s.lines.length > 0 && (
             <div className="card">
               <h2>Recibir en {s.location.name}</h2>
-              <p className="muted small">Cuenta lo que bajó del contenedor. Escanea cada rollo o paquete (suma 1) o escribe metros y kilos. Al confirmar, todo entra al inventario al costo puesto en bodega.</p>
+              <p className="muted small">Cuenta lo que bajó del contenedor. Escanea cada rollo o paquete (suma 1) o escribe metros y kilos. Al confirmar, todo entra al inventario al costo puesto en bodega.{s.lines.some((l) => l.metersAvg && l.unit === "rollo") ? " En las telas con metraje promedio, escribe los metros totales que trajeron sus rollos: el promedio de metros por rollo se actualiza solo." : ""}</p>
               <form action={receive}>{hidden("productos")}
                 <ScanToRow hint="Escanea aquí los productos que van bajando" rows={s.lines.map((l) => ({ codes: [l.barcode ?? "", l.sku], input: `r_${l.id}`, label: l.name, whole: !allowsDecimals(l.unit), packs: packs.filter((k) => k.productId === l.productId).map((k) => ({ code: k.barcode, qty: k.qty, label: packLabel(k, l.unit) })) }))} />
                 <div className="table-wrap"><table>
-                  <thead><tr><th>Producto</th><th className="num">Esperado</th><th className="num" style={{ width: 160 }}>Recibido</th></tr></thead>
+                  <thead><tr><th>Producto</th><th className="num">Esperado</th><th className="num" style={{ width: 160 }}>Recibido</th>{s.lines.some((l) => l.metersAvg && l.unit === "rollo") ? <th className="num" style={{ width: 170 }}>Metros totales</th> : null}</tr></thead>
                   <tbody>{s.lines.map((l) => (
                     <tr key={l.id}>
                       <td><b>{l.name}</b><div className="muted small">{l.sku}{l.barcode ? ` · ${l.barcode}` : ""}</div></td>
                       <td className="num">{fmtQty(l.qtyExpected)} {unitShort(l.unit)}</td>
                       <td className="num"><input name={`r_${l.id}`} inputMode="decimal" defaultValue={String(l.qtyExpected)} style={{ maxWidth: 120, textAlign: "right" }} aria-label={`Recibido de ${l.name}`} /></td>
+                      {s.lines.some((x) => x.metersAvg && x.unit === "rollo") ? <td className="num">{l.metersAvg && l.unit === "rollo"
+                        ? <input name={`m_${l.id}`} inputMode="decimal" placeholder="Opcional · Ej. 15.000" style={{ maxWidth: 150, textAlign: "right" }} aria-label={`Metros totales de ${l.name}`} />
+                        : null}</td> : null}
                     </tr>
                   ))}</tbody>
                 </table></div>

@@ -56,6 +56,8 @@ export interface StoreProduct {
   priceCents: number; listCents: number; status: StockLabel; available: number | null; photo: number | null;
   /** Fabric by the roll: meters in each roll (every roll of the product measures the same). */
   metersPerRoll: number | null;
+  /** The rolls vary: metersPerRoll is an average. */
+  metersAvg: boolean;
 }
 
 /** The catalog as this customer sees it: their prices, availability across warehouses, main photo. */
@@ -74,6 +76,7 @@ export async function storeCatalog(customerId: number, s: Settings): Promise<Sto
       id: p.id, sku: p.sku, name: p.name, category: p.category || "Otros", unit: unitShort(p.unit), decimals: allowsDecimals(p.unit),
       priceCents: price(p), listCents: p.priceCents, status, available: s.store_show_qty ? round3(avail) : null, photo: photos.get(p.id) ?? null,
       metersPerRoll: p.unit === "rollo" && p.metersPerRoll ? p.metersPerRoll : null,
+      metersAvg: p.unit === "rollo" && p.metersAvg,
     });
   }
   const rank: Record<StockLabel, number> = { disponible: 0, pocas: 0, camino: 1, agotado: 2 };
