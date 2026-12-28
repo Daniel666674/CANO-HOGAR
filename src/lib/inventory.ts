@@ -2,7 +2,7 @@ import { nextInternalBarcode } from "@/lib/internal-barcode";
 import { codeProblem } from "@/lib/code-check";
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { locations, products, productMeterHistory, stockMovements, suppliers, movementType, users } from "@/db/schema";
+import { locations, productPacks, products, productMeterHistory, stockMovements, suppliers, movementType, users } from "@/db/schema";
 import { parseAmount } from "@/lib/csv";
 import { allowsDecimals, normalizeUnit, round3, unitShort } from "@/lib/units";
 
@@ -406,9 +406,13 @@ const ALIASES: Record<string, string[]> = {
   stock: ["stock", "cantidad", "existencias", "inventario", "stock_inicial"],
   supplier: ["proveedor", "supplier"],
   meters: ["metros_por_rollo", "metros_rollo", "metros", "mts_por_rollo"],
+  presentation: ["presentacion", "como_llega", "empaque"],
+  perBulto: ["unidades_por_bulto", "und_por_bulto", "unidades_bulto", "por_bulto"],
+  bultos: ["bultos", "cantidad_bultos"],
+  totalMeters: ["metros_totales", "total_metros"],
 };
 
-export const IMPORT_HEADERS = ["sku", "nombre", "categoria", "unidad", "costo", "precio", "stock_minimo", "codigo_de_barras", "stock", "proveedor", "metros_por_rollo"];
+export const IMPORT_HEADERS = ["sku", "nombre", "categoria", "presentacion", "unidad", "costo", "precio", "stock_minimo", "codigo_de_barras", "stock", "bultos", "unidades_por_bulto", "metros_por_rollo", "metros_totales", "proveedor"];
 
 export async function importProducts(table: string[][], locationId: number, userId?: number | null) {
   const result = { created: 0, skipped: [] as string[], errors: [] as string[] };
@@ -432,13 +436,28 @@ export async function importProducts(table: string[][], locationId: number, user
     if ([cost, price, reorder, stock].some(Number.isNaN) || reorder < 0 || stock < 0) {
       result.errors.push(`Fila ${line} (${sku}): costo, precio, mínimo o stock inválidos.`); continue;
     }
+    // How it arrives: rollo, bulto (unidades_por_bulto units each) or unidad. A bale is stored in units with a pack.
+    const pres = norm(get(r, "presentation")).replace(/s$/, "");
+    if (pres && !["rollo", "bulto", "unidad", "und"].includes(pres)) { result.errors.push(`Fila ${line} (${sku}): presentación «${get(r, "presentation")}» no reconocida. Usa rollo, bulto o unidad.`); continue; }
+    const perBulto = get(r, "perBulto") ? parseAmount(get(r, "perBulto")) : null;
+    const bultos = get(r, "bultos") ? parseAmount(get(r, "bultos")) : 0;
+    const bale = pres === "bulto" || perBulto != null || bultos > 0;
+    if (bale && (perBulto == null || !Number.isInteger(perBulto) || perBulto < 2)) { result.errors.push(`Fila ${line} (${sku}): en bultos falta «unidades_por_bulto» (un número entero de 2 o más).`); continue; }
+    if (!Number.isInteger(bultos) || bultos < 0) { result.errors.push(`Fila ${line} (${sku}): «bultos» debe ser un número entero de 0 o más.`); continue; }
     const rawUnit = get(r, "unit");
-    const unit = rawUnit ? normalizeUnit(rawUnit) : "und";
+    const unit = pres === "rollo" ? "rollo" : bale || pres === "unidad" || pres === "und" ? "und" : rawUnit ? normalizeUnit(rawUnit) : "und";
     if (!unit) { result.errors.push(`Fila ${line} (${sku}): unidad «${rawUnit}» no reconocida. Usa metro, kilo, m2, rollo, unidad o paquete.`); continue; }
+    if (pres && rawUnit && normalizeUnit(rawUnit) !== unit) { result.errors.push(`Fila ${line} (${sku}): la presentación «${get(r, "presentation")}» no cuadra con la unidad «${rawUnit}».`); continue; }
+    const units = bale ? round3(bultos * perBulto! + stock) : stock;
     if (!allowsDecimals(unit) && !Number.isInteger(stock)) { result.errors.push(`Fila ${line} (${sku}): el stock en ${unit} debe ser un número entero.`); continue; }
-    const rawMeters = get(r, "meters");
-    const metersPerRoll = rawMeters && unit === "rollo" ? round3(parseAmount(rawMeters)) : null;
+    const rawMeters = get(r, "meters"), rawTotal = get(r, "totalMeters");
+    if ((rawMeters || rawTotal) && unit !== "rollo") { result.errors.push(`Fila ${line} (${sku}): los metros solo aplican a productos en rollos.`); continue; }
+    // metros_totales: rolls that vary; the average per roll comes from the stock movement below.
+    const totalMeters = rawTotal ? round3(parseAmount(rawTotal)) : null;
+    if (totalMeters != null && (Number.isNaN(totalMeters) || totalMeters <= 0 || stock <= 0)) { result.errors.push(`Fila ${line} (${sku}): «metros_totales» necesita un número mayor que 0 y el stock en rollos.`); continue; }
+    const metersPerRoll = rawMeters && totalMeters == null ? round3(parseAmount(rawMeters)) : null;
     if (metersPerRoll != null && (Number.isNaN(metersPerRoll) || metersPerRoll <= 0 || metersPerRoll > 100000)) { result.errors.push(`Fila ${line} (${sku}): metros por rollo inválidos.`); continue; }
+    if (totalMeters != null && totalMeters / stock > 100000) { result.errors.push(`Fila ${line} (${sku}): revisa los metros totales, saldrían más de 100.000 m por rollo.`); continue; }
     let supplierId: number | null = null;
     const sup = get(r, "supplier");
     if (sup) {
@@ -459,10 +478,14 @@ export async function importProducts(table: string[][], locationId: number, user
       const [p] = await db.insert(products).values({
         sku, name, category: get(r, "category") || null, unit,
         costCents: Math.round(cost * 100), priceCents: Math.round(price * 100), reorderPoint: reorder,
-        barcode: typed || await nextInternalBarcode(), supplierId, metersPerRoll,
+        barcode: typed || await nextInternalBarcode(), supplierId, metersPerRoll, metersAvg: totalMeters != null,
       }).returning();
       existing.add(sku.toLowerCase());
-      if (stock > 0) await recordMovement({ productId: p.id, locationId, type: "purchase", quantity: stock, reference: "Importación", note: "Stock inicial", userId });
+      if (bale) await db.insert(productPacks).values({ productId: p.id, name: "Bulto", qty: perBulto!, barcode: await nextInternalBarcode() });
+      if (units > 0) await recordMovement({
+        productId: p.id, locationId, type: "purchase", quantity: units, reference: "Importación", userId, meters: totalMeters,
+        note: bale ? `Stock inicial: ${bultos} bultos × ${perBulto}${stock ? ` + ${stock} sueltas` : ""}` : "Stock inicial",
+      });
       result.created++;
     } catch {
       result.errors.push(`Fila ${line} (${sku}): no se pudo guardar (¿código de barras repetido?).`);

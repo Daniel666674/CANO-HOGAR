@@ -33,7 +33,14 @@ export default async function ImportPage({ searchParams }: { searchParams: SP })
       )}
       <div className="card">
         <h2>1. Descarga la plantilla</h2>
-        <p className="muted">Columnas: <code>sku, nombre, categoria, unidad, costo, precio, stock_minimo, codigo_de_barras, stock, proveedor</code>. Solo <b>sku</b> y <b>nombre</b> son obligatorias. Si pones <b>stock</b>, se registra como compra inicial. Los SKU que ya existen se omiten.</p>
+        <p className="muted">Columnas: <code>sku, nombre, categoria, presentacion, unidad, costo, precio, stock_minimo, codigo_de_barras, stock, bultos, unidades_por_bulto, metros_por_rollo, metros_totales, proveedor</code>. Solo <b>sku</b> y <b>nombre</b> son obligatorias. Los SKU que ya existen se omiten.</p>
+        <ul className="muted small">
+          <li><b>presentacion</b>: <code>rollo</code>, <code>bulto</code> o <code>unidad</code>.</li>
+          <li><b>Bultos</b>: escribe <code>bultos</code> y <code>unidades_por_bulto</code>; en <code>stock</code> van las unidades sueltas. Ej. 4 bultos × 30 + 2 = 122 unidades, y el bulto queda con su propio código.</li>
+          <li><b>Rollos que miden igual</b>: <code>stock</code> = rollos y <code>metros_por_rollo</code>.</li>
+          <li><b>Rollos que varían</b>: <code>stock</code> = rollos y <code>metros_totales</code>; la app saca el promedio por rollo.</li>
+          <li>Costo y precio van por unidad base: por rollo en telas y por unidad en bultos.</li>
+        </ul>
         <a className="btn ghost" href="/api/export/template">Descargar plantilla</a>
       </div>
       <div className="card">

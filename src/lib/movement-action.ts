@@ -2,6 +2,9 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { and, eq } from "drizzle-orm";
+import { db } from "@/db";
+import { productPacks } from "@/db/schema";
 import { InventoryError, findByCode, getProduct, recordMovement, transferStock } from "@/lib/inventory";
 import { msg } from "@/lib/params";
 import { MOVEMENT_LABEL, qty } from "@/lib/format";
@@ -17,7 +20,9 @@ const schema = z.object({
   locationId: z.coerce.number().int().positive(), toLocationId: z.coerce.number().int().optional(),
   // Sales are not recorded here: they leave the warehouse only by dispatching an order (remisión + receivable).
   kind: z.enum(["purchase", "return", "adjust_add", "adjust_sub", "transfer"], { message: "Las ventas se registran con un pedido y su despacho." }),
-  quantity: z.string().trim().transform((v) => Number(v.replace(",", "."))).pipe(z.number({ message: "Escribe una cantidad válida" }).positive("La cantidad debe ser mayor que cero")),
+  // Typed quantity, plus bales: "4 bultos" + "2" sueltas = 4 × units per bale + 2.
+  quantity: z.string().trim().optional().transform((v) => (v ? Number(v.replace(",", ".")) : 0)).pipe(z.number({ message: "Escribe una cantidad válida" }).min(0, "La cantidad no puede ser negativa")),
+  bultos: z.string().trim().optional().transform((v) => (v ? Number(v.replace(",", ".")) : 0)).pipe(z.number({ message: "Escribe los bultos como un número" }).int("Los bultos van en números enteros").min(0, "Los bultos no pueden ser negativos")),
   cost: z.string().optional(), price: z.string().optional(), meters: z.string().optional(),
   reference: z.string().trim().optional(), note: z.string().trim().optional(), reason: z.string().optional(),
 });
@@ -30,6 +35,12 @@ function metersIn(v?: string) {
   const n = parseAmount(t);
   if (!Number.isFinite(n) || n <= 0) throw new InventoryError("Escribe los metros totales como un número mayor que 0.");
   return n;
+}
+/** The product's bale: a pack named «Bulto…», or its only pack. */
+async function balePack(productId: number) {
+  const packs = await db.select({ name: productPacks.name, qty: productPacks.qty }).from(productPacks)
+    .where(and(eq(productPacks.productId, productId), eq(productPacks.active, true)));
+  return packs.find((p) => /^bult/i.test(p.name)) ?? (packs.length === 1 ? packs[0] : null);
 }
 // Only allow redirects back into this app.
 const safeBack = (v: FormDataEntryValue | null) => { const s = String(v ?? ""); return s.startsWith("/") && !s.startsWith("//") ? s : "/movements"; };
@@ -52,8 +63,16 @@ export async function addMovement(formData: FormData) {
     if (!product) throw new InventoryError("Producto no encontrado.");
     if (!product.active) throw new InventoryError("Este producto está inactivo. Actívalo para registrar movimientos.");
     assertLocation(me, d.locationId);
+    let bulto = "";
+    if (d.bultos > 0) {
+      const pack = await balePack(productId);
+      if (!pack) throw new InventoryError(`${product.name} no tiene bultos definidos. Agrégale el empaque «Bulto» (con sus unidades) en la ficha del producto, o escribe la cantidad en unidades.`);
+      d.quantity = Math.round((d.quantity + d.bultos * pack.qty) * 1000) / 1000;
+      bulto = ` (${d.bultos} ${d.bultos === 1 ? "bulto" : "bultos"} × ${qty(pack.qty)}${d.quantity > d.bultos * pack.qty ? ` + ${qty(d.quantity - d.bultos * pack.qty)} sueltas` : ""})`;
+    }
+    if (!(d.quantity > 0)) throw new InventoryError("Escribe la cantidad o los bultos.");
     const common = { productId, reference: d.reference, note: d.note, userId: me.id };
-    const amount = `${qty(d.quantity)} ${unitShort(product.unit)}`;
+    const amount = `${qty(d.quantity)} ${unitShort(product.unit)}${bulto}`;
     if (d.kind === "transfer") {
       if (!d.toLocationId) throw new InventoryError("Elige la bodega de destino.");
       await transferStock({ ...common, fromLocationId: d.locationId, toLocationId: d.toLocationId, quantity: d.quantity });

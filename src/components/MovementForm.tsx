@@ -42,7 +42,8 @@ export function MovementForm({ products, locations, toLocations = locations, bac
           </select>
         </label>
       )}
-      <label>Cantidad<input name="quantity" type="number" min="0.001" step="any" required inputMode="decimal" placeholder="Ej. 3 o 12,5" /></label>
+      <label>Cantidad (unidades, rollos o metros)<input name="quantity" inputMode="decimal" placeholder="Ej. 3 o 12,5" /></label>
+      <label>…o bultos (se multiplican por las unidades del bulto)<input name="bultos" inputMode="numeric" placeholder="Ej. 4 · puedes sumar sueltas arriba" /></label>
       {options.some(([k]) => k === "purchase") && <label>Metros totales (compras de telas con metraje promedio)<input name="meters" inputMode="decimal" placeholder="Opcional · Ej. 15000" /></label>}
       <label>{multi ? "Bodega (origen)" : "Bodega"}<select name="locationId">{locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
       {multi && <label>Bodega destino (traslados)<select name="toLocationId" defaultValue=""><option value="">—</option>{toLocations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>}
