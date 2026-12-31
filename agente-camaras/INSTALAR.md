@@ -16,7 +16,7 @@ Cámaras ──(red de la oficina)──► Computador de la oficina
 - El computador prendido siempre, idealmente con UPS (batería de respaldo).
 - Docker Desktop (Windows o Mac) o Docker (Linux).
 - Un disco con espacio para el video. Ocho cámaras, grabando solo cuando hay movimiento, usan entre 1 y 2 TB en dos semanas.
-- La IP de cada cámara (o del grabador) y su clave.
+- El usuario de solo vista en vivo del grabador y su clave (la IP no hace falta: se busca sola).
 
 ## Antes de empezar, en el computador de Cano Hogar (Lenovo, Windows 11 Home, AMD A12, 8 GB)
 
@@ -40,7 +40,11 @@ manda la foto: no necesita disco grande.
 5. **En el grabador Hikvision (DS-7108HQHI-M1)**, con la clave de administrador (la tiene el técnico que lo instaló):
    - Cree un usuario nuevo, por ejemplo `camaras`, tipo **Operador**, solo con permiso de **vista en vivo**. Así no hay
      que usar ni conocer la clave del técnico, y se puede quitar en cualquier momento.
-   - Anote la **IP del grabador** (Configuración → Red, o con la herramienta SADP de Hikvision desde el computador).
+   - **La IP no hace falta.** La del internet de la oficina no se usa nunca (la app Hilook usa la nube de Hikvision y
+     este sistema solo llama hacia afuera). La del grabador dentro de la oficina la busca sola `arrancar.cmd` cada vez
+     que el computador prende, aunque el router se la cambie.
+   - Recomendado (opcional): que el técnico le deje al grabador una dirección fija dentro de la oficina (Configuración
+     → Red → quitar «DHCP»), o que la reserve en el router. No afecta la app Hilook.
    - Revise que la **subtransmisión** (Sub Stream) de cada canal esté activa: es la que se usa para reconocer.
    - No le quite internet al grabador: la app Hilook del celular lo necesita.
 
@@ -66,18 +70,23 @@ manda la foto: no necesita disco grande.
 2. Copie `.env.example` como `.env` y llénelo:
    - `APP_URL`: la dirección de la app.
    - `CAMARAS_TOKEN`: la clave del paso 1.
-   - `DVR_IP`, `DVR_USUARIO` y `CAMARAS_CLAVE`: la IP del grabador y el usuario de solo vista en vivo (y su clave).
+   - `DVR_USUARIO` y `CAMARAS_CLAVE`: el usuario de solo vista en vivo y su clave. Se escriben solo aquí, en este
+     computador: no se mandan por chat ni por correo.
+   - `DVR_IP`: déjela vacía; `arrancar.cmd` la busca y la llena sola.
    - `GRABACIONES`: solo si se graba video en este computador (en Cano Hogar no hace falta).
 3. Abra `frigate/config.yml`: ya viene listo para el grabador. Deje sin `#` un bloque por cada canal que tenga cámara
    y póngale el nombre que debe aparecer en la app (`entrada`, `muelle`, `bodega`…).
 
 ## Paso 4: arrancar
 
-En una terminal, dentro de la carpeta:
+Doble clic en **`arrancar.cmd`**. Busca el grabador en la red de la oficina, guarda su dirección en `.env` y arranca
+Frigate y el agente. Lo que hizo queda escrito en `arrancar.log`.
 
-```bash
-docker compose up -d
-```
+**Para que arranque solo cada vez que prende el computador:** clic derecho en `arrancar.cmd` → «Crear acceso
+directo». Presione `Windows + R`, escriba `shell:startup` y Enter, y mueva el acceso directo a esa carpeta.
+
+Si el router le cambia la dirección al grabador, al siguiente arranque se encuentra sola. Para hacerlo sin reiniciar:
+doble clic en `arrancar.cmd` otra vez.
 
 Revise que el agente se conectó:
 
@@ -114,7 +123,9 @@ docker compose logs frigate | grep -i password
 |---|---|
 | La app dice «Desconectado» | ¿El computador está prendido y con internet? `docker compose ps` debe mostrar los dos servicios «running». |
 | El registro dice «La clave no coincide» | `CAMARAS_TOKEN` en `.env` debe ser igual a la de Vercel. Después: `docker compose up -d`. |
-| «Frigate no responde» | `docker compose logs frigate`. Casi siempre es una IP o una clave de cámara equivocada en `config.yml`. |
+| «Frigate no responde» | `docker compose logs frigate`. Casi siempre es la clave del usuario de cámaras en `.env`. |
+| `arrancar.log` dice «No se encontró el grabador» | El grabador y el computador deben estar en el mismo router (no en el Wi-Fi de invitados). Revise que el grabador esté prendido y vuelva a ejecutar `arrancar.cmd`. |
+| «Hay varios equipos con video» | Escriba `DVR_IP` en `.env` a mano (la muestra la herramienta SADP de Hikvision) o pídale al técnico la dirección fija. |
 | Una cámara no aparece | Revise su bloque en `frigate/config.yml` y reinicie: `docker compose restart frigate`. |
 | El computador va lento | Baje `fps` a 3 en `detect`, o use la detección con la tarjeta gráfica Intel (ver `config.yml`). |
 

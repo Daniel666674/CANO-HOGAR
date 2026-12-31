@@ -3,3 +3,4 @@ datos/
 grabaciones/
 frigate/*.db
 frigate/model_cache/
+arrancar.log
